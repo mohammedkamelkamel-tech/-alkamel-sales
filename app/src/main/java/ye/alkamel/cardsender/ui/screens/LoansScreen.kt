@@ -1,0 +1,335 @@
+package ye.alkamel.cardsender.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import ye.alkamel.cardsender.LoanManager
+import ye.alkamel.cardsender.LoanRecord
+import ye.alkamel.cardsender.ui.components.AlKamelBadge
+import ye.alkamel.cardsender.ui.components.AlKamelCard
+import ye.alkamel.cardsender.ui.components.AlKamelChoiceChipsRow
+import ye.alkamel.cardsender.ui.components.AlKamelConfirmDialog
+import ye.alkamel.cardsender.ui.components.AlKamelDangerButton
+import ye.alkamel.cardsender.ui.components.AlKamelEmptyState
+import ye.alkamel.cardsender.ui.components.AlKamelListItem
+import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
+import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
+import ye.alkamel.cardsender.ui.components.AlKamelTopBar
+import ye.alkamel.cardsender.ui.components.BadgeTone
+import ye.alkamel.cardsender.ui.components.KpiStatCard
+import ye.alkamel.cardsender.ui.components.SectionHeader
+import ye.alkamel.cardsender.ui.theme.AlKamelIcons
+import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
+import ye.alkamel.cardsender.ui.theme.AlKamelTheme
+import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
+
+@Composable
+fun LoansScreen(
+    onBack: () -> Unit,
+    onDataChanged: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val ext = AlKamelTheme.colors
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE | HISTORY | ELIGIBLE
+    var query by rememberSaveable { mutableStateOf("") }
+    var pendingPayLoan by remember { mutableStateOf<LoanRecord?>(null) }
+    var showClearClosedConfirm by remember { mutableStateOf(false) }
+
+    val serviceEnabled = remember(refreshKey) { LoanManager.isServiceEnabled(context) }
+    val allRecords = remember(refreshKey) { LoanManager.records(context) }
+    val activeLoans = remember(allRecords) { allRecords.filter { it.status in listOf("ACTIVE", "SETTLING", "PENDING") } }
+    val closedLoans = remember(allRecords) { allRecords.filter { it.status !in listOf("ACTIVE", "SETTLING", "PENDING") } }
+    val customers = remember(refreshKey) { LoanManager.customerCounts(context) }
+    val eligibleCount = remember(customers, allRecords) {
+        customers.count { LoanManager.eligibility(context, it.first).eligible }
+    }
+
+    val q = query.trim()
+    val filteredActive = remember(activeLoans, q) {
+        if (q.isEmpty()) activeLoans else activeLoans.filter { it.phone.contains(q) || it.card.contains(q) }
+    }
+    val filteredClosed = remember(closedLoans, q) {
+        if (q.isEmpty()) closedLoans else closedLoans.filter { it.phone.contains(q) || it.card.contains(q) }
+    }
+    val filteredCustomers = remember(customers, q) {
+        if (q.isEmpty()) customers else customers.filter { it.first.contains(q) }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AlKamelTopBar(
+            title = "سلفني والمتسلفون",
+            subtitle = "فئة السلفة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} • شرط ${ArabicTextFormat.number(LoanManager.REQUIRED_PURCHASES)} مشتريات",
+            onBack = onBack
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(
+                horizontal = AlKamelSpacing.screenHorizontal,
+                vertical = AlKamelSpacing.sm
+            ),
+            verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+        ) {
+            item {
+                AlKamelCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("صرف سلف جديدة («سلفني»)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (serviceEnabled) "مفعّل للعملاء المؤهلين (10 كروت فأكثر)."
+                                else "متوقف للسلف الجديدة فقط — التحصيل التلقائي للسلف القائمة مستمر.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = serviceEnabled,
+                            onCheckedChange = { checked ->
+                                LoanManager.setServiceEnabled(context, checked)
+                                refreshKey++
+                                onDataChanged()
+                                Toast.makeText(
+                                    context,
+                                    if (checked) "تم تفعيل صرف سلف جديدة" else "تم إيقاف صرف السلف الجديدة مع استمرار التحصيل",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.testTag("loans_toggle_switch")
+                        )
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+                ) {
+                    KpiStatCard(
+                        title = "السلف القائمة",
+                        value = ArabicTextFormat.number(activeLoans.size),
+                        subtitle = ArabicTextFormat.riyal(activeLoans.size * LoanManager.LOAN_AMOUNT),
+                        icon = AlKamelIcons.Loans,
+                        accentColor = ext.warning,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KpiStatCard(
+                        title = "المؤهلون للسلفة",
+                        value = ArabicTextFormat.number(eligibleCount),
+                        subtitle = "من أصل ${ArabicTextFormat.number(customers.size)} عميل",
+                        icon = AlKamelIcons.License,
+                        accentColor = ext.success,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item {
+                AlKamelSearchBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "ابحث برقم العميل أو رقم الكرت…",
+                    tag = "loans_search_bar"
+                )
+            }
+
+            item {
+                AlKamelChoiceChipsRow(
+                    items = listOf(
+                        "ACTIVE" to "القائمة (${ArabicTextFormat.number(activeLoans.size)})",
+                        "HISTORY" to "المسددة (${ArabicTextFormat.number(closedLoans.size)})",
+                        "ELIGIBLE" to "عداد المشتريات (${ArabicTextFormat.number(customers.size)})"
+                    ),
+                    selected = tab,
+                    onSelect = { tab = it }
+                )
+            }
+
+            when (tab) {
+                "ACTIVE" -> {
+                    item { SectionHeader(title = "السلف القائمة حالياً") }
+                    if (filteredActive.isEmpty()) {
+                        item {
+                            AlKamelEmptyState(
+                                icon = AlKamelIcons.Loans,
+                                title = "لا توجد سلف قائمة",
+                                description = "عند إرسال عميل مؤهل لكلمة «سلفني» عبر SMS ستظهر سلفته هنا."
+                            )
+                        }
+                    } else {
+                        items(filteredActive, key = { it.id }) { loan ->
+                            AlKamelCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ArabicTextFormat.ltr(loan.phone), style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            text = "كرت: ${ArabicTextFormat.ltr(loan.card.ifBlank { "—" })} • ${ArabicTextFormat.simLabel(loan.sim)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = ArabicTextFormat.ltr(loan.time),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.textMuted
+                                        )
+                                    }
+                                    AlKamelBadge(
+                                        label = when (loan.status) {
+                                            "SETTLING" -> "جاري التحصيل"
+                                            "PENDING" -> "قيد الإرسال"
+                                            else -> "نشطة"
+                                        },
+                                        tone = BadgeTone.WARNING
+                                    )
+                                }
+                                if (loan.status in listOf("ACTIVE", "SETTLING")) {
+                                    Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                                    AlKamelPrimaryButton(
+                                        text = "تأكيد السداد اليدوي",
+                                        icon = AlKamelIcons.Success,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = { pendingPayLoan = loan }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "HISTORY" -> {
+                    item {
+                        SectionHeader(
+                            title = "سجل السلف المغلقة",
+                            actionLabel = if (closedLoans.isNotEmpty()) "تنظيف السجل" else null,
+                            onAction = { showClearClosedConfirm = true }
+                        )
+                    }
+                    if (filteredClosed.isEmpty()) {
+                        item {
+                            AlKamelEmptyState(
+                                icon = AlKamelIcons.Success,
+                                title = "لا يوجد سجل سلف مغلقة",
+                                description = "تنتقل السلف هنا تلقائياً بعد خصمها من حوالة العميل أو سدادها يدوياً."
+                            )
+                        }
+                    } else {
+                        items(filteredClosed, key = { it.id }) { loan ->
+                            AlKamelListItem(
+                                title = ArabicTextFormat.ltr(loan.phone),
+                                subtitle = "كرت: ${ArabicTextFormat.ltr(loan.card.ifBlank { "—" })}",
+                                meta = "${ArabicTextFormat.ltr(loan.time)} • ${ArabicTextFormat.simLabel(loan.sim)}",
+                                leadingIcon = AlKamelIcons.Success,
+                                accentColor = ext.success,
+                                trailingBadgeLabel = if (loan.status == "PAID") "مسددة" else loan.status,
+                                trailingBadgeTone = if (loan.status == "PAID") BadgeTone.SUCCESS else BadgeTone.NEUTRAL
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    item { SectionHeader(title = "مشتريات العملاء والأهلية") }
+                    if (filteredCustomers.isEmpty()) {
+                        item {
+                            AlKamelEmptyState(
+                                icon = AlKamelIcons.Sales,
+                                title = "لا توجد مشتريات مسجلة بعد",
+                                description = "يُحسب عدد الكروت المشتراة لكل عميل تلقائياً لتحديد أهليته لخدمة سلفني."
+                            )
+                        }
+                    } else {
+                        items(filteredCustomers.take(150), key = { it.first }) { (phone, count) ->
+                            val status = LoanManager.eligibility(context, phone)
+                            AlKamelListItem(
+                                title = ArabicTextFormat.ltr(phone),
+                                subtitle = buildString {
+                                    append("المشتريات المؤكدة: ${ArabicTextFormat.number(count)} كرت")
+                                    if (!status.eligible && status.reason.isNotBlank()) {
+                                        append(" • ${status.reason}")
+                                    }
+                                },
+                                leadingIcon = AlKamelIcons.License,
+                                accentColor = if (status.eligible) ext.success else ext.info,
+                                trailingBadgeLabel = if (status.eligible) "مؤهل" else "${count}/${LoanManager.REQUIRED_PURCHASES}",
+                                trailingBadgeTone = if (status.eligible) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
+        }
+    }
+
+    pendingPayLoan?.let { loan ->
+        AlKamelConfirmDialog(
+            title = "تأكيد سداد السلفة يدوياً",
+            message = "هل استلمت قيمة السلفة (${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)}) من الرقم ${ArabicTextFormat.ltr(loan.phone)} وتريد إغلاقها؟",
+            confirmLabel = "تأكيد السداد",
+            onConfirm = {
+                val ok = LoanManager.markPaid(context, loan.phone)
+                pendingPayLoan = null
+                refreshKey++
+                onDataChanged()
+                Toast.makeText(context, if (ok) "تم تسجيل سداد السلفة بنجاح" else "تعذر تحديث حالة السلفة", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { pendingPayLoan = null }
+        )
+    }
+
+    if (showClearClosedConfirm) {
+        AlKamelConfirmDialog(
+            title = "حذف سجل السلف المغلقة",
+            message = "سيتم حذف سجل السلف المسددة والملغاة فقط، ولن تتأثر أي سلفة قائمة حالياً.",
+            confirmLabel = "تنظيف السجل",
+            isDestructive = true,
+            onConfirm = {
+                val phones = closedLoans.map { it.phone }.toSet()
+                val removed = LoanManager.deleteClosedHistoryPhones(context, phones)
+                showClearClosedConfirm = false
+                refreshKey++
+                Toast.makeText(context, "تم تنظيف $removed سجل مغلق", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showClearClosedConfirm = false }
+        )
+    }
+}

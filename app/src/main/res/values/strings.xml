@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">الكامل-مبيعات</string>
+    <string name="app_subtitle">إدارة الكروت والمبيعات والإرسال التلقائي</string>
+
+    <!-- Navigation Tabs -->
+    <string name="nav_dashboard">الرئيسية</string>
+    <string name="nav_inventory">المخزون</string>
+    <string name="nav_sales">المبيعات</string>
+    <string name="nav_operations">العمليات</string>
+    <string name="nav_services">الخدمات</string>
+
+    <!-- Activation -->
+    <string name="activation_title">تفعيل الكامل-مبيعات</string>
+    <string name="activation_subtitle">أدخل كود التفعيل لتشغيل النسخة المستقلة على هذا الجهاز</string>
+    <string name="activation_hint">مثال: D1-XXXXXXXXXXXX-XXXXXXXXXXXX</string>
+    <string name="activation_action">تفعيل التطبيق</string>
+    <string name="activation_verifying">جارٍ التحقق من الكود…</string>
+    <string name="activation_types_note">يوجد نوعان من الأكواد:\n• كود يوم واحد: يعمل 24 ساعة من أول تفعيل\n• كود مدى الحياة: لا تنتهي صلاحيته</string>
+
+    <!-- Common -->
+    <string name="sim1_label">SIM 1</string>
+    <string name="sim2_label">SIM 2</string>
+    <string name="all_label">الكل</string>
+    <string name="status_services_active">الخدمات مفعّلة</string>
+    <string name="status_services_paused">وضع الصيانة (متوقفة)</string>
+    <string name="status_bg_active">العمل في الخلفية مفعّل</string>
+    <string name="status_bg_needed">تفعيل العمل في الخلفية</string>
+    <string name="action_back">رجوع</string>
+    <string name="action_refresh">تحديث</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_open_sms_archive">أرشيف جميع رسائل SMS</string>
+</resources>

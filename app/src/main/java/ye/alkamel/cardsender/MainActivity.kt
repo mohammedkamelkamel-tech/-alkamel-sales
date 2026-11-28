@@ -1,0 +1,165 @@
+package ye.alkamel.cardsender
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import ye.alkamel.cardsender.ui.components.SafetyConfirmDialog
+import ye.alkamel.cardsender.ui.navigation.AlKamelNavHost
+import ye.alkamel.cardsender.ui.screens.ActivationScreen
+import ye.alkamel.cardsender.ui.theme.AlKamelSalesTheme
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * Entry point for «الكامل-مبيعات» (ye.alkamel.sales).
+ * Sets up Arabic RTL configuration, edge-to-edge Compose UI, independent WorkManager
+ * schedules, storage initialization, runtime permissions, and offline license gate.
+ */
+class MainActivity : ComponentActivity() {
+
+    private var isActivatedState by mutableStateOf(false)
+    private var showBatteryDialog by mutableStateOf(false)
+    private var initializedAfterActivation = false
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* Permissions state is checked dynamically by receivers and queue processor. */ }
+
+    override fun attachBaseContext(newBase: Context) {
+        val locale = Locale("ar")
+        Locale.setDefault(locale)
+        val config = Configuration(newBase.resources.configuration).apply {
+            setLocale(locale)
+            setLayoutDirection(locale)
+        }
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        isActivatedState = LicenseManager.isActivated(this)
+        if (isActivatedState) {
+            initializeOperationalEngine()
+        }
+
+        setContent {
+            AlKamelSalesTheme {
+                if (!isActivatedState) {
+                    ActivationScreen(
+                        onActivated = { type ->
+                            val message = if (type == "DAY") {
+                                "تم تفعيل التطبيق لمدة 24 ساعة على هذا الجهاز"
+                            } else {
+                                "تم تفعيل التطبيق مدى الحياة على هذا الجهاز"
+                            }
+                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                            isActivatedState = true
+                            initializeOperationalEngine()
+                        }
+                    )
+                } else {
+                    LaunchedEffect(Unit) {
+                        initializeOperationalEngine()
+                    }
+                    AlKamelNavHost()
+                    if (showBatteryDialog) {
+                        SafetyConfirmDialog(
+                            title = "تنبيه مهم",
+                            message = "يجب تفعيل العمل في الخلفية لضمان عمل «الكامل-مبيعات» واستقبال الرسائل عند إغلاق الشاشة.",
+                            confirmLabel = "فتح إعدادات الخلفية",
+                            dismissLabel = "لاحقًا",
+                            onConfirm = {
+                                showBatteryDialog = false
+                                BackgroundHelper.openBatteryOptimizationSettings(this@MainActivity)
+                            },
+                            onDismiss = { showBatteryDialog = false }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isActivatedState = LicenseManager.isActivated(this)
+    }
+
+    private fun initializeOperationalEngine() {
+        if (initializedAfterActivation) return
+        initializedAfterActivation = true
+
+        setupBackupSchedule()
+        setupSmsArchiveSchedules()
+        requestRequiredPermissions()
+        CardStore.initializeFiles(this)
+
+        val noticePrefs = getSharedPreferences(StorageConstants.PREF_BACKGROUND_NOTICE, MODE_PRIVATE)
+        if (!noticePrefs.getBoolean("shown", false)) {
+            noticePrefs.edit().putBoolean("shown", true).commit()
+            if (!BackgroundHelper.isIgnoringBatteryOptimizations(this)) {
+                showBatteryDialog = true
+            }
+        }
+    }
+
+    private fun setupSmsArchiveSchedules() {
+        SmsArchiveDb(this).close()
+        val sync = PeriodicWorkRequestBuilder<SmsArchiveSyncWorker>(6, TimeUnit.HOURS).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            StorageConstants.WORK_SMS_ARCHIVE_SYNC,
+            ExistingPeriodicWorkPolicy.KEEP,
+            sync
+        )
+        val backup = PeriodicWorkRequestBuilder<SmsArchiveBackupWorker>(24, TimeUnit.HOURS).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            StorageConstants.WORK_SMS_ARCHIVE_BACKUP,
+            ExistingPeriodicWorkPolicy.KEEP,
+            backup
+        )
+    }
+
+    private fun setupBackupSchedule() {
+        val request = PeriodicWorkRequestBuilder<BackupWorker>(12, TimeUnit.HOURS).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            StorageConstants.WORK_FULL_BACKUP,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request
+        )
+    }
+
+    private fun requestRequiredPermissions() {
+        val needed = mutableListOf(
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.READ_SMS,
+            Manifest.permission.SEND_SMS
+        )
+        if (Build.VERSION.SDK_INT >= 33) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+}
