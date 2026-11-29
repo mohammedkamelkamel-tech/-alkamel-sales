@@ -87,6 +87,7 @@ object BackupManager {
         StorageConstants.PREF_SMS_SENT_PARTS,
         StorageConstants.PREF_REWARD_SMS_PARTS,
         StorageConstants.PREF_UNAVAILABLE_SMS_PARTS,
+        StorageConstants.PREF_WALLET_SMS_PARTS,
         StorageConstants.PREF_SMS_ARCHIVE_SYNC,
         StorageConstants.PREF_SMS_ARCHIVE_STATUS,
         StorageConstants.PREF_BACKGROUND_NOTICE
@@ -612,7 +613,10 @@ object BackupManager {
         val dbDir = File(appDataRoot, "databases")
         if (dbDir.isDirectory) {
             val dbNames = dbDir.listFiles()?.map { it.name }?.toSet().orEmpty()
-            if (StorageConstants.SMS_ARCHIVE_DB_NAME in dbNames || LEGACY_SMS_ARCHIVE_DB in dbNames) return true
+            if (StorageConstants.SMS_ARCHIVE_DB_NAME in dbNames ||
+                LEGACY_SMS_ARCHIVE_DB in dbNames ||
+                StorageConstants.AUTO_WALLET_DB_NAME in dbNames
+            ) return true
         }
         return false
     }
@@ -843,6 +847,19 @@ object BackupManager {
             }
         }
 
+        // 3b. Independent Auto Wallets SQLite database (wallets, subscribers, operations, dedup)
+        synchronized(AutoWalletGate.lock) {
+            val autoWalletDb = context.getDatabasePath(StorageConstants.AUTO_WALLET_DB_NAME)
+            if (autoWalletDb.isFile && autoWalletDb.length() > 0L) {
+                runCatching {
+                    AutoWalletDb(context).use { it.checkpointForBackup() }
+                }
+                zip.putNextEntry(ZipEntry("appdata/databases/${StorageConstants.AUTO_WALLET_DB_NAME}"))
+                autoWalletDb.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+
         // 4. Isolated external SMS archive backup snapshots (if present)
         context.getExternalFilesDir(null)?.let { extRoot ->
             val smsBackupsDir = File(extRoot, StorageConstants.SMS_ARCHIVE_BACKUP_DIR)
@@ -969,7 +986,7 @@ object BackupManager {
             }
         }
 
-        // 2. Restore ONLY the isolated SMS archive SQLite DB (never touch WorkManager DB).
+        // 2. Restore isolated app SQLite DBs (SMS archive + Auto Wallets; never touch WorkManager DB).
         val dbSource = File(root, "databases")
         if (dbSource.isDirectory) {
             val nativeDb = File(dbSource, StorageConstants.SMS_ARCHIVE_DB_NAME)
@@ -984,6 +1001,12 @@ object BackupManager {
             }
             if (chosenDb != null) {
                 restoredSmsArchiveDb = restoreSmsArchiveDbSafely(context, chosenDb)
+            }
+            val autoWalletSrc = File(dbSource, StorageConstants.AUTO_WALLET_DB_NAME)
+            if (autoWalletSrc.isFile && autoWalletSrc.length() > 0L) {
+                if (restoreAutoWalletDbSafely(context, autoWalletSrc)) {
+                    restoredSmsArchiveDb = true
+                }
             }
         }
 
@@ -1113,6 +1136,44 @@ object BackupManager {
             runCatching {
                 SmsArchiveDb(context).use { it.pruneAndCompact() }
             }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            tempCopy.delete()
+            File(tempCopy.path + "-wal").delete()
+            File(tempCopy.path + "-shm").delete()
+            File(tempCopy.path + "-journal").delete()
+        }
+    }
+
+    private fun restoreAutoWalletDbSafely(context: Context, sourceDb: File): Boolean = synchronized(AutoWalletGate.lock) {
+        val tempCopy = File(context.cacheDir, "verify_wallet_db_${System.currentTimeMillis()}.db")
+        try {
+            sourceDb.copyTo(tempCopy, overwrite = true)
+            val srcWal = File(sourceDb.path + "-wal")
+            val srcShm = File(sourceDb.path + "-shm")
+            if (srcWal.isFile) srcWal.copyTo(File(tempCopy.path + "-wal"), overwrite = true)
+            if (srcShm.isFile) srcShm.copyTo(File(tempCopy.path + "-shm"), overwrite = true)
+
+            val check = SQLiteDatabase.openDatabase(
+                tempCopy.absolutePath, null, SQLiteDatabase.OPEN_READWRITE
+            )
+            try {
+                check.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { while (it.moveToNext()) { } }
+                check.rawQuery("PRAGMA quick_check", null).use { c ->
+                    if (!c.moveToFirst() || c.getString(0) != "ok") return@synchronized false
+                }
+            } finally {
+                check.close()
+            }
+
+            val targetDb = context.getDatabasePath(StorageConstants.AUTO_WALLET_DB_NAME)
+            targetDb.parentFile?.mkdirs()
+            File(targetDb.path + "-wal").delete()
+            File(targetDb.path + "-shm").delete()
+            File(targetDb.path + "-journal").delete()
+            tempCopy.copyTo(targetDb, overwrite = true)
             true
         } catch (_: Exception) {
             false

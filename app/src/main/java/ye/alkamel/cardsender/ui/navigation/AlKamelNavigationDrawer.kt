@@ -153,6 +153,13 @@ fun AlKamelNavigationDrawerContent(
             DrawerGroupLabel("وصول سريع للخدمات والأدوات")
 
             DrawerItem(
+                label = "إدارة المحافظ والتحويلات التلقائية",
+                icon = AlKamelIcons.Loans,
+                selected = isRouteSelected(AppRoute.AutoWallets),
+                tag = "drawer_auto_wallets",
+                onClick = { onNavigateSubRoute(AppRoute.AutoWallets) }
+            )
+            DrawerItem(
                 label = "إضافة كروت للمخزون",
                 icon = AlKamelIcons.AddCard,
                 selected = isRouteSelected(AppRoute.AddCards),

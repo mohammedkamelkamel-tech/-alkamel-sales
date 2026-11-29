@@ -32,17 +32,7 @@ class SmsReceiver : BroadcastReceiver() {
     }
 
     private fun process(context: Context, intent: Intent) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
         val bundle: Bundle = intent.extras ?: return
-
-        val sim = SimRouting.simFromIntent(intent) ?: run {
-            Log.w(TAG, "Incoming SMS SIM could not be determined; ignored")
-            return
-        }
-        val subscriptionId = SimRouting.subscriptionIdFromIntent(intent) ?: run {
-            Log.w(TAG, "Incoming SMS subscriptionId could not be determined; ignored")
-            return
-        }
         val pdus = bundle.get("pdus") as? Array<*> ?: return
         val format = bundle.getString("format")
         val messages = pdus.mapNotNull {
@@ -54,13 +44,47 @@ class SmsReceiver : BroadcastReceiver() {
         val displayOriginating = messages.firstOrNull()?.displayOriginatingAddress?.trim().orEmpty()
         val rawBody = messages.joinToString("") { it.messageBody ?: "" }.trim()
         if (rawBody.isBlank()) return
+        val smsTimestamp = messages.firstOrNull()?.timestampMillis ?: 0L
         // Normalize Arabic-Indic and Eastern Arabic-Indic numerals before parsing.
         val body = normalizeSmsText(normalizeDigits(rawBody))
+
+        val resolvedSim = SimRouting.simFromIntent(intent)
+        val resolvedSubId = SimRouting.subscriptionIdFromIntent(intent)
 
         // Customer-initiated loan request. This branch is deliberately handled before
         // wallet sender validation because the SMS originates from the subscriber.
         if (body.equals("سلفني", ignoreCase = true) || body.equals("سلفني ", ignoreCase = true)) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
+            val sim = resolvedSim ?: return
+            val subscriptionId = resolvedSubId ?: return
             handleLoanRequest(context, originating, subscriptionId, sim)
+            return
+        }
+
+        // Independent Auto Wallets & Automatic Transfers module.
+        // Only intercepts SMS whose sender is explicitly registered in AutoWalletDb;
+        // returns false for all other senders so existing Jaib/Jawali flow remains untouched.
+        if (WalletTransferEngine.handleIncomingSms(
+                context = context,
+                originating = originating,
+                displayOriginating = displayOriginating,
+                rawBody = rawBody,
+                smsTimestamp = smsTimestamp,
+                sim = resolvedSim ?: SimRouting.SIM1,
+                subscriptionId = WalletTransferEngine.resolveDefaultSubscriptionId(resolvedSubId)
+            )
+        ) {
+            return
+        }
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
+
+        val sim = resolvedSim ?: run {
+            Log.w(TAG, "Incoming SMS SIM could not be determined; ignored")
+            return
+        }
+        val subscriptionId = resolvedSubId ?: run {
+            Log.w(TAG, "Incoming SMS subscriptionId could not be determined; ignored")
             return
         }
 
@@ -72,7 +96,6 @@ class SmsReceiver : BroadcastReceiver() {
 
         // منع معالجة نفس رسالة SMS مرتين، وهو أهم إجراء لمنع إرسال كرتين بسبب
         // تكرار بث الرسالة من النظام أو إعادة تسليم الـ Intent.
-        val smsTimestamp = messages.firstOrNull()?.timestampMillis ?: 0L
         val fingerprint = fingerprint(originating, displayOriginating, smsTimestamp, body, sim)
 
         val lower = body.lowercase()

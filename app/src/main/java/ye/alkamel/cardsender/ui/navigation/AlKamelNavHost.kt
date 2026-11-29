@@ -52,6 +52,7 @@ import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.SmsArchiveActivity
 import ye.alkamel.cardsender.ui.screens.AddCardsScreen
 import ye.alkamel.cardsender.ui.screens.AlternateNumbersScreen
+import ye.alkamel.cardsender.ui.screens.AutoWalletsScreen
 import ye.alkamel.cardsender.ui.screens.BackupScreen
 import ye.alkamel.cardsender.ui.screens.CategoriesScreen
 import ye.alkamel.cardsender.ui.screens.CategoryPrefixesScreen
@@ -428,6 +429,18 @@ fun AlKamelNavHost(
                                 popExitTransition = { AlKamelMotion.pagePopExit() }
                             ) {
                                 SmsReviewScreen(
+                                    onBack = { navController.popBackStack() },
+                                    onDataChanged = ::notifyDashboardDataChanged
+                                )
+                            }
+
+                            composable<AppRoute.AutoWallets>(
+                                enterTransition = { AlKamelMotion.pageEnter() },
+                                exitTransition = { AlKamelMotion.pageExit() },
+                                popEnterTransition = { AlKamelMotion.pagePopEnter() },
+                                popExitTransition = { AlKamelMotion.pagePopExit() }
+                            ) {
+                                AutoWalletsScreen(
                                     onBack = { navController.popBackStack() },
                                     onDataChanged = ::notifyDashboardDataChanged
                                 )

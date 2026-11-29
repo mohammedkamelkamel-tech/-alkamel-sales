@@ -23,6 +23,9 @@ object StorageConstants {
     const val SMS_ARCHIVE_BACKUP_DIR = "alkamel-sales-sms-backups"
     const val SMS_ARCHIVE_BACKUP_PREFIX = "alkamel-sales-sms-"
 
+    // Independent SQLite database for Auto Wallets & Automatic Transfers
+    const val AUTO_WALLET_DB_NAME = "alkamel_sales_auto_wallets.db"
+
     // Independent backup filenames
     const val FULL_BACKUP_PREFIX = "alkamel_sales_backup_"
     const val NUMBER_MAP_BACKUP_FILE = "alkamel_sales_number_jaib.txt"
@@ -54,6 +57,7 @@ object StorageConstants {
     const val PREF_SMS_SENT_PARTS = "alkamel_sales_sms_parts"
     const val PREF_REWARD_SMS_PARTS = "alkamel_sales_reward_parts"
     const val PREF_UNAVAILABLE_SMS_PARTS = "alkamel_sales_unavailable_parts"
+    const val PREF_WALLET_SMS_PARTS = "alkamel_sales_wallet_sms_parts"
     const val PREF_SMS_ARCHIVE_SYNC = "alkamel_sales_archive_sync"
     const val PREF_SMS_ARCHIVE_STATUS = "alkamel_sales_archive_status"
     const val PREF_BACKGROUND_NOTICE = "alkamel_sales_bg_notice"

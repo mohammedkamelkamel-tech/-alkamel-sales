@@ -27,6 +27,7 @@ sealed interface AppRoute {
     @Serializable data object SmsReview : AppRoute
 
     // Customer Services & System Settings Sub-screens
+    @Serializable data object AutoWallets : AppRoute
     @Serializable data object Loans : AppRoute
     @Serializable data object CollectAndWin : AppRoute
     @Serializable data object UnavailableCards : AppRoute

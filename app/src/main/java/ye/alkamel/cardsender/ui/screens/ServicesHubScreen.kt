@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.BuildConfig
 import ye.alkamel.cardsender.ContactMap
@@ -58,6 +59,14 @@ fun ServicesHubScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     val reloadToken = refreshKey + dataVersion
 
+    val walletStats = remember(reloadToken) {
+        runCatching {
+            AutoWalletDb(context).use { db ->
+                val list = db.getAllWallets()
+                Triple(list.size, list.count { it.enabled }, db.getTotalSubscribersCount())
+            }
+        }.getOrDefault(Triple(0, 0, 0))
+    }
     val activeLoans = remember(reloadToken) { LoanManager.activeLoans(context).size }
     val loanEnabled = remember(reloadToken) { LoanManager.isServiceEnabled(context) }
     val rewardEnabled = remember(reloadToken) { RewardManager.isEnabled(context) }
@@ -119,6 +128,23 @@ fun ServicesHubScreen(
             verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.itemGap)
         ) {
             item { SectionHeader(title = "خدمات العملاء التلقائية") }
+
+            item {
+                val (totalWallets, activeWallets, totalSubs) = walletStats
+                FeatureActionCard(
+                    title = "إدارة المحافظ والتحويلات التلقائية",
+                    subtitle = if (totalWallets > 0) {
+                        "${ArabicTextFormat.number(activeWallets)} محفظة نشطة • ${ArabicTextFormat.number(totalSubs)} مشترك • مرتبطة بالمخزون"
+                    } else {
+                        "إضافة محافظ بتبويبات مستقلة واستخراج المشتركين وإرسال الكروت تلقائياً"
+                    },
+                    icon = AlKamelIcons.Loans,
+                    badgeText = if (totalWallets > 0) "${ArabicTextFormat.number(totalWallets)} محفظة" else "جديد",
+                    accentColor = ext.success,
+                    onClick = { onNavigateSubRoute(AppRoute.AutoWallets) },
+                    tag = "services_auto_wallets_card"
+                )
+            }
 
             item {
                 FeatureActionCard(
