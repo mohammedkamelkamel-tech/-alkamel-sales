@@ -1,13 +1,15 @@
-name: Build APK from Latest Uploaded Project
+name: Build AlKamel-Sales APKs
+
 on:
   workflow_dispatch:
   push:
     branches: [ "main", "master" ]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout latest repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -16,57 +18,51 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.9
-        uses: gradle/actions/setup-gradle@v6
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract and use latest uploaded source ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP_FILE=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'AlKamel_1.21.0_DuplicateCardFix_SOURCE*.zip' | sort | tail -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "No DuplicateCardFix source ZIP found in repository root."
-            exit 1
-          fi
-          echo "Using source archive: $ZIP_FILE"
-          mkdir -p /tmp/latest-project
-          unzip -q "$ZIP_FILE" -d /tmp/latest-project
-          PROJECT_ROOT=$(find /tmp/latest-project -type f \( -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -printf '%h\n' | head -n 1)
-          if [ -z "$PROJECT_ROOT" ]; then
-            echo "Could not locate Gradle project root in uploaded ZIP."
-            exit 1
-          fi
-          echo "Project root: $PROJECT_ROOT"
-          cp "$GITHUB_WORKSPACE/scripts/patch_number_jaib_backup.py" /tmp/patch_number_jaib_backup.py
-          rsync -a --delete --exclude='.git' --exclude='.github' "$PROJECT_ROOT/" "$GITHUB_WORKSPACE/"
-          python3 /tmp/patch_number_jaib_backup.py
-          test -f "$GITHUB_WORKSPACE/settings.gradle" || test -f "$GITHUB_WORKSPACE/settings.gradle.kts"
+      - name: Run Automated QA Unit & UI Tests
+        run: gradle :app:testDebugUnitTest
 
-      - name: Build APKs from extracted latest source
+      - name: Decode Release Keystore from Secrets (when configured)
+        id: keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ALKAMEL_SALES_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/alkamel-sales-release.jks"
+            echo "path=$RUNNER_TEMP/alkamel-sales-release.jks" >> "$GITHUB_OUTPUT"
+            echo "Release keystore configured securely."
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+            echo "No release keystore secret set; release build will fall back to debug signing."
+          fi
+
+      - name: Build Debug & Release APKs
+        env:
+          ALKAMEL_SALES_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ALKAMEL_SALES_STORE_PASSWORD: ${{ secrets.ALKAMEL_SALES_STORE_PASSWORD }}
+          ALKAMEL_SALES_KEY_ALIAS: ${{ secrets.ALKAMEL_SALES_KEY_ALIAS }}
+          ALKAMEL_SALES_KEY_PASSWORD: ${{ secrets.ALKAMEL_SALES_KEY_PASSWORD }}
         run: gradle :app:assembleDebug :app:assembleRelease
 
-      - name: Upload installable release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AlKamel-1.21.0-DuplicateCardFix-release
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/alkamel-sales-release.jks"
 
-      - name: Upload debug APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: AlKamel-1.21.0-DuplicateCardFix-debug
+          name: AlKamel-Sales-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Package complete extracted project
-        run: zip -qr "AlKamel_1.21.0_DuplicateCardFix_PROJECT.zip" . -x ".git/*" ".github/*" "app/build/*"
-
-      - name: Upload complete project
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: AlKamel_1.21.0_DuplicateCardFix_PROJECT
-          path: AlKamel_1.21.0_DuplicateCardFix_PROJECT.zip
+          name: AlKamel-Sales-release
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
