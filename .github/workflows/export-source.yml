@@ -1,8 +1,8 @@
-name: Export Source For Maintenance
+name: Export AlKamel-Sales Source Archive
 
 on:
   push:
-    branches: [ main ]
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 jobs:
@@ -10,12 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Export project
-        run: zip -qr alkamel-card-sender-source.zip . -x ".git/*"
-      - name: Upload source
+      - name: Export clean AlKamel-Sales source ZIP
+        run: |
+          zip -qr AlKamel-Sales-source.zip . \
+            -x ".git/*" \
+            -x "app/build/*" \
+            -x ".gradle/*" \
+            -x ".kotlin/*" \
+            -x ".build-outputs/*" \
+            -x "*.jks" \
+            -x "*.keystore" \
+            -x "AlKamel_1.21.0_DuplicateCardFix_SOURCE*.zip" \
+            -x "public/assets/*"
+      - name: Upload clean source archive
         uses: actions/upload-artifact@v4
         with:
-          name: alkamel-card-sender-source
-          path: alkamel-card-sender-source.zip
-
-# trigger export
+          name: AlKamel-Sales-source
+          path: AlKamel-Sales-source.zip
+          if-no-files-found: error
