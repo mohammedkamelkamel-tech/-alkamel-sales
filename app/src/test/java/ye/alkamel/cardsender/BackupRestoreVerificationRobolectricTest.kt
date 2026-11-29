@@ -143,9 +143,20 @@ class BackupRestoreVerificationRobolectricTest {
         context.getSharedPreferences(StorageConstants.PREF_CUSTOM_WALLET_SMS, Context.MODE_PRIVATE).edit()
             .putString("wallets", """[{"name":"محفظة كاش","sender":"Cash","sample":"حوالة 100"}]""").commit()
 
-        // SMS Archive SQLite DB
+        // SMS Archive SQLite DB (matching outgoing card SMS)
         SmsArchiveDb(context).use { db ->
-            db.upsertBatch(listOf(ArchivedSms(101L, 50L, "Jawali", "تم تحويل 100 ريال", 1730000000000L, 1)))
+            db.upsertBatch(
+                listOf(
+                    ArchivedSms(
+                        101L,
+                        50L,
+                        "775555555",
+                        "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈4185439672",
+                        1730000000000L,
+                        2
+                    )
+                )
+            )
         }
 
         // Create real backup ZIP
@@ -216,9 +227,10 @@ class BackupRestoreVerificationRobolectricTest {
                 .getString("wallets", "")!!.contains("محفظة كاش")
         )
         SmsArchiveDb(context).use { db ->
-            val convos = db.conversations()
+            val convos = db.latestMessages()
             assertEquals(1, convos.size)
-            assertEquals("تم تحويل 100 ريال", convos.first().body)
+            assertEquals("4185439672", convos.first().cardNumber)
+            assertEquals(100, convos.first().amount)
         }
 
         // Verify local device-bound license & local backup tree URI were NOT overwritten
@@ -249,7 +261,10 @@ class BackupRestoreVerificationRobolectricTest {
                 "CREATE TABLE sms_archive(id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, address TEXT NOT NULL, body TEXT NOT NULL, date INTEGER NOT NULL, type INTEGER NOT NULL)"
             )
             legacySql.execSQL(
-                "INSERT INTO sms_archive(id, thread_id, address, body, date, type) VALUES (7, 3, 'Jaib', 'حوالة قديمة من 1.21', 1730000100000, 1)"
+                "INSERT INTO sms_archive(id, thread_id, address, body, date, type) VALUES (6, 2, 'Jaib', 'حوالة غير مطابقة يجب حذفها', 1730000050000, 1)"
+            )
+            legacySql.execSQL(
+                "INSERT INTO sms_archive(id, thread_id, address, body, date, type) VALUES (7, 3, '770112233', 'شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n4195588949', 1730000100000, 2)"
             )
             legacySql.version = 1
         } finally {
@@ -399,9 +414,11 @@ class BackupRestoreVerificationRobolectricTest {
         assertEquals("رسالة اعتذار من 1.21", UnavailableCardManager.message(context))
 
         SmsArchiveDb(context).use { db ->
-            val convos = db.conversations()
+            val convos = db.latestMessages()
             assertEquals(1, convos.size)
-            assertEquals("حوالة قديمة من 1.21", convos.first().body)
+            assertEquals("4195588949", convos.first().cardNumber)
+            assertTrue(convos.first().isLoan)
+            assertEquals(100, convos.first().amount)
         }
 
         // Verify local device license stayed 100% untouched!

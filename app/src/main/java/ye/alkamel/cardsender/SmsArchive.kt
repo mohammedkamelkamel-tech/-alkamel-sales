@@ -2,6 +2,7 @@ package ye.alkamel.cardsender
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.provider.Telephony
@@ -15,90 +16,327 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * A deliberately separate read-only archive. It never writes to the app's operational database,
- * card queue, inventory, or SMS sending components.
+ * Parser for outgoing AlKamel card and loan SMS messages ONLY.
+ *
+ * Supported formats:
+ * 1) شبكة الكامل - كرت 100 ريال
+ *    رقم الكرت👈4185439672
+ *    (also supports "- رقم الكرت👇\n4185439672")
+ * 2) شبكة الكامل - سلفة 100 ريال - رقم الكرت👇
+ *    4195588949
+ */
+object CardSmsArchiveParser {
+    const val KIND_CARD = "CARD"
+    const val KIND_LOAN = "LOAN"
+
+    data class ParsedCardSms(
+        val kind: String,
+        val amount: Int,
+        val cardNumber: String
+    )
+
+    private val PATTERN = Regex(
+        pattern = """شبكة\s+الكامل\s*[-–—:]?\s*(كرت|سلف[ةه])\s+([0-9٠-٩۰-۹]+)\s*ريال(?:\s*[-–—:]?\s*|\s+)رقم\s+الكرت[^\d٠-٩۰-۹\r\n]*[\r\n\s]*([0-9٠-٩۰-۹]{4,30})""",
+        options = setOf(RegexOption.MULTILINE)
+    )
+
+    fun parse(body: String): ParsedCardSms? {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return null
+        val match = PATTERN.find(trimmed) ?: return null
+        val kindWord = match.groupValues[1]
+        val amount = normalizeDigits(match.groupValues[2]).toIntOrNull() ?: return null
+        if (amount <= 0) return null
+        val cardNumber = normalizeDigits(match.groupValues[3]).trim()
+        if (cardNumber.length < 4) return null
+        val kind = if (kindWord.startsWith("سلف")) KIND_LOAN else KIND_CARD
+        return ParsedCardSms(kind = kind, amount = amount, cardNumber = cardNumber)
+    }
+
+    private fun normalizeDigits(input: String): String = buildString(input.length) {
+        input.forEach { ch ->
+            when (ch) {
+                in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
+                in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
+                else -> append(ch)
+            }
+        }
+    }
+}
+
+/**
+ * Isolated read-only SMS archive record storing ONLY the latest 5 matching outgoing
+ * AlKamel card/loan SMS messages. Never modifies the phone's native SMS provider.
  */
 data class ArchivedSms(
-    val id: Long, val threadId: Long, val address: String, val body: String,
-    val date: Long, val type: Int
-)
+    val id: Long,
+    val threadId: Long,
+    val address: String,
+    val body: String,
+    val date: Long,
+    val type: Int,
+    val amount: Int = 0,
+    val cardNumber: String = "",
+    val messageKind: String = CardSmsArchiveParser.KIND_CARD
+) {
+    val isLoan: Boolean get() = messageKind == CardSmsArchiveParser.KIND_LOAN
+    val typeLabelAr: String get() = if (isLoan) "سلفة" else "كرت"
+}
 
 class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, StorageConstants.SMS_ARCHIVE_DB_NAME, null, 1
+    context.applicationContext, StorageConstants.SMS_ARCHIVE_DB_NAME, null, DB_VERSION
 ) {
+    companion object {
+        const val DB_VERSION = 2
+        const val MAX_ARCHIVED_MESSAGES = 5
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("""CREATE TABLE IF NOT EXISTS sms_archive(
-            id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, address TEXT NOT NULL,
-            body TEXT NOT NULL, date INTEGER NOT NULL, type INTEGER NOT NULL)""")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS sms_archive(
+                id INTEGER PRIMARY KEY,
+                thread_id INTEGER NOT NULL,
+                address TEXT NOT NULL,
+                body TEXT NOT NULL,
+                date INTEGER NOT NULL,
+                type INTEGER NOT NULL,
+                amount INTEGER NOT NULL DEFAULT 0,
+                card_number TEXT NOT NULL DEFAULT '',
+                message_kind TEXT NOT NULL DEFAULT 'CARD'
+            )"""
+        )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_thread_date ON sms_archive(thread_id,date)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_address ON sms_archive(address)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_date_id ON sms_archive(date DESC, id DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_card_number ON sms_archive(card_number)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    fun upsertBatch(items: List<ArchivedSms>) {
-        if (items.isEmpty()) return
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        ensureSchemaColumns(db)
+        pruneNonMatchingAndTrimLocked(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) {
+            ensureSchemaColumns(db)
+        }
+    }
+
+    private fun ensureSchemaColumns(db: SQLiteDatabase) {
+        val columns = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info(sms_archive)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            if (nameIdx >= 0) {
+                while (c.moveToNext()) columns.add(c.getString(nameIdx))
+            }
+        }
+        if (columns.isEmpty()) {
+            onCreate(db)
+            return
+        }
+        if ("amount" !in columns) {
+            db.execSQL("ALTER TABLE sms_archive ADD COLUMN amount INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("card_number" !in columns) {
+            db.execSQL("ALTER TABLE sms_archive ADD COLUMN card_number TEXT NOT NULL DEFAULT ''")
+        }
+        if ("message_kind" !in columns) {
+            db.execSQL("ALTER TABLE sms_archive ADD COLUMN message_kind TEXT NOT NULL DEFAULT 'CARD'")
+        }
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_date_id ON sms_archive(date DESC, id DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_card_number ON sms_archive(card_number)")
+    }
+
+    /**
+     * Inserts ONLY matching outgoing card/loan SMS messages, avoids duplicates by card number,
+     * and automatically deletes the oldest entries so the archive NEVER exceeds 5 rows.
+     */
+    fun upsertBatch(items: List<ArchivedSms>): Int {
+        if (items.isEmpty()) return 0
+
+        val normalized = items
+            .asSequence()
+            .filter { it.type == Telephony.Sms.MESSAGE_TYPE_SENT }
+            .mapNotNull { item ->
+                val parsed = CardSmsArchiveParser.parse(item.body) ?: return@mapNotNull null
+                item.copy(
+                    amount = parsed.amount,
+                    cardNumber = parsed.cardNumber,
+                    messageKind = parsed.kind
+                )
+            }
+            .sortedWith(compareByDescending<ArchivedSms> { it.date }.thenByDescending { it.id })
+            .distinctBy { it.cardNumber }
+            .take(MAX_ARCHIVED_MESSAGES)
+            .toList()
+
+        if (normalized.isEmpty()) return 0
+
         val db = writableDatabase
         db.beginTransaction()
         try {
-            items.forEach { item ->
+            normalized.forEach { item ->
+                // Never keep duplicate rows for the same card number
+                db.delete("sms_archive", "card_number = ? AND id != ?", arrayOf(item.cardNumber, item.id.toString()))
                 val v = ContentValues().apply {
-                    put("id", item.id); put("thread_id", item.threadId); put("address", item.address)
-                    put("body", item.body); put("date", item.date); put("type", item.type)
+                    put("id", item.id)
+                    put("thread_id", item.threadId)
+                    put("address", item.address)
+                    put("body", item.body)
+                    put("date", item.date)
+                    put("type", Telephony.Sms.MESSAGE_TYPE_SENT)
+                    put("amount", item.amount)
+                    put("card_number", item.cardNumber)
+                    put("message_kind", item.messageKind)
                 }
                 db.insertWithOnConflict("sms_archive", null, v, SQLiteDatabase.CONFLICT_REPLACE)
             }
+            trimToLatestFiveLocked(db)
             db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        } finally {
+            db.endTransaction()
+        }
+        return normalized.size
     }
+
+    /**
+     * Purges any non-matching or non-outgoing rows (e.g., after restoring an older backup),
+     * deduplicates by card number, trims to the latest 5 messages, and compacts the SQLite file.
+     */
+    fun pruneAndCompact() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ensureSchemaColumns(db)
+            pruneNonMatchingAndTrimLocked(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        runCatching {
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { while (it.moveToNext()) { } }
+            db.execSQL("VACUUM")
+        }
+    }
+
+    private fun pruneNonMatchingAndTrimLocked(db: SQLiteDatabase) {
+        val valid = mutableListOf<ArchivedSms>()
+        db.rawQuery(
+            "SELECT id, thread_id, address, body, date, type FROM sms_archive ORDER BY date DESC, id DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val type = c.getInt(5)
+                if (type != Telephony.Sms.MESSAGE_TYPE_SENT) continue
+                val body = c.getString(3) ?: ""
+                val parsed = CardSmsArchiveParser.parse(body) ?: continue
+                valid.add(
+                    ArchivedSms(
+                        id = c.getLong(0),
+                        threadId = c.getLong(1),
+                        address = c.getString(2) ?: "",
+                        body = body,
+                        date = c.getLong(4),
+                        type = Telephony.Sms.MESSAGE_TYPE_SENT,
+                        amount = parsed.amount,
+                        cardNumber = parsed.cardNumber,
+                        messageKind = parsed.kind
+                    )
+                )
+            }
+        }
+        val keep = valid
+            .sortedWith(compareByDescending<ArchivedSms> { it.date }.thenByDescending { it.id })
+            .distinctBy { it.cardNumber }
+            .take(MAX_ARCHIVED_MESSAGES)
+
+        db.delete("sms_archive", null, null)
+        keep.forEach { item ->
+            val v = ContentValues().apply {
+                put("id", item.id)
+                put("thread_id", item.threadId)
+                put("address", item.address)
+                put("body", item.body)
+                put("date", item.date)
+                put("type", Telephony.Sms.MESSAGE_TYPE_SENT)
+                put("amount", item.amount)
+                put("card_number", item.cardNumber)
+                put("message_kind", item.messageKind)
+            }
+            db.insertWithOnConflict("sms_archive", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    private fun trimToLatestFiveLocked(db: SQLiteDatabase) {
+        db.execSQL(
+            """DELETE FROM sms_archive
+               WHERE id NOT IN (
+                   SELECT id FROM sms_archive
+                   ORDER BY date DESC, id DESC
+                   LIMIT $MAX_ARCHIVED_MESSAGES
+               )"""
+        )
+    }
+
+    fun count(): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM sms_archive", null
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     fun maxArchivedId(): Long = readableDatabase.rawQuery(
         "SELECT COALESCE(MAX(id),0) FROM sms_archive", null
     ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
 
-    fun conversations(): List<ArchivedSms> {
-        val sql = """SELECT s.* FROM sms_archive s
-            WHERE NOT EXISTS (SELECT 1 FROM sms_archive newer WHERE newer.thread_id=s.thread_id
-              AND (newer.date>s.date OR (newer.date=s.date AND newer.id>s.id)))
-            ORDER BY s.date DESC, s.id DESC"""
+    /**
+     * Returns up to the latest 5 matching outgoing card/loan SMS messages ordered newest -> oldest.
+     */
+    fun latestMessages(query: String = ""): List<ArchivedSms> {
         val out = mutableListOf<ArchivedSms>()
-        readableDatabase.rawQuery(sql, null).use { c -> while (c.moveToNext()) out.add(read(c)) }
-        return out
-    }
-
-    fun messages(threadId: Long, query: String = ""): List<ArchivedSms> {
-        val out = mutableListOf<ArchivedSms>()
-        val q = query.trim()
-        val sql = if (q.isEmpty()) "SELECT * FROM sms_archive WHERE thread_id=? ORDER BY date ASC,id ASC"
-            else "SELECT * FROM sms_archive WHERE thread_id=? AND (body LIKE ? OR address LIKE ?) ORDER BY date ASC,id ASC"
-        val args = if (q.isEmpty()) arrayOf(threadId.toString()) else arrayOf(threadId.toString(), "%$q%", "%$q%")
-        readableDatabase.rawQuery(sql, args).use { c -> while (c.moveToNext()) out.add(read(c)) }
-        return out
-    }
-
-    /** One best (newest matching) hit per conversation, so global search never floods
-     * the result list with hundreds of messages from the same sender/thread. */
-    fun search(query: String): List<ArchivedSms> {
-        val out = mutableListOf<ArchivedSms>()
-        val pattern = "%${query.trim()}%"
-        val sql = """SELECT s.* FROM sms_archive s
-            WHERE (s.body LIKE ? OR s.address LIKE ?)
-              AND NOT EXISTS (
-                SELECT 1 FROM sms_archive newer
-                WHERE newer.thread_id=s.thread_id
-                  AND (newer.body LIKE ? OR newer.address LIKE ?)
-                  AND (newer.date>s.date OR (newer.date=s.date AND newer.id>s.id))
-              )
-            ORDER BY s.date DESC,s.id DESC LIMIT 500"""
-        readableDatabase.rawQuery(sql, arrayOf(pattern, pattern, pattern, pattern)).use { c ->
+        val sql = """SELECT id, thread_id, address, body, date, type, amount, card_number, message_kind
+            FROM sms_archive
+            ORDER BY date DESC, id DESC
+            LIMIT $MAX_ARCHIVED_MESSAGES"""
+        readableDatabase.rawQuery(sql, null).use { c ->
             while (c.moveToNext()) out.add(read(c))
         }
-        return out
+        val q = query.trim()
+        if (q.isEmpty()) return out
+        return out.filter { msg ->
+            msg.address.contains(q, ignoreCase = true) ||
+                msg.cardNumber.contains(q, ignoreCase = true) ||
+                msg.amount.toString().contains(q) ||
+                msg.body.contains(q, ignoreCase = true) ||
+                msg.typeLabelAr.contains(q, ignoreCase = true)
+        }
     }
 
-    private fun read(c: android.database.Cursor) = ArchivedSms(
-        c.getLong(0),c.getLong(1),c.getString(2) ?: "",c.getString(3) ?: "",
-        c.getLong(4),c.getInt(5)
-    )
+    fun conversations(): List<ArchivedSms> = latestMessages()
+
+    fun messages(threadId: Long, query: String = ""): List<ArchivedSms> =
+        latestMessages(query).filter { it.threadId == threadId }
+
+    fun search(query: String): List<ArchivedSms> = latestMessages(query)
+
+    private fun read(c: Cursor): ArchivedSms {
+        val body = c.getString(3) ?: ""
+        val storedAmount = if (c.columnCount > 6) c.getInt(6) else 0
+        val storedCard = if (c.columnCount > 7) c.getString(7).orEmpty() else ""
+        val storedKind = if (c.columnCount > 8) c.getString(8).orEmpty() else ""
+        val parsed = if (storedAmount <= 0 || storedCard.isBlank() || storedKind.isBlank()) {
+            CardSmsArchiveParser.parse(body)
+        } else null
+        return ArchivedSms(
+            id = c.getLong(0),
+            threadId = c.getLong(1),
+            address = c.getString(2) ?: "",
+            body = body,
+            date = c.getLong(4),
+            type = c.getInt(5),
+            amount = if (storedAmount > 0) storedAmount else (parsed?.amount ?: 0),
+            cardNumber = storedCard.ifBlank { parsed?.cardNumber.orEmpty() },
+            messageKind = storedKind.ifBlank { parsed?.kind ?: CardSmsArchiveParser.KIND_CARD }
+        )
+    }
 }
 
 object SmsArchiveGate {
@@ -107,66 +345,115 @@ object SmsArchiveGate {
 }
 
 object SmsArchiveSync {
-    fun run(context: Context): Int = synchronized(SmsArchiveGate.lock) {
+    private const val KEY_LAST_PROVIDER_ID = "last_provider_id"
+    private const val KEY_V2_SEEDED = "archive_v2_seeded"
+
+    /**
+     * Reads ONLY outgoing sent SMS from the phone's SMS provider (strictly read-only:
+     * never modifies or deletes any message in the phone's SMS app), filters for the two
+     * AlKamel card/loan formats, and keeps at most the latest 5 matching messages in the
+     * app's archive DB.
+     */
+    fun run(context: Context, forceFullScan: Boolean = false): Int = synchronized(SmsArchiveGate.lock) {
         if (androidx.core.content.ContextCompat.checkSelfPermission(
                 context, android.Manifest.permission.READ_SMS
-            ) != android.content.pm.PackageManager.PERMISSION_GRANTED) return -1
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return -1
 
         val prefs = context.getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_SYNC, Context.MODE_PRIVATE)
-        var lastId = prefs.getLong("last_provider_id", 0L)
+        val alreadySeeded = prefs.getBoolean(KEY_V2_SEEDED, false)
         val db = SmsArchiveDb(context)
-        var imported = 0
+        val shouldScanAll = forceFullScan || !alreadySeeded || db.count() < SmsArchiveDb.MAX_ARCHIVED_MESSAGES
+        val lastId = if (shouldScanAll) 0L else prefs.getLong(KEY_LAST_PROVIDER_ID, 0L)
+
         val projection = arrayOf("_id", "thread_id", "address", "body", "date", "type")
+        val sentType = Telephony.Sms.MESSAGE_TYPE_SENT.toString()
+
         try {
-            // The cursor is stored separately from the archive DB. Restoring an archive made
-            // on another device therefore cannot skip this phone's SMS provider records.
+            val selection = if (lastId > 0L) "type = ? AND _id > ?" else "type = ?"
+            val selectionArgs = if (lastId > 0L) arrayOf(sentType, lastId.toString()) else arrayOf(sentType)
+
+            // Read newest outgoing messages first so we stop as soon as we collect 5 unique matching messages.
             val cursor = context.contentResolver.query(
-                Telephony.Sms.CONTENT_URI, projection, "_id > ?", arrayOf(lastId.toString()), "_id ASC"
+                Telephony.Sms.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                "date DESC, _id DESC"
             ) ?: error("تعذر الوصول إلى سجل رسائل SMS")
+
+            val matches = ArrayList<ArchivedSms>(SmsArchiveDb.MAX_ARCHIVED_MESSAGES)
+            val seenCards = HashSet<String>(SmsArchiveDb.MAX_ARCHIVED_MESSAGES)
+            var highestSeenId = lastId
+
             cursor.use { c ->
-                val id = c.getColumnIndexOrThrow("_id")
-                val thread = c.getColumnIndexOrThrow("thread_id")
-                val address = c.getColumnIndexOrThrow("address")
-                val body = c.getColumnIndexOrThrow("body")
-                val date = c.getColumnIndexOrThrow("date")
-                val type = c.getColumnIndexOrThrow("type")
-                val batch = ArrayList<ArchivedSms>(100)
-                var scanned = 0
+                val idIdx = c.getColumnIndexOrThrow("_id")
+                val threadIdx = c.getColumnIndexOrThrow("thread_id")
+                val addressIdx = c.getColumnIndexOrThrow("address")
+                val bodyIdx = c.getColumnIndexOrThrow("body")
+                val dateIdx = c.getColumnIndexOrThrow("date")
+                val typeIdx = c.getColumnIndexOrThrow("type")
+
                 while (c.moveToNext()) {
-                    val providerId = c.getLong(id)
-                    val kind = c.getInt(type)
-                    if (kind == Telephony.Sms.MESSAGE_TYPE_INBOX ||
-                        kind == Telephony.Sms.MESSAGE_TYPE_SENT ||
-                        kind == Telephony.Sms.MESSAGE_TYPE_OUTBOX) {
-                        batch.add(ArchivedSms(providerId, c.getLong(thread),
-                            c.getString(address) ?: "", c.getString(body) ?: "", c.getLong(date), kind))
-                    }
-                    scanned++
-                    if (scanned >= 100) {
-                        db.upsertBatch(batch)
-                        imported += batch.size
-                        batch.clear()
-                        lastId = providerId
-                        prefs.edit().putLong("last_provider_id", lastId).commit()
-                        scanned = 0
-                    }
-                }
-                if (batch.isNotEmpty()) {
-                    db.upsertBatch(batch)
-                    imported += batch.size
-                }
-                if (scanned > 0) {
-                    // The final provider ID is safe to commit only after the pending batch.
-                    lastId = c.let { if (it.moveToLast()) it.getLong(id) else lastId }
-                    prefs.edit().putLong("last_provider_id", lastId).commit()
+                    val providerId = c.getLong(idIdx)
+                    if (providerId > highestSeenId) highestSeenId = providerId
+
+                    val kind = c.getInt(typeIdx)
+                    if (kind != Telephony.Sms.MESSAGE_TYPE_SENT) continue
+
+                    val body = c.getString(bodyIdx) ?: continue
+                    val parsed = CardSmsArchiveParser.parse(body) ?: continue
+                    if (!seenCards.add(parsed.cardNumber)) continue
+
+                    matches.add(
+                        ArchivedSms(
+                            id = providerId,
+                            threadId = c.getLong(threadIdx),
+                            address = c.getString(addressIdx) ?: "",
+                            body = body,
+                            date = c.getLong(dateIdx),
+                            type = Telephony.Sms.MESSAGE_TYPE_SENT,
+                            amount = parsed.amount,
+                            cardNumber = parsed.cardNumber,
+                            messageKind = parsed.kind
+                        )
+                    )
+                    if (matches.size >= SmsArchiveDb.MAX_ARCHIVED_MESSAGES) break
                 }
             }
+
+            // Capture the true max sent _id so we don't rescan older rows unnecessarily on next run.
+            if (shouldScanAll) {
+                context.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    arrayOf("_id"),
+                    "type = ?",
+                    arrayOf(sentType),
+                    "_id DESC"
+                )?.use { maxCur ->
+                    if (maxCur.moveToFirst()) {
+                        val topId = maxCur.getLong(0)
+                        if (topId > highestSeenId) highestSeenId = topId
+                    }
+                }
+            }
+
+            val imported = if (matches.isNotEmpty()) db.upsertBatch(matches) else 0
+            db.pruneAndCompact()
+
+            prefs.edit()
+                .putLong(KEY_LAST_PROVIDER_ID, highestSeenId)
+                .putBoolean(KEY_V2_SEEDED, true)
+                .commit()
+
             return imported
-        } finally { db.close() }
+        } finally {
+            db.close()
+        }
     }
 }
 
-class SmsArchiveSyncWorker(c: Context, p: WorkerParameters) : Worker(c,p) {
+class SmsArchiveSyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, Context.MODE_PRIVATE)
         return try {
@@ -174,8 +461,10 @@ class SmsArchiveSyncWorker(c: Context, p: WorkerParameters) : Worker(c,p) {
             if (result < 0) {
                 prefs.edit().putString("sync_status", "permission_denied").apply()
             } else {
-                prefs.edit().putString("sync_status", "ok")
-                    .putLong("last_sync_time", System.currentTimeMillis()).apply()
+                prefs.edit()
+                    .putString("sync_status", "ok")
+                    .putLong("last_sync_time", System.currentTimeMillis())
+                    .apply()
             }
             Result.success()
         } catch (_: Exception) {
@@ -186,13 +475,15 @@ class SmsArchiveSyncWorker(c: Context, p: WorkerParameters) : Worker(c,p) {
     }
 }
 
-class SmsArchiveBackupWorker(c: Context, p: WorkerParameters) : Worker(c,p) {
+class SmsArchiveBackupWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, Context.MODE_PRIVATE)
         return try {
             SmsArchiveBackup.create(applicationContext)
-            prefs.edit().putString("backup_status", "ok")
-                .putLong("last_backup_time", System.currentTimeMillis()).apply()
+            prefs.edit()
+                .putString("backup_status", "ok")
+                .putLong("last_backup_time", System.currentTimeMillis())
+                .apply()
             Result.success()
         } catch (_: Exception) {
             prefs.edit().putString("backup_status", "error").apply()
@@ -210,10 +501,10 @@ object SmsArchiveBackup {
         val target = File(dir, "${StorageConstants.SMS_ARCHIVE_BACKUP_PREFIX}$stamp.zip")
         val db = context.getDatabasePath(StorageConstants.SMS_ARCHIVE_DB_NAME)
         if (!db.exists()) error("لا توجد قاعدة بيانات للأرشيف حتى الآن")
-        // Checkpoint WAL so the standalone database file contains the latest committed rows.
-        val checkpoint = SQLiteDatabase.openDatabase(db.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
-        try { checkpoint.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { while (it.moveToNext()) { } } }
-        finally { checkpoint.close() }
+
+        // Enforce strict 5-message limit and VACUUM before packaging so backups stay minimal.
+        SmsArchiveDb(context).use { it.pruneAndCompact() }
+
         val temp = File(dir, target.name + ".tmp")
         val verifyDb = File(dir, db.name + ".verify")
         val previous = File(dir, target.name + ".previous")
@@ -224,7 +515,7 @@ object SmsArchiveBackup {
                 db.inputStream().buffered().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
-            // Verify both ZIP readability and the SQLite database before publishing the backup.
+            // Verify both ZIP readability, SQLite integrity, and strict 5-message cap before publishing.
             java.util.zip.ZipFile(temp).use { z ->
                 val entries = z.entries()
                 require(entries.hasMoreElements()) { "ملف النسخة الاحتياطية فارغ" }
@@ -241,8 +532,13 @@ object SmsArchiveBackup {
                 }
                 verify.rawQuery("SELECT COUNT(*) FROM sms_archive", null).use { c ->
                     if (!c.moveToFirst()) error("تعذر قراءة محتويات النسخة الاحتياطية")
+                    if (c.getInt(0) > SmsArchiveDb.MAX_ARCHIVED_MESSAGES) {
+                        error("عدد رسائل النسخة الاحتياطية يتجاوز الحد المسموح (5)")
+                    }
                 }
-            } finally { verify.close() }
+            } finally {
+                verify.close()
+            }
 
             if (previous.exists() && !previous.delete()) error("تعذر تنظيف النسخة السابقة المؤقتة")
             if (target.exists() && !target.renameTo(previous)) error("تعذر تجهيز نسخة اليوم للاستبدال")

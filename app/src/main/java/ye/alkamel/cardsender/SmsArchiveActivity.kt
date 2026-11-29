@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -53,16 +52,19 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelCard
 import ye.alkamel.cardsender.ui.components.AlKamelConfirmDialog
 import ye.alkamel.cardsender.ui.components.AlKamelEmptyState
-import ye.alkamel.cardsender.ui.components.AlKamelListItem
+import ye.alkamel.cardsender.ui.components.AlKamelIconActionButton
 import ye.alkamel.cardsender.ui.components.AlKamelLoadingIndicator
 import ye.alkamel.cardsender.ui.components.AlKamelOutlinedButton
+import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
 import ye.alkamel.cardsender.ui.components.AlKamelSecondaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelTopBar
 import ye.alkamel.cardsender.ui.components.BadgeTone
+import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelRadius
 import ye.alkamel.cardsender.ui.theme.AlKamelSalesTheme
@@ -112,16 +114,51 @@ class SmsArchiveActivity : ComponentActivity() {
         val ext = AlKamelTheme.colors
 
         var refreshKey by remember { mutableIntStateOf(0) }
-        var activeThreadId by rememberSaveable { mutableStateOf<Long?>(null) }
-        var activeAddress by rememberSaveable { mutableStateOf("") }
-        var globalQuery by rememberSaveable { mutableStateOf("") }
-        var threadQuery by rememberSaveable { mutableStateOf("") }
+        var searchQuery by rememberSaveable { mutableStateOf("") }
         var busyMessage by remember { mutableStateOf<String?>(null) }
         var showRestoreConfirm by remember { mutableStateOf(false) }
+
+        var messages by remember { mutableStateOf<List<ArchivedSms>>(emptyList()) }
+        var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var loadingMessages by remember { mutableStateOf(true) }
+
+        fun triggerSync(forceFull: Boolean, showToast: Boolean) {
+            if (ContextCompat.checkSelfPermission(
+                    this@SmsArchiveActivity, Manifest.permission.READ_SMS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                if (showToast) {
+                    Toast.makeText(this@SmsArchiveActivity, "اسمح للتطبيق بقراءة SMS لمزامنة آخر 5 رسائل", Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            if (showToast) busyMessage = "جارٍ مزامنة أحدث 5 رسائل كروت صادرة…"
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { SmsArchiveSync.run(this@SmsArchiveActivity, forceFullScan = forceFull) }
+                }
+                if (showToast) busyMessage = null
+                res.onSuccess {
+                    getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, MODE_PRIVATE).edit()
+                        .putString("sync_status", "ok")
+                        .putLong("last_sync_time", System.currentTimeMillis())
+                        .apply()
+                    refreshKey++
+                    if (showToast) {
+                        Toast.makeText(this@SmsArchiveActivity, "تم تحديث أرشيف أحدث 5 رسائل بنجاح", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { e ->
+                    if (showToast) {
+                        Toast.makeText(this@SmsArchiveActivity, e.message ?: "تعذرت المزامنة", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
 
         val permLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestMultiplePermissions()
         ) {
+            triggerSync(forceFull = true, showToast = false)
             refreshKey++
         }
 
@@ -129,13 +166,14 @@ class SmsArchiveActivity : ComponentActivity() {
             contract = ActivityResultContracts.OpenDocument()
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            busyMessage = "جارٍ التحقق من قاعدة البيانات واستعادة أرشيف SMS…"
+            busyMessage = "جارٍ التحقق من قاعدة البيانات واستعادة أرشيف آخر 5 رسائل…"
             scope.launch {
                 val failure = withContext(Dispatchers.IO) {
                     try {
                         db.close()
                         restoreArchiveFile(uri)
                         db = SmsArchiveDb(this@SmsArchiveActivity)
+                        db.pruneAndCompact()
                         null
                     } catch (e: Exception) {
                         db = SmsArchiveDb(this@SmsArchiveActivity)
@@ -145,8 +183,7 @@ class SmsArchiveActivity : ComponentActivity() {
                 busyMessage = null
                 refreshKey++
                 if (failure == null) {
-                    activeThreadId = null
-                    Toast.makeText(this@SmsArchiveActivity, "تمت استعادة أرشيف SMS فقط بنجاح", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@SmsArchiveActivity, "تمت استعادة أرشيف أحدث 5 رسائل بنجاح", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this@SmsArchiveActivity, failure.message ?: "فشلت الاستعادة", Toast.LENGTH_LONG).show()
                 }
@@ -163,12 +200,51 @@ class SmsArchiveActivity : ComponentActivity() {
             }
             if (missing.isNotEmpty()) {
                 permLauncher.launch(missing.toTypedArray())
+            } else {
+                triggerSync(forceFull = false, showToast = false)
             }
         }
 
-        BackHandler(enabled = activeThreadId != null) {
-            activeThreadId = null
-            threadQuery = ""
+        LaunchedEffect(refreshKey, searchQuery) {
+            loadingMessages = true
+            val (loaded, names) = withContext(Dispatchers.IO) {
+                val list = runCatching { db.latestMessages(searchQuery) }.getOrDefault(emptyList())
+                val resolved = mutableMapOf<String, String>()
+                list.asSequence().map { it.address }.distinct().forEach { addr ->
+                    contactName(addr)?.let { resolved[addr] = it }
+                }
+                list to resolved
+            }
+            messages = loaded
+            contactNames = names
+            loadingMessages = false
+        }
+
+        val statusPrefs = remember(refreshKey) {
+            getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, MODE_PRIVATE)
+        }
+        val syncStatus = statusPrefs.getString("sync_status", "never")
+        val lastSync = statusPrefs.getLong("last_sync_time", 0L)
+        val lastBackup = statusPrefs.getLong("last_backup_time", 0L)
+        val syncLine = when (syncStatus) {
+            "ok" -> "آخر مزامنة ناجحة: ${ArabicTextFormat.ltr(formatDate(lastSync))}"
+            "permission_denied" -> "اسمح للتطبيق بقراءة SMS لتفعيل الأرشيف"
+            "error" -> "تعذرت المزامنة الأخيرة؛ ستُعاد المحاولة لاحقاً"
+            else -> "المزامنة التلقائية تقرأ رسائل الكروت والسلف الصادرة فقط"
+        }
+        val backupLine = if (lastBackup > 0L) {
+            "آخر نسخة للأرشيف: ${ArabicTextFormat.ltr(formatDate(lastBackup))}"
+        } else {
+            "النسخ الاحتياطي للأرشيف يحفظ أحدث 5 رسائل فقط لتقليل الحجم"
+        }
+        val hasReadSms = ContextCompat.checkSelfPermission(
+            this@SmsArchiveActivity, Manifest.permission.READ_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        fun copyText(label: String, text: String) {
+            val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clip.setPrimaryClip(ClipData.newPlainText(label, text))
+            Toast.makeText(this@SmsArchiveActivity, "تم نسخ $label", Toast.LENGTH_SHORT).show()
         }
 
         Surface(
@@ -177,272 +253,256 @@ class SmsArchiveActivity : ComponentActivity() {
                 .navigationBarsPadding(),
             color = MaterialTheme.colorScheme.background
         ) {
-            if (activeThreadId == null) {
-                val statusPrefs = remember(refreshKey) {
-                    getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, MODE_PRIVATE)
-                }
-                val syncStatus = statusPrefs.getString("sync_status", "never")
-                val lastSync = statusPrefs.getLong("last_sync_time", 0L)
-                val lastBackup = statusPrefs.getLong("last_backup_time", 0L)
-                val syncLine = when (syncStatus) {
-                    "ok" -> "آخر مزامنة ناجحة: ${ArabicTextFormat.ltr(formatDate(lastSync))}"
-                    "permission_denied" -> "اسمح للتطبيق بقراءة SMS لتفعيل الأرشيف"
-                    "error" -> "تعذرت المزامنة الأخيرة؛ ستُعاد المحاولة في الموعد القادم"
-                    else -> "المزامنة التلقائية كل 6 ساعات"
-                }
-                val backupLine = if (lastBackup > 0L) {
-                    "آخر نسخة للأرشيف: ${ArabicTextFormat.ltr(formatDate(lastBackup))}"
-                } else {
-                    "النسخ الاحتياطي التلقائي للأرشيف يومياً"
-                }
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AlKamelTopBar(
+                    title = "أرشيف رسائل الكروت (أحدث 5)",
+                    subtitle = "الرسائل الصادرة المطابقة فقط • لا يحذف من الهاتف",
+                    onBack = { finish() }
+                )
 
-                var conversations by remember { mutableStateOf<List<ArchivedSms>>(emptyList()) }
-                var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-                var loadingConversations by remember { mutableStateOf(true) }
-
-                LaunchedEffect(refreshKey, globalQuery) {
-                    loadingConversations = true
-                    val (loaded, names) = withContext(Dispatchers.IO) {
-                        val list = runCatching {
-                            if (globalQuery.isBlank()) db.conversations() else db.search(globalQuery)
-                        }.getOrDefault(emptyList())
-                        val resolved = mutableMapOf<String, String>()
-                        list.asSequence().map { it.address }.distinct().forEach { addr ->
-                            contactName(addr)?.let { resolved[addr] = it }
-                        }
-                        list to resolved
-                    }
-                    conversations = loaded
-                    contactNames = names
-                    loadingConversations = false
-                }
-                val hasReadSms = ContextCompat.checkSelfPermission(
-                    this@SmsArchiveActivity, Manifest.permission.READ_SMS
-                ) == PackageManager.PERMISSION_GRANTED
-
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 760.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = AlKamelSpacing.screenHorizontal,
+                        vertical = AlKamelSpacing.sm
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                 ) {
-                    AlKamelTopBar(
-                        title = "أرشيف جميع رسائل SMS",
-                        subtitle = "قاعدة بيانات مستقلة للقراءة فقط",
-                        onBack = { finish() }
-                    )
+                    busyMessage?.let { msg ->
+                        item { AlKamelLoadingIndicator(message = msg) }
+                    }
 
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp),
-                        contentPadding = PaddingValues(
-                            horizontal = AlKamelSpacing.screenHorizontal,
-                            vertical = AlKamelSpacing.sm
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
-                    ) {
-                        busyMessage?.let { msg ->
-                            item { AlKamelLoadingIndicator(message = msg) }
-                        }
-
-                        item {
-                            AlKamelCard {
-                                Text(syncLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(backupLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-                                ) {
-                                    AlKamelSecondaryButton(
-                                        text = "نسخة احتياطية",
-                                        icon = AlKamelIcons.Backup,
-                                        enabled = busyMessage == null,
-                                        modifier = Modifier.weight(1f),
-                                        tag = "archive_backup_btn",
-                                        onClick = {
-                                            busyMessage = "جارٍ إنشاء نسخة أرشيف SMS…"
-                                            scope.launch {
-                                                val res = withContext(Dispatchers.IO) {
-                                                    runCatching { SmsArchiveBackup.create(this@SmsArchiveActivity) }
-                                                }
-                                                busyMessage = null
-                                                res.onSuccess { file ->
-                                                    getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, MODE_PRIVATE).edit()
-                                                        .putString("backup_status", "ok")
-                                                        .putLong("last_backup_time", System.currentTimeMillis())
-                                                        .apply()
-                                                    refreshKey++
-                                                    Toast.makeText(this@SmsArchiveActivity, "تم التحقق من النسخة: ${file.name}", Toast.LENGTH_LONG).show()
-                                                }.onFailure { e ->
-                                                    Toast.makeText(this@SmsArchiveActivity, e.message ?: "فشل النسخ", Toast.LENGTH_LONG).show()
-                                                }
+                    item {
+                        AlKamelCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "سعة الأرشيف المحدودة",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                AlKamelBadge(
+                                    label = "${ArabicTextFormat.number(messages.size)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES}",
+                                    tone = BadgeTone.INFO,
+                                    showDot = false
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(AlKamelSpacing.xxs))
+                            Text(
+                                text = syncLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = backupLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "عند وصول رسالة جديدة يُحذف الأقدم من قاعدة بيانات التطبيق فقط دون المساس برسائل الهاتف.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                            AlKamelPrimaryButton(
+                                text = "مزامنة أحدث 5 رسائل الآن",
+                                icon = AlKamelIcons.Refresh,
+                                enabled = busyMessage == null,
+                                modifier = Modifier.fillMaxWidth(),
+                                tag = "archive_sync_now_btn",
+                                onClick = { triggerSync(forceFull = true, showToast = true) }
+                            )
+                            Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
+                            ) {
+                                AlKamelSecondaryButton(
+                                    text = "نسخة احتياطية",
+                                    icon = AlKamelIcons.Backup,
+                                    enabled = busyMessage == null,
+                                    modifier = Modifier.weight(1f),
+                                    tag = "archive_backup_btn",
+                                    onClick = {
+                                        busyMessage = "جارٍ إنشاء نسخة مصغّرة للأرشيف…"
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.IO) {
+                                                runCatching { SmsArchiveBackup.create(this@SmsArchiveActivity) }
+                                            }
+                                            busyMessage = null
+                                            res.onSuccess { file ->
+                                                getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_STATUS, MODE_PRIVATE).edit()
+                                                    .putString("backup_status", "ok")
+                                                    .putLong("last_backup_time", System.currentTimeMillis())
+                                                    .apply()
+                                                refreshKey++
+                                                Toast.makeText(
+                                                    this@SmsArchiveActivity,
+                                                    "تم حفظ نسخة الأرشيف المصغّرة: ${file.name}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }.onFailure { e ->
+                                                Toast.makeText(this@SmsArchiveActivity, e.message ?: "فشل النسخ", Toast.LENGTH_LONG).show()
                                             }
                                         }
-                                    )
-                                    AlKamelOutlinedButton(
-                                        text = "استعادة الأرشيف",
-                                        icon = AlKamelIcons.Restore,
-                                        enabled = busyMessage == null,
-                                        modifier = Modifier.weight(1f),
-                                        tag = "archive_restore_btn",
-                                        onClick = { showRestoreConfirm = true }
-                                    )
-                                }
-                            }
-                        }
-
-                        item {
-                            AlKamelSearchBar(
-                                query = globalQuery,
-                                onQueryChange = { globalQuery = it },
-                                placeholder = "ابحث في جميع الرسائل أو الأرقام أو أرقام الكروت…",
-                                tag = "archive_global_search"
-                            )
-                        }
-
-                        if (loadingConversations && conversations.isEmpty()) {
-                            item { AlKamelLoadingIndicator(message = "جارٍ تحميل أرشيف الرسائل…") }
-                        } else if (conversations.isEmpty()) {
-                            item {
-                                AlKamelEmptyState(
-                                    icon = AlKamelIcons.SmsArchive,
-                                    title = if (hasReadSms) "لا توجد رسائل محفوظة بعد" else "يلزم إذن قراءة رسائل SMS",
-                                    description = if (hasReadSms) "تتم المزامنة التلقائية كل 6 ساعات لعرض الرسائل هنا بأمان."
-                                    else "اسمح للتطبيق بقراءة الرسائل لعرض أرشيف المحادثات."
-                                )
-                            }
-                        } else {
-                            items(conversations, key = { "${it.threadId}_${it.id}" }) { msg ->
-                                val displayName = contactNames[msg.address] ?: ArabicTextFormat.ltr(msg.address)
-                                AlKamelListItem(
-                                    title = displayName,
-                                    subtitle = msg.body,
-                                    meta = ArabicTextFormat.ltr(formatDate(msg.date)),
-                                    leadingIcon = AlKamelIcons.SmsArchive,
-                                    accentColor = ext.info,
-                                    trailingBadgeLabel = if (msg.type == 1) "واردة" else "صادرة",
-                                    trailingBadgeTone = if (msg.type == 1) BadgeTone.INFO else BadgeTone.SUCCESS,
-                                    showChevron = true,
-                                    onClick = {
-                                        activeThreadId = msg.threadId
-                                        activeAddress = msg.address
-                                        threadQuery = ""
                                     }
                                 )
-                            }
-                        }
-
-                        item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
-                    }
-                }
-            } else {
-                val threadId = activeThreadId!!
-                var headerTitle by remember(activeAddress) { mutableStateOf(ArabicTextFormat.ltr(activeAddress)) }
-                var threadMessages by remember(threadId) { mutableStateOf<List<ArchivedSms>>(emptyList()) }
-
-                LaunchedEffect(activeAddress) {
-                    val resolved = withContext(Dispatchers.IO) { contactName(activeAddress) }
-                    if (!resolved.isNullOrBlank()) headerTitle = resolved
-                }
-                LaunchedEffect(threadId, threadQuery, refreshKey) {
-                    threadMessages = withContext(Dispatchers.IO) {
-                        runCatching { db.messages(threadId, threadQuery) }.getOrDefault(emptyList())
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AlKamelTopBar(
-                        title = headerTitle,
-                        subtitle = "اضغط مطولاً على أي رسالة لنسخ نصها",
-                        onBack = {
-                            activeThreadId = null
-                            threadQuery = ""
-                        }
-                    )
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp),
-                        contentPadding = PaddingValues(
-                            horizontal = AlKamelSpacing.screenHorizontal,
-                            vertical = AlKamelSpacing.sm
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-                    ) {
-                        item {
-                            AlKamelSearchBar(
-                                query = threadQuery,
-                                onQueryChange = { threadQuery = it },
-                                placeholder = "بحث داخل هذه المحادثة…",
-                                tag = "archive_thread_search"
-                            )
-                        }
-
-                        if (threadMessages.isEmpty()) {
-                            item {
-                                AlKamelEmptyState(
-                                    icon = AlKamelIcons.SmsTemplate,
-                                    title = "لا توجد رسائل مطابقة",
-                                    description = "جرّب كلمة بحث أخرى داخل هذه المحادثة."
+                                AlKamelOutlinedButton(
+                                    text = "استعادة الأرشيف",
+                                    icon = AlKamelIcons.Restore,
+                                    enabled = busyMessage == null,
+                                    modifier = Modifier.weight(1f),
+                                    tag = "archive_restore_btn",
+                                    onClick = { showRestoreConfirm = true }
                                 )
                             }
-                        } else {
-                            items(threadMessages, key = { it.id }) { msg ->
-                                val incoming = msg.type == 1
+                        }
+                    }
+
+                    item {
+                        AlKamelSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            placeholder = "ابحث برقم المستلم أو رقم الكرت أو الفئة أو النوع (كرت/سلفة)…",
+                            tag = "archive_global_search"
+                        )
+                    }
+
+                    item {
+                        SectionHeader(
+                            title = "أحدث الرسائل الصادرة المطابقة (${ArabicTextFormat.number(messages.size)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES})"
+                        )
+                    }
+
+                    if (loadingMessages && messages.isEmpty()) {
+                        item { AlKamelLoadingIndicator(message = "جارٍ تحميل أحدث 5 رسائل…") }
+                    } else if (messages.isEmpty()) {
+                        item {
+                            AlKamelEmptyState(
+                                icon = AlKamelIcons.SmsArchive,
+                                title = if (hasReadSms) "لا توجد رسائل كروت مطابقة محفوظة بعد" else "يلزم إذن قراءة رسائل SMS",
+                                description = if (hasReadSms) {
+                                    "يحفظ هذا الأرشيف أحدث 5 رسائل صادرة تطابق صيغة كرت أو سلفة شبكة الكامل فقط."
+                                } else {
+                                    "اسمح للتطبيق بقراءة الرسائل لعرض أحدث 5 رسائل كروت صادرة."
+                                },
+                                actionLabel = if (hasReadSms) "مزامنة الآن" else null,
+                                onAction = if (hasReadSms) ({ triggerSync(forceFull = true, showToast = true) }) else null
+                            )
+                        }
+                    } else {
+                        items(messages, key = { it.id }) { msg ->
+                            val contactLabel = contactNames[msg.address]
+                            val recipientDisplay = if (!contactLabel.isNullOrBlank()) {
+                                "$contactLabel (${ArabicTextFormat.ltr(msg.address)})"
+                            } else {
+                                ArabicTextFormat.ltr(msg.address)
+                            }
+                            AlKamelCard(
+                                modifier = Modifier
+                                    .testTag("archive_msg_card_${msg.id}")
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { copyText("نص الرسالة", msg.body) }
+                                    )
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = if (incoming) Arrangement.Start else Arrangement.End
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(AlKamelRadius.md),
-                                        color = if (incoming) MaterialTheme.colorScheme.surface
-                                        else MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier
-                                            .widthIn(max = 320.dp)
-                                            .testTag("archive_msg_${msg.id}")
-                                            .combinedClickable(
-                                                onClick = {},
-                                                onLongClick = {
-                                                    val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                                                    clip.setPrimaryClip(ClipData.newPlainText("SMS", msg.body))
-                                                    Toast.makeText(this@SmsArchiveActivity, "تم نسخ نص الرسالة", Toast.LENGTH_SHORT).show()
-                                                }
-                                            )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.padding(AlKamelSpacing.sm)) {
+                                        AlKamelBadge(
+                                            label = msg.typeLabelAr,
+                                            tone = if (msg.isLoan) BadgeTone.WARNING else BadgeTone.SUCCESS
+                                        )
+                                        AlKamelBadge(
+                                            label = ArabicTextFormat.riyal(msg.amount),
+                                            tone = BadgeTone.INFO,
+                                            showDot = false
+                                        )
+                                    }
+                                    Text(
+                                        text = ArabicTextFormat.ltr(formatDate(msg.date)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+
+                                Text(
+                                    text = "المستلم: $recipientDisplay",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+
+                                Surface(
+                                    shape = RoundedCornerShape(AlKamelRadius.sm),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = AlKamelSpacing.sm, vertical = AlKamelSpacing.xs),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = msg.body,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (incoming) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = ArabicTextFormat.ltr(formatDate(msg.date)),
+                                                text = "رقم الكرت",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            Text(
+                                                text = ArabicTextFormat.ltr(msg.cardNumber),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
                                         }
+                                        AlKamelIconActionButton(
+                                            icon = AlKamelIcons.Copy,
+                                            contentDescription = "نسخ رقم الكرت",
+                                            onClick = { copyText("رقم الكرت", msg.cardNumber) }
+                                        )
                                     }
                                 }
+
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+
+                                Text(
+                                    text = msg.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
-
-                        item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
                     }
+
+                    item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
                 }
             }
         }
 
         if (showRestoreConfirm) {
             AlKamelConfirmDialog(
-                title = "استعادة أرشيف SMS فقط",
-                message = "سيتم التحقق من سلامة قاعدة البيانات ثم استبدال أرشيف SMS فقط دون المساس بالمخزون أو المبيعات.",
+                title = "استعادة أرشيف آخر 5 رسائل",
+                message = "سيتم التحقق من سلامة قاعدة البيانات واستعادة أحدث 5 رسائل مطابقة فقط دون المساس بالمخزون أو المبيعات أو رسائل الهاتف.",
                 confirmLabel = "اختيار ملف ZIP",
                 isDestructive = true,
                 onConfirm = {

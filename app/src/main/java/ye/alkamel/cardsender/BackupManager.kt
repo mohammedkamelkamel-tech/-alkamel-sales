@@ -830,19 +830,12 @@ object BackupManager {
                 }
             }
 
-        // 3. Isolated SMS Archive SQLite database (WAL-checkpointed; never export WorkManager DB)
+        // 3. Isolated SMS Archive SQLite database (pruned to latest 5 matching outgoing card/loan SMS & compacted)
         synchronized(SmsArchiveGate.lock) {
             val archiveDb = context.getDatabasePath(StorageConstants.SMS_ARCHIVE_DB_NAME)
             if (archiveDb.isFile && archiveDb.length() > 0L) {
                 runCatching {
-                    val checkpoint = SQLiteDatabase.openDatabase(
-                        archiveDb.absolutePath, null, SQLiteDatabase.OPEN_READWRITE
-                    )
-                    try {
-                        checkpoint.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { while (it.moveToNext()) { } }
-                    } finally {
-                        checkpoint.close()
-                    }
+                    SmsArchiveDb(context).use { it.pruneAndCompact() }
                 }
                 zip.putNextEntry(ZipEntry("appdata/databases/${StorageConstants.SMS_ARCHIVE_DB_NAME}"))
                 archiveDb.inputStream().use { it.copyTo(zip) }
@@ -1117,6 +1110,9 @@ object BackupManager {
             File(targetDb.path + "-shm").delete()
             File(targetDb.path + "-journal").delete()
             tempCopy.copyTo(targetDb, overwrite = true)
+            runCatching {
+                SmsArchiveDb(context).use { it.pruneAndCompact() }
+            }
             true
         } catch (_: Exception) {
             false

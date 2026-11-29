@@ -127,12 +127,12 @@ class Phase9QaDataMigrationIndependenceTest {
         StockNotification.setThreshold(context, 750, 15, 1)
         ServiceControl.setEnabled(context, false)
 
-        // 5. SQLite SMS Archive
+        // 5. SQLite SMS Archive (outgoing card & loan messages only)
         val db1 = SmsArchiveDb(context)
         db1.upsertBatch(
             listOf(
-                ArchivedSms(101L, 10L, "Jaib", "تم استلام 750 ريال من 771234567", 1700000000000L, 1),
-                ArchivedSms(102L, 10L, "Jaib", "كرت 750 ريال رقم 75000001", 1700000001000L, 2)
+                ArchivedSms(101L, 10L, "771234567", "شبكة الكامل - كرت 750 ريال\nرقم الكرت👈75000001", 1700000000000L, 2),
+                ArchivedSms(102L, 10L, "771234567", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n4195588949", 1700000001000L, 2)
             )
         )
         db1.close()
@@ -160,17 +160,17 @@ class Phase9QaDataMigrationIndependenceTest {
 
     @Test
     fun `sqlite archive database upgrade is strictly non-destructive and backup ZIP verifies cleanly`() {
-        // Seed v1 database
-        val dbV1 = SmsArchiveDb(context)
-        dbV1.upsertBatch(
+        // Seed v2 database with valid outgoing card & loan SMS
+        val dbV2 = SmsArchiveDb(context)
+        dbV2.upsertBatch(
             listOf(
-                ArchivedSms(1L, 50L, "Jawali", "حوالة 250 ريال للعميل أحمد", 1700001000000L, 1),
-                ArchivedSms(2L, 50L, "Jawali", "تم تسليم الكرت 99112233", 1700001005000L, 2)
+                ArchivedSms(1L, 50L, "771234567", "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈99112233", 1700001000000L, 2),
+                ArchivedSms(2L, 50L, "779876543", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n4195588949", 1700001005000L, 2)
             )
         )
-        dbV1.close()
+        dbV2.close()
 
-        // Verify Backup ZIP integrity check (WAL checkpoint + PRAGMA quick_check + table verification)
+        // Verify Backup ZIP integrity check (prune + VACUUM + PRAGMA quick_check + <=5 rows)
         val backupZip = SmsArchiveBackup.create(context)
         assertTrue(backupZip.exists() && backupZip.length() > 0)
         ZipFile(backupZip).use { z ->
@@ -178,9 +178,9 @@ class Phase9QaDataMigrationIndependenceTest {
             assertTrue(entry != null && entry.size > 0)
         }
 
-        // Simulate future schema version bump (v1 -> v2) with non-destructive upgrade
+        // Simulate future schema version bump (v2 -> v3) with non-destructive upgrade
         class FutureNonDestructiveHelper(ctx: Context) : SQLiteOpenHelper(
-            ctx.applicationContext, StorageConstants.SMS_ARCHIVE_DB_NAME, null, 2
+            ctx.applicationContext, StorageConstants.SMS_ARCHIVE_DB_NAME, null, SmsArchiveDb.DB_VERSION + 1
         ) {
             var upgradedFrom = -1
             var upgradedTo = -1
@@ -194,8 +194,8 @@ class Phase9QaDataMigrationIndependenceTest {
 
         val upgraded = FutureNonDestructiveHelper(context)
         val readable = upgraded.readableDatabase
-        assertEquals(1, upgraded.upgradedFrom)
-        assertEquals(2, upgraded.upgradedTo)
+        assertEquals(SmsArchiveDb.DB_VERSION, upgraded.upgradedFrom)
+        assertEquals(SmsArchiveDb.DB_VERSION + 1, upgraded.upgradedTo)
         readable.rawQuery("PRAGMA quick_check", null).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("ok", c.getString(0))
@@ -241,22 +241,22 @@ class Phase9QaDataMigrationIndependenceTest {
             }
             assertEquals(100, OperationLog.recent(context, 100).size)
 
-            // 500 archived SMS messages across 50 threads
+            // 500 candidate SMS messages processed -> archive stays strictly capped at latest 5 matching outgoing messages
             val archiveDb = SmsArchiveDb(context)
             val rows = (1..500).map { idx ->
                 ArchivedSms(
                     id = idx.toLong(),
                     threadId = (idx % 50 + 1).toLong(),
-                    address = if (idx % 2 == 0) "Jaib" else "77${(3000000 + idx % 50)}",
-                    body = "رسالة تحويل رقم $idx بمبلغ 250 ريال - كرت 66${idx.toString().padStart(6, '0')}",
+                    address = "77${(3000000 + idx % 50)}",
+                    body = "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈66${idx.toString().padStart(6, '0')}",
                     date = 1700000000000L + idx * 1000L,
-                    type = if (idx % 2 == 0) 1 else 2
+                    type = 2
                 )
             }
             archiveDb.upsertBatch(rows)
-            assertEquals(50, archiveDb.conversations().size)
-            assertEquals(1, archiveDb.search("66000499").size)
-            assertTrue(archiveDb.search("رسالة تحويل").isNotEmpty())
+            assertEquals(5, archiveDb.count())
+            assertEquals(1, archiveDb.search("66000500").size)
+            assertEquals("66000500", archiveDb.latestMessages().first().cardNumber)
             archiveDb.close()
         }
 

@@ -230,17 +230,17 @@ class Phase8CoreIntegrationRobolectricTest {
         StockNotification.setThreshold(context, 250, 15, 1)
         assertEquals(15, StockNotification.getThreshold(context, 250, 1))
 
-        // SMS Archive SQLite insert + Arabic & digit search
+        // SMS Archive SQLite insert (outgoing card & loan messages only, capped at latest 5)
         val db = SmsArchiveDb(context)
         db.upsertBatch(
             listOf(
-                ArchivedSms(1L, 10L, "Jawali", "تم تحويل مبلغ 250 ريال من العميل محمد 775556677", 1_700_000_000_000L, 1),
-                ArchivedSms(2L, 20L, "Jaib", "حوالة جديدة رقم 123456 بقيمة 500 ريال", 1_700_000_050_000L, 1)
+                ArchivedSms(1L, 10L, "775556677", "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈4185439672", 1_700_000_000_000L, 2),
+                ArchivedSms(2L, 20L, "771112233", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n4195588949", 1_700_000_050_000L, 2)
             )
         )
-        assertEquals(2, db.conversations().size)
-        assertEquals(1, db.search("محمد").size)
-        assertEquals(1, db.search("123456").size)
+        assertEquals(2, db.latestMessages().size)
+        assertEquals(1, db.search("4185439672").size)
+        assertEquals(1, db.search("سلفة").size)
         assertEquals(1, db.messages(10L, "250").size)
         db.close()
 
