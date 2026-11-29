@@ -27,11 +27,11 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
     context.applicationContext, StorageConstants.SMS_ARCHIVE_DB_NAME, null, 1
 ) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("""CREATE TABLE sms_archive(
+        db.execSQL("""CREATE TABLE IF NOT EXISTS sms_archive(
             id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, address TEXT NOT NULL,
             body TEXT NOT NULL, date INTEGER NOT NULL, type INTEGER NOT NULL)""")
-        db.execSQL("CREATE INDEX idx_sms_archive_thread_date ON sms_archive(thread_id,date)")
-        db.execSQL("CREATE INDEX idx_sms_archive_address ON sms_archive(address)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_thread_date ON sms_archive(thread_id,date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_address ON sms_archive(address)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 

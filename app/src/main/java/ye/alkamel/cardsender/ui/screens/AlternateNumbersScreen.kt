@@ -30,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ye.alkamel.cardsender.BackupManager
 import ye.alkamel.cardsender.ContactMap
 import ye.alkamel.cardsender.StorageConstants
@@ -90,17 +93,23 @@ fun AlternateNumbersScreen(
         }
     }
 
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val restoreMapLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val ok = BackupManager.restoreNumberMapBackup(context, uri)
-        if (ok) {
-            refreshKey++
-            onDataChanged()
-            Toast.makeText(context, "تمت استعادة روابط الأرقام البديلة بنجاح", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(context, "ملف النسخة غير صالح أو تعذر قراءته", Toast.LENGTH_LONG).show()
+        scope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                BackupManager.restoreNumberMapBackup(context, uri)
+            }
+            if (ok) {
+                refreshKey++
+                onDataChanged()
+                val totalCount = ContactMap.all(context, 1).size + ContactMap.all(context, 2).size
+                Toast.makeText(context, "تمت استعادة روابط الأرقام البديلة بنجاح ($totalCount رابط)", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(context, "ملف النسخة غير صالح أو تعذر قراءته", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -165,12 +174,14 @@ fun AlternateNumbersScreen(
                         modifier = Modifier.weight(1f),
                         tag = "alt_backup_btn",
                         onClick = {
-                            val name = BackupManager.createNumberMapBackup(context)
-                            Toast.makeText(
-                                context,
-                                if (name != null) "تم حفظ نسخة الروابط: $name" else "تعذر حفظ النسخة؛ حدد مجلد النسخ أولاً",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            scope.launch {
+                                val name = withContext(Dispatchers.IO) { BackupManager.createNumberMapBackup(context) }
+                                Toast.makeText(
+                                    context,
+                                    if (name != null) "تم حفظ نسخة الروابط: $name" else "تعذر حفظ النسخة؛ حدد مجلد النسخ أولاً",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     )
                     AlKamelOutlinedButton(

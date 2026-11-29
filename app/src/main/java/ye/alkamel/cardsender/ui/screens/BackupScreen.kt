@@ -68,11 +68,13 @@ fun BackupScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+    var lastRestoreResult by remember { mutableStateOf<BackupManager.Result.Success?>(null) }
 
     val lastBackup = remember(refreshKey) { settings.getString("last_backup", "لم يتم إنشاء نسخة بعد").orEmpty() }
     val lastAuto = remember(refreshKey) { settings.getString("last_auto_backup", "لم تنجح نسخة تلقائية بعد").orEmpty() }
     val lastManual = remember(refreshKey) { settings.getString("last_manual_backup", "لم يتم إنشاء نسخة يدوية بعد").orEmpty() }
     val lastRestore = remember(refreshKey) { settings.getString("last_restore", "لم تتم استعادة نسخة بعد").orEmpty() }
+    val lastRestoreSummary = remember(refreshKey) { settings.getString("last_restore_summary", "").orEmpty() }
     val lastPath = remember(refreshKey) { settings.getString("last_backup_path", "").orEmpty() }
     val lastError = remember(refreshKey) { settings.getString("last_backup_error", "").orEmpty() }
     val folderName = remember(refreshKey) {
@@ -100,19 +102,20 @@ fun BackupScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        busyMessage = "جارٍ استعادة النسخة الاحتياطية بأمان…"
+        busyMessage = "جارٍ استعادة النسخة الاحتياطية والتحقق من البيانات…"
         scope.launch {
             val res = withContext(Dispatchers.IO) { BackupManager.restoreBackup(context, uri) }
             busyMessage = null
             when (res) {
                 is BackupManager.Result.Success -> {
-                    val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                    settings.edit().putString("last_restore", now).apply()
+                    lastRestoreResult = res
                     refreshKey++
                     onDataChanged()
-                    Toast.makeText(context, "تمت الاستعادة بنجاح (${res.categories} فئة) مع الحفاظ على الترخيص", Toast.LENGTH_LONG).show()
+                    val summary = "تمت الاستعادة بنجاح: ${res.categories} فئة، ${res.cardsCount} كرت، ${res.salesCount} مبيعة، ${res.contactsCount} رابط"
+                    Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
                 }
                 is BackupManager.Result.Error -> {
+                    lastRestoreResult = null
                     Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                 }
             }
@@ -159,6 +162,45 @@ fun BackupScreen(
         ) {
             busyMessage?.let { msg ->
                 item { AlKamelLoadingIndicator(message = msg) }
+            }
+
+            lastRestoreResult?.let { restored ->
+                item {
+                    AlKamelCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("تمت استعادة البيانات والتحقق منها", style = MaterialTheme.typography.titleMedium)
+                            AlKamelBadge(
+                                label = if (restored.migratedFromLegacy) "ترحيل تلقائي" else "متطابق",
+                                tone = BadgeTone.SUCCESS
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                        Text(
+                            text = "الفئات: ${ArabicTextFormat.number(restored.categories)} • " +
+                                "الكروت المتاحة: ${ArabicTextFormat.number(restored.cardsCount)} • " +
+                                "المبيعات: ${ArabicTextFormat.number(restored.salesCount)} • " +
+                                "الأرقام البديلة: ${ArabicTextFormat.number(restored.contactsCount)} • " +
+                                "السلف: ${ArabicTextFormat.number(restored.loansCount)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                        AlKamelPrimaryButton(
+                            text = "عرض البيانات المستعادة الآن",
+                            icon = AlKamelIcons.Success,
+                            modifier = Modifier.fillMaxWidth(),
+                            tag = "backup_open_restored_data_btn",
+                            onClick = {
+                                onDataChanged()
+                                onBack()
+                            }
+                        )
+                    }
+                }
             }
 
             if (lastError.isNotBlank()) {
@@ -295,7 +337,13 @@ fun BackupScreen(
                     AlKamelListItem("آخر نسخة ناجحة", ArabicTextFormat.ltr(lastBackup), leadingIcon = AlKamelIcons.Backup, accentColor = ext.success)
                     AlKamelListItem("آخر نسخة تلقائية (كل 12 ساعة)", ArabicTextFormat.ltr(lastAuto), leadingIcon = AlKamelIcons.Refresh, accentColor = ext.info)
                     AlKamelListItem("آخر نسخة يدوية", ArabicTextFormat.ltr(lastManual), leadingIcon = AlKamelIcons.Success, accentColor = MaterialTheme.colorScheme.primary)
-                    AlKamelListItem("آخر استعادة ناجحة", ArabicTextFormat.ltr(lastRestore), leadingIcon = AlKamelIcons.Restore, accentColor = ext.gold)
+                    AlKamelListItem(
+                        title = "آخر استعادة ناجحة",
+                        subtitle = if (lastRestoreSummary.isNotBlank()) "${ArabicTextFormat.ltr(lastRestore)} • $lastRestoreSummary"
+                        else ArabicTextFormat.ltr(lastRestore),
+                        leadingIcon = AlKamelIcons.Restore,
+                        accentColor = ext.gold
+                    )
                     if (lastPath.isNotBlank()) {
                         AlKamelListItem("مسار آخر ملف محفوظ", ArabicTextFormat.ltr(lastPath), leadingIcon = AlKamelIcons.AttachFile)
                     }

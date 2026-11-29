@@ -457,11 +457,16 @@ class SmsArchiveActivity : ComponentActivity() {
     private fun restoreArchiveFile(uri: Uri) = synchronized(SmsArchiveGate.lock) {
         val temp = File(cacheDir, "sms-restore-${System.currentTimeMillis()}.db")
         var found = false
+        val allowedDbNames = setOf(
+            StorageConstants.SMS_ARCHIVE_DB_NAME,
+            "alkamel_sms_archive_v121.db"
+        )
         contentResolver.openInputStream(uri)?.use { raw ->
             ZipInputStream(raw).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
-                    require(entry.name == StorageConstants.SMS_ARCHIVE_DB_NAME && !found) {
+                    val cleanName = entry.name.replace('\\', '/').substringAfterLast('/')
+                    require(cleanName in allowedDbNames && !found) {
                         "ملف النسخة الاحتياطية يحتوي على عناصر غير متوقعة"
                     }
                     FileOutputStream(temp).use { out ->

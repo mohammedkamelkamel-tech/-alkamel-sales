@@ -93,13 +93,11 @@ object CardStore {
     }
 
     fun initializeFiles(context: Context) {
-        categories(context).forEach { amount ->
-            for (sim in 1..2) {
+        for (sim in 1..2) {
+            categories(context, sim).forEach { amount ->
                 val f = file(context, amount, sim)
                 if (!f.exists()) f.writeText("")
             }
-        }
-        for (sim in 1..2) {
             val sf = salesFile(context, sim)
             if (!sf.exists()) sf.writeText("time,amount,phone,card,sim\n")
         }
@@ -124,7 +122,7 @@ object CardStore {
 
     fun addCards(context: Context, amount: Int, raw: String, sim: Int): Int = lock.withLock {
         initializeFiles(context)
-        if (!categories(context).contains(amount)) return 0
+        if (!categories(context, sim).contains(amount)) return 0
         val cards = raw.lines().map { it.trim() }
             .filter { it.isNotEmpty() && it.all(Char::isDigit) }
             .distinct()
@@ -357,7 +355,7 @@ object CardStore {
         initializeFiles(context)
         return buildList {
             for (sim in 1..2) {
-                addAll(categories(context).map { file(context, it, sim) })
+                addAll(categories(context, sim).map { file(context, it, sim) })
                 add(salesFile(context, sim))
             }
             OperationLog.backupFile(context).takeIf { it.exists() }?.let { add(it) }
