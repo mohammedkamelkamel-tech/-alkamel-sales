@@ -32,7 +32,8 @@ enum class WalletOperationStatus(val dbValue: String, val labelAr: String) {
     PENDING("PENDING", "قيد الإرسال"),
     SUCCESS("SUCCESS", "ناجحة"),
     FAILED("FAILED", "فاشلة"),
-    NO_CARD_FOUND("NO_CARD_FOUND", "لم يتم العثور على كرت");
+    NO_CARD_FOUND("NO_CARD_FOUND", "لم يتم العثور على كرت"),
+    UNCONFIRMED("UNCONFIRMED", "غير مؤكد");
 
     companion object {
         fun fromDb(raw: String?): WalletOperationStatus {
@@ -65,15 +66,76 @@ data class WalletOperation(
     }
 }
 
+sealed class WalletClaimResult {
+    data object Claimed : WalletClaimResult()
+    data object DuplicateTransfer : WalletClaimResult()
+    data object CardAlreadyReserved : WalletClaimResult()
+}
+
 /** Shared lock coordinating Auto Wallet SQLite access and backup/restore checkpoints. */
 object AutoWalletGate {
     val lock = Any()
 }
 
 /**
+ * Lightweight synchronized mirror of cards currently reserved (IN_FLIGHT),
+ * ambiguously locked after an interrupted send (AMBIGUOUS_LOCKED), or
+ * permanently consumed (CONSUMED) by the Auto Wallet engine.
+ *
+ * Read by CardStore.takeFirstCard() and CardStore.addCards() so legacy flows
+ * (Jaib/Jawali/Salfni) can never allocate a card held by AutoWallet and sent
+ * cards can never be re-imported.
+ *
+ * Lock ordering invariant: AutoWalletGate.lock -> CardStore.lock -> AutoWalletCardLock.lock.
+ */
+object AutoWalletCardLock {
+    private const val KEY_LOCKED_CARDS = "locked_cards"
+    private val lock = Any()
+
+    fun allLockedCards(context: Context): Set<String> = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(StorageConstants.PREF_WALLET_CARD_LOCKS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_LOCKED_CARDS, emptySet())
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun lockCard(context: Context, cardNumber: String) = synchronized(lock) {
+        val clean = cardNumber.trim()
+        if (clean.isEmpty()) return
+        val prefs = context.applicationContext
+            .getSharedPreferences(StorageConstants.PREF_WALLET_CARD_LOCKS, Context.MODE_PRIVATE)
+        val current = prefs.getStringSet(KEY_LOCKED_CARDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (current.add(clean)) {
+            prefs.edit().putStringSet(KEY_LOCKED_CARDS, current).commit()
+        }
+    }
+
+    fun unlockCard(context: Context, cardNumber: String) = synchronized(lock) {
+        val clean = cardNumber.trim()
+        if (clean.isEmpty()) return
+        val prefs = context.applicationContext
+            .getSharedPreferences(StorageConstants.PREF_WALLET_CARD_LOCKS, Context.MODE_PRIVATE)
+        val current = prefs.getStringSet(KEY_LOCKED_CARDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (current.remove(clean)) {
+            prefs.edit().putStringSet(KEY_LOCKED_CARDS, current).commit()
+        }
+    }
+
+    fun syncFromDb(context: Context, lockedCards: Set<String>) = synchronized(lock) {
+        val cleanSet = lockedCards.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        context.applicationContext
+            .getSharedPreferences(StorageConstants.PREF_WALLET_CARD_LOCKS, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_LOCKED_CARDS, cleanSet)
+            .commit()
+    }
+}
+
+/**
  * Local SQLite storage for «إدارة المحافظ والتحويلات التلقائية».
- * Stores wallets, subscribers, operations audit log, and persistent transfer deduplication
- * completely isolated from other app databases.
+ * Stores wallets, subscribers, operations audit log, persistent transfer deduplication,
+ * and atomic per-card reservation state completely isolated from other app databases.
  */
 class AutoWalletDb(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -81,13 +143,23 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
     null,
     DB_VERSION
 ) {
+    private val appContext = context.applicationContext
+
     companion object {
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         private const val TABLE_WALLETS = "wallets"
         private const val TABLE_SUBSCRIBERS = "wallet_subscribers"
         private const val TABLE_OPERATIONS = "wallet_operations"
         private const val TABLE_PROCESSED = "wallet_processed_transfers"
+        private const val TABLE_RESERVATIONS = "wallet_card_reservations"
+
+        const val RESERVATION_IN_FLIGHT = "IN_FLIGHT"
+        const val RESERVATION_CONSUMED = "CONSUMED"
+        const val RESERVATION_AMBIGUOUS_LOCKED = "AMBIGUOUS_LOCKED"
+
+        const val REASON_INTERRUPTED_SEND =
+            "توقف التطبيق قبل تأكيد إرسال SMS؛ بقي الكرت في المخزون ومُنع إعادة إرسال الحوالة أو الكرت تلقائياً"
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -157,14 +229,52 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_RESERVATIONS (
+                card_number TEXT PRIMARY KEY,
+                operation_uid TEXT NOT NULL UNIQUE,
+                transfer_uid TEXT NOT NULL,
+                sim INTEGER NOT NULL,
+                card_category INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_wallet_subs_wallet ON $TABLE_SUBSCRIBERS(wallet_id, normalized_name)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_wallet_ops_time ON $TABLE_OPERATIONS(timestamp DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_wallet_ops_wallet ON $TABLE_OPERATIONS(wallet_id, timestamp DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_wallet_ops_status ON $TABLE_OPERATIONS(status)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_ops_transfer_uid ON $TABLE_OPERATIONS(transfer_uid)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_wallet_res_state ON $TABLE_RESERVATIONS(state)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         onCreate(db)
+        if (oldVersion < 2) {
+            // Backfill reservation table for any existing v1 rows that held a card.
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO $TABLE_RESERVATIONS
+                    (card_number, operation_uid, transfer_uid, sim, card_category, state, created_at)
+                SELECT
+                    TRIM(card_number),
+                    operation_uid,
+                    transfer_uid,
+                    sim,
+                    card_category,
+                    CASE status
+                        WHEN 'SUCCESS' THEN '$RESERVATION_CONSUMED'
+                        WHEN 'PENDING' THEN '$RESERVATION_IN_FLIGHT'
+                        ELSE '$RESERVATION_AMBIGUOUS_LOCKED'
+                    END,
+                    timestamp
+                FROM $TABLE_OPERATIONS
+                WHERE TRIM(card_number) != '' AND status IN ('PENDING', 'SUCCESS', 'UNCONFIRMED')
+                """.trimIndent()
+            )
+        }
     }
 
     // ---- Wallets CRUD ----
@@ -410,26 +520,7 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
         writableDatabase.delete(TABLE_SUBSCRIBERS, "id = ?", arrayOf(subscriberId.toString())) > 0
     }
 
-    // ---- Deduplication ----
-
-    /**
-     * Atomically claims a transfer UID. Returns true ONLY the very first time this transfer
-     * is seen (persisted across restarts); returns false if already processed.
-     */
-    fun tryClaimTransferUid(transferUid: String, walletId: Long): Boolean = synchronized(AutoWalletGate.lock) {
-        val values = ContentValues().apply {
-            put("transfer_uid", transferUid)
-            put("wallet_id", walletId)
-            put("created_at", System.currentTimeMillis())
-        }
-        val rowId = writableDatabase.insertWithOnConflict(
-            TABLE_PROCESSED,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_IGNORE
-        )
-        rowId != -1L
-    }
+    // ---- Deduplication & Atomic Card Reservations ----
 
     fun isTransferProcessed(transferUid: String): Boolean = synchronized(AutoWalletGate.lock) {
         readableDatabase.rawQuery(
@@ -438,44 +529,351 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
         ).use { it.moveToFirst() }
     }
 
-    // ---- Operations Audit Log ----
-
-    fun insertOperation(op: WalletOperation): Long = synchronized(AutoWalletGate.lock) {
-        val values = ContentValues().apply {
-            put("operation_uid", op.operationUid)
-            put("transfer_uid", op.transferUid)
-            put("wallet_id", op.walletId)
-            put("wallet_name", op.walletName)
-            put("subscriber_name", op.subscriberName)
-            put("subscriber_phone", op.subscriberPhone)
-            put("transfer_amount", op.transferAmount)
-            put("card_category", op.cardCategory)
-            put("card_number", op.cardNumber)
-            put("remaining_balance", op.remainingBalance)
-            put("sender_address", op.senderAddress)
-            put("raw_message", op.rawMessage)
-            put("sim", op.sim)
-            put("status", op.status.dbValue)
-            put("failure_reason", op.failureReason)
-            put("timestamp", op.timestamp)
+    fun getAllLockedCardNumbers(): Set<String> = synchronized(AutoWalletGate.lock) {
+        val set = mutableSetOf<String>()
+        readableDatabase.rawQuery("SELECT card_number FROM $TABLE_RESERVATIONS", null).use { c ->
+            while (c.moveToNext()) {
+                val card = c.getString(0)?.trim().orEmpty()
+                if (card.isNotEmpty()) set.add(card)
+            }
         }
-        writableDatabase.insertOrThrow(TABLE_OPERATIONS, null, values)
+        set
     }
 
-    fun updateOperationResult(
-        operationUid: String,
-        status: WalletOperationStatus,
-        failureReason: String = ""
+    fun getCardReservationState(cardNumber: String): String? = synchronized(AutoWalletGate.lock) {
+        val clean = cardNumber.trim()
+        if (clean.isEmpty()) return@synchronized null
+        readableDatabase.rawQuery(
+            "SELECT state FROM $TABLE_RESERVATIONS WHERE card_number = ? LIMIT 1",
+            arrayOf(clean)
+        ).use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }
+
+    /**
+     * Atomically performs all three pre-send commitments in ONE SQLite transaction:
+     * 1. Claims [transferUid] in `wallet_processed_transfers` (prevents duplicate send).
+     * 2. Reserves [op.cardNumber] as IN_FLIGHT in `wallet_card_reservations` (prevents two
+     *    transfers from ever picking the same card, while keeping the card in CardStore).
+     * 3. Inserts the PENDING operation audit record into `wallet_operations`.
+     *
+     * If the card is already reserved, the entire transaction rolls back so the caller
+     * can safely try the next available card without burning the transfer UID.
+     */
+    fun claimAndPreparePendingOperation(
+        walletId: Long,
+        transferUid: String,
+        op: WalletOperation
+    ): WalletClaimResult = synchronized(AutoWalletGate.lock) {
+        val cleanCard = op.cardNumber.trim()
+        require(cleanCard.isNotEmpty()) { "Card number is required for a pending wallet send" }
+
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        var committed = false
+
+        db.beginTransaction()
+        try {
+            val processedValues = ContentValues().apply {
+                put("transfer_uid", transferUid)
+                put("wallet_id", walletId)
+                put("created_at", now)
+            }
+            val processedRow = db.insertWithOnConflict(
+                TABLE_PROCESSED,
+                null,
+                processedValues,
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
+            if (processedRow == -1L) {
+                return@synchronized WalletClaimResult.DuplicateTransfer
+            }
+
+            val reservationValues = ContentValues().apply {
+                put("card_number", cleanCard)
+                put("operation_uid", op.operationUid)
+                put("transfer_uid", transferUid)
+                put("sim", op.sim)
+                put("card_category", op.cardCategory)
+                put("state", RESERVATION_IN_FLIGHT)
+                put("created_at", now)
+            }
+            val reservationRow = db.insertWithOnConflict(
+                TABLE_RESERVATIONS,
+                null,
+                reservationValues,
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
+            if (reservationRow == -1L) {
+                // Transaction will roll back, releasing the transfer_uid claim so the caller
+                // can retry with another unreserved card from CardStore.
+                return@synchronized WalletClaimResult.CardAlreadyReserved
+            }
+
+            db.insertOrThrow(TABLE_OPERATIONS, null, operationContentValues(op.copy(cardNumber = cleanCard)))
+            db.setTransactionSuccessful()
+            committed = true
+        } finally {
+            db.endTransaction()
+        }
+
+        if (committed) {
+            AutoWalletCardLock.lockCard(appContext, cleanCard)
+            WalletClaimResult.Claimed
+        } else {
+            WalletClaimResult.DuplicateTransfer
+        }
+    }
+
+    /**
+     * Atomically claims [transferUid] and records a non-sending terminal operation
+     * (unregistered subscriber, invalid/missing denomination, out-of-stock, missing SEND_SMS permission)
+     * in ONE SQLite transaction without reserving or deleting any card.
+     */
+    fun claimAndRecordNonSendingOperation(
+        walletId: Long,
+        transferUid: String,
+        op: WalletOperation
     ): Boolean = synchronized(AutoWalletGate.lock) {
-        val values = ContentValues().apply {
-            put("status", status.dbValue)
-            put("failure_reason", failureReason)
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            val processedValues = ContentValues().apply {
+                put("transfer_uid", transferUid)
+                put("wallet_id", walletId)
+                put("created_at", now)
+            }
+            val processedRow = db.insertWithOnConflict(
+                TABLE_PROCESSED,
+                null,
+                processedValues,
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
+            if (processedRow == -1L) {
+                return@synchronized false
+            }
+            db.insertOrThrow(TABLE_OPERATIONS, null, operationContentValues(op))
+            db.setTransactionSuccessful()
+            true
+        } finally {
+            db.endTransaction()
         }
-        writableDatabase.update(TABLE_OPERATIONS, values, "operation_uid = ?", arrayOf(operationUid)) > 0
     }
+
+    /**
+     * Atomically finalizes a confirmed SMS delivery (PENDING or UNCONFIRMED -> SUCCESS)
+     * and permanently marks the card reservation as CONSUMED so it can never be reused.
+     */
+    fun finalizeOperationSuccess(operationUid: String): Boolean = synchronized(AutoWalletGate.lock) {
+        val db = writableDatabase
+        var consumedCard = ""
+        var updated = false
+
+        db.beginTransaction()
+        try {
+            val op = getOperationByUidLocked(db, operationUid) ?: return@synchronized false
+            if (op.status != WalletOperationStatus.PENDING && op.status != WalletOperationStatus.UNCONFIRMED) {
+                return@synchronized false
+            }
+
+            val opValues = ContentValues().apply {
+                put("status", WalletOperationStatus.SUCCESS.dbValue)
+                put("failure_reason", "")
+            }
+            val rows = db.update(
+                TABLE_OPERATIONS,
+                opValues,
+                "operation_uid = ? AND status IN (?, ?)",
+                arrayOf(
+                    operationUid,
+                    WalletOperationStatus.PENDING.dbValue,
+                    WalletOperationStatus.UNCONFIRMED.dbValue
+                )
+            )
+            if (rows <= 0) return@synchronized false
+
+            consumedCard = op.cardNumber.trim()
+            if (consumedCard.isNotEmpty()) {
+                val resValues = ContentValues().apply {
+                    put("card_number", consumedCard)
+                    put("operation_uid", op.operationUid)
+                    put("transfer_uid", op.transferUid)
+                    put("sim", op.sim)
+                    put("card_category", op.cardCategory)
+                    put("state", RESERVATION_CONSUMED)
+                    put("created_at", System.currentTimeMillis())
+                }
+                db.insertWithOnConflict(
+                    TABLE_RESERVATIONS,
+                    null,
+                    resValues,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+
+            db.setTransactionSuccessful()
+            updated = true
+        } finally {
+            db.endTransaction()
+        }
+
+        if (updated && consumedCard.isNotEmpty()) {
+            AutoWalletCardLock.lockCard(appContext, consumedCard)
+        }
+        updated
+    }
+
+    /**
+     * Atomically finalizes a failed SMS send (PENDING or UNCONFIRMED -> FAILED).
+     * - When [releaseCardLock] is true (definite send failure before any SMS part succeeded),
+     *   deletes the IN_FLIGHT card reservation so the untouched card in CardStore can be used cleanly.
+     * - When [releaseCardLock] is false (partial multipart delivery or ambiguous error),
+     *   keeps the card locked as AMBIGUOUS_LOCKED while leaving it intact in CardStore.
+     */
+    fun finalizeOperationFailure(
+        operationUid: String,
+        failureReason: String,
+        releaseCardLock: Boolean
+    ): Boolean = synchronized(AutoWalletGate.lock) {
+        val db = writableDatabase
+        var cardNumber = ""
+        var lockReleased = false
+        var updated = false
+
+        db.beginTransaction()
+        try {
+            val op = getOperationByUidLocked(db, operationUid) ?: return@synchronized false
+            if (op.status != WalletOperationStatus.PENDING && op.status != WalletOperationStatus.UNCONFIRMED) {
+                return@synchronized false
+            }
+
+            val opValues = ContentValues().apply {
+                put("status", WalletOperationStatus.FAILED.dbValue)
+                put("failure_reason", failureReason)
+            }
+            val rows = db.update(
+                TABLE_OPERATIONS,
+                opValues,
+                "operation_uid = ? AND status IN (?, ?)",
+                arrayOf(
+                    operationUid,
+                    WalletOperationStatus.PENDING.dbValue,
+                    WalletOperationStatus.UNCONFIRMED.dbValue
+                )
+            )
+            if (rows <= 0) return@synchronized false
+
+            cardNumber = op.cardNumber.trim()
+            if (cardNumber.isNotEmpty()) {
+                if (releaseCardLock) {
+                    val deleted = db.delete(
+                        TABLE_RESERVATIONS,
+                        "operation_uid = ? AND state = ?",
+                        arrayOf(operationUid, RESERVATION_IN_FLIGHT)
+                    )
+                    lockReleased = deleted > 0
+                } else {
+                    val resValues = ContentValues().apply {
+                        put("state", RESERVATION_AMBIGUOUS_LOCKED)
+                    }
+                    db.update(
+                        TABLE_RESERVATIONS,
+                        resValues,
+                        "operation_uid = ? AND state != ?",
+                        arrayOf(operationUid, RESERVATION_CONSUMED)
+                    )
+                }
+            }
+
+            db.setTransactionSuccessful()
+            updated = true
+        } finally {
+            db.endTransaction()
+        }
+
+        if (updated && cardNumber.isNotEmpty()) {
+            if (releaseCardLock && lockReleased) {
+                AutoWalletCardLock.unlockCard(appContext, cardNumber)
+            } else {
+                AutoWalletCardLock.lockCard(appContext, cardNumber)
+            }
+        }
+        updated
+    }
+
+    /**
+     * Reconciles PENDING operations whose SMS confirmation callback never arrived
+     * (e.g., process killed or device rebooted mid-send):
+     * - Marks operation UNCONFIRMED (transfer_uid stays claimed -> NEVER resends).
+     * - Keeps card intact inside CardStore (NEVER deleted without RESULT_OK).
+     * - Transitions card reservation IN_FLIGHT -> AMBIGUOUS_LOCKED so no other transfer
+     *   or legacy flow can accidentally send the same card.
+     */
+    fun reconcileInterruptedOperations(staleBeforeMillis: Long): Int = synchronized(AutoWalletGate.lock) {
+        val db = writableDatabase
+        val staleUids = mutableListOf<String>()
+
+        db.beginTransaction()
+        try {
+            db.rawQuery(
+                """
+                SELECT o.operation_uid
+                FROM $TABLE_OPERATIONS o
+                LEFT JOIN $TABLE_RESERVATIONS r ON r.operation_uid = o.operation_uid
+                WHERE o.status = ?
+                  AND COALESCE(r.created_at, o.timestamp) <= ?
+                """.trimIndent(),
+                arrayOf(WalletOperationStatus.PENDING.dbValue, staleBeforeMillis.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    staleUids.add(c.getString(0))
+                }
+            }
+
+            if (staleUids.isNotEmpty()) {
+                val opValues = ContentValues().apply {
+                    put("status", WalletOperationStatus.UNCONFIRMED.dbValue)
+                    put("failure_reason", REASON_INTERRUPTED_SEND)
+                }
+                val resValues = ContentValues().apply {
+                    put("state", RESERVATION_AMBIGUOUS_LOCKED)
+                }
+                staleUids.forEach { opUid ->
+                    db.update(
+                        TABLE_OPERATIONS,
+                        opValues,
+                        "operation_uid = ? AND status = ?",
+                        arrayOf(opUid, WalletOperationStatus.PENDING.dbValue)
+                    )
+                    db.update(
+                        TABLE_RESERVATIONS,
+                        resValues,
+                        "operation_uid = ? AND state = ?",
+                        arrayOf(opUid, RESERVATION_IN_FLIGHT)
+                    )
+                }
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        // Always keep AutoWalletCardLock synchronized with authoritative SQLite reservations.
+        AutoWalletCardLock.syncFromDb(appContext, getAllLockedCardNumbers())
+        staleUids.size
+    }
+
+    // ---- Operations Audit Log Queries ----
 
     fun getOperationByUid(operationUid: String): WalletOperation? = synchronized(AutoWalletGate.lock) {
-        readableDatabase.rawQuery(
+        getOperationByUidLocked(readableDatabase, operationUid)
+    }
+
+    private fun getOperationByUidLocked(db: SQLiteDatabase, operationUid: String): WalletOperation? {
+        return db.rawQuery(
             "SELECT id, operation_uid, transfer_uid, wallet_id, wallet_name, subscriber_name, " +
                 "subscriber_phone, transfer_amount, card_category, card_number, remaining_balance, " +
                 "sender_address, raw_message, sim, status, failure_reason, timestamp " +
@@ -517,29 +915,29 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
         list
     }
 
-    /**
-     * Returns cards currently reserved by PENDING in-flight SMS sends so two concurrent
-     * transfers never pick the same card while awaiting Android's SMS sent callback.
-     */
-    fun getInFlightReservedCards(sim: Int, category: Int): Set<String> = synchronized(AutoWalletGate.lock) {
-        val set = mutableSetOf<String>()
-        readableDatabase.rawQuery(
-            "SELECT card_number FROM $TABLE_OPERATIONS " +
-                "WHERE status = ? AND sim = ? AND card_category = ? AND card_number != ''",
-            arrayOf(WalletOperationStatus.PENDING.dbValue, sim.toString(), category.toString())
-        ).use { c ->
-            while (c.moveToNext()) {
-                val card = c.getString(0)?.trim().orEmpty()
-                if (card.isNotEmpty()) set.add(card)
-            }
-        }
-        set
-    }
-
     fun checkpointForBackup() = synchronized(AutoWalletGate.lock) {
         writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use {
             while (it.moveToNext()) { /* drain */ }
         }
+    }
+
+    private fun operationContentValues(op: WalletOperation): ContentValues = ContentValues().apply {
+        put("operation_uid", op.operationUid)
+        put("transfer_uid", op.transferUid)
+        put("wallet_id", op.walletId)
+        put("wallet_name", op.walletName)
+        put("subscriber_name", op.subscriberName)
+        put("subscriber_phone", op.subscriberPhone)
+        put("transfer_amount", op.transferAmount)
+        put("card_category", op.cardCategory)
+        put("card_number", op.cardNumber)
+        put("remaining_balance", op.remainingBalance)
+        put("sender_address", op.senderAddress)
+        put("raw_message", op.rawMessage)
+        put("sim", op.sim)
+        put("status", op.status.dbValue)
+        put("failure_reason", op.failureReason)
+        put("timestamp", op.timestamp)
     }
 
     private fun readOperationCursor(c: android.database.Cursor): WalletOperation = WalletOperation(

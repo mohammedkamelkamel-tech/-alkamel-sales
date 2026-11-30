@@ -729,6 +729,12 @@ private fun OperationStatusFilterRow(
             onClick = { onSelectStatus(WalletOperationStatus.NO_CARD_FOUND) },
             tag = "op_filter_no_card"
         )
+        AlKamelFilterChip(
+            label = "غير مؤكد",
+            selected = selectedStatus == WalletOperationStatus.UNCONFIRMED,
+            onClick = { onSelectStatus(WalletOperationStatus.UNCONFIRMED) },
+            tag = "op_filter_unconfirmed"
+        )
     }
 }
 
@@ -742,6 +748,7 @@ private fun WalletOperationCard(
         WalletOperationStatus.SUCCESS -> BadgeTone.SUCCESS
         WalletOperationStatus.FAILED -> BadgeTone.DANGER
         WalletOperationStatus.NO_CARD_FOUND -> BadgeTone.WARNING
+        WalletOperationStatus.UNCONFIRMED -> BadgeTone.WARNING
         WalletOperationStatus.PENDING -> BadgeTone.INFO
     }
 

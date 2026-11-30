@@ -478,7 +478,8 @@ class AutoWalletTransferRobolectricTest {
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            AutoWalletDb(context).use { it.getAllWallets().isNotEmpty() }
+            val saved = AutoWalletDb(context).use { it.getAllWallets().firstOrNull() } ?: return@waitUntil false
+            composeRule.onAllNodes(hasTestTag("wallet_tab_${saved.id}")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
 
@@ -502,7 +503,9 @@ class AutoWalletTransferRobolectricTest {
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            AutoWalletDb(context).use { it.getSubscribers(savedWallet.id).isNotEmpty() }
+            val sub = AutoWalletDb(context).use { it.getSubscribers(savedWallet.id).firstOrNull() }
+                ?: return@waitUntil false
+            composeRule.onAllNodes(hasTestTag("subscriber_card_${sub.id}")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
 
@@ -511,5 +514,193 @@ class AutoWalletTransferRobolectricTest {
         assertEquals(1, subs.size)
         assertEquals("محمد كامل", subs.first().extractedName)
         assertEquals("771234567", subs.first().phone)
+    }
+
+    @Test
+    fun `two concurrent in-flight transfers never pick the same card and third transfer gets no card`() {
+        CardStore.addCards(context, 200, "200111222\n200333444", SimRouting.SIM1)
+
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("الكريمي", "Kuraimi", sampleTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "771111111", sampleTemplate)
+            db.insertSubscriber(
+                wId,
+                "علي صالح",
+                "772222222",
+                "استلمت 100.00\nمن علي صالح\nرصيدك500.00 ر.ي"
+            )
+        }
+
+        // Transfer #1 arrives and stays IN_FLIGHT (no callback yet)
+        val sms1 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,000.00 ر.ي"
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "Kuraimi", "Kuraimi", sms1, 10_000L, SimRouting.SIM1, 1))
+
+        // Transfer #2 arrives concurrently while #1 is still PENDING
+        val sms2 = "استلمت 200.00\nمن علي صالح\nرصيدك1,200.00 ر.ي"
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "Kuraimi", "Kuraimi", sms2, 11_000L, SimRouting.SIM1, 1))
+
+        assertEquals(2, fakeTransport.sent.size)
+        assertTrue(fakeTransport.sent[0].message.contains("200111222"))
+        assertTrue(fakeTransport.sent[1].message.contains("200333444"))
+        // Both cards still physically in CardStore before confirmation
+        assertEquals(2, CardStore.count(context, 200, SimRouting.SIM1))
+
+        // Transfer #3 arrives when both cards are IN_FLIGHT -> must NOT reuse either card!
+        val sms3 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,400.00 ر.ي"
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "Kuraimi", "Kuraimi", sms3, 12_000L, SimRouting.SIM1, 1))
+        assertEquals(2, fakeTransport.sent.size)
+
+        val ops = AutoWalletDb(context).use { it.getOperations() }
+        assertEquals(3, ops.size)
+        assertEquals(WalletOperationStatus.NO_CARD_FOUND, ops.first().status)
+
+        // Confirm both in-flight sends -> both cards deleted & permanently consumed
+        WalletSmsSentReceiver().handleSentCallback(context, fakeTransport.sent[0].operationUid, 0, 1, Activity.RESULT_OK)
+        WalletSmsSentReceiver().handleSentCallback(context, fakeTransport.sent[1].operationUid, 0, 1, Activity.RESULT_OK)
+        assertEquals(0, CardStore.count(context, 200, SimRouting.SIM1))
+        // Neither confirmed card can ever be re-imported into CardStore
+        assertEquals(0, CardStore.addCards(context, 200, "200111222\n200333444", SimRouting.SIM1))
+    }
+
+    @Test
+    fun `cross-system lock prevents legacy CardStore takeFirstCard from grabbing in-flight AutoWallet card`() {
+        CardStore.addCards(context, 200, "200111222\n200333444", SimRouting.SIM1)
+
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("جوالي تلقائي", "AutoJawali", sampleTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "771234567", sampleTemplate)
+        }
+
+        // AutoWallet starts sending card 200111222 (still IN_FLIGHT, still in CardStore file)
+        val sms1 = "استلمت 200.00\nمن محمد كامل\nرصيدك900.00 ر.ي"
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "AutoJawali", "AutoJawali", sms1, 20_000L, SimRouting.SIM1, 1))
+        assertEquals(1, fakeTransport.sent.size)
+        assertTrue(fakeTransport.sent[0].message.contains("200111222"))
+
+        // Concurrent legacy flow (Jaib/Jawali/Salfni) calls CardStore.takeFirstCard()
+        val legacyCard = CardStore.takeFirstCard(context, 200, SimRouting.SIM1)
+        // MUST skip 200111222 and pick 200333444 instead!
+        assertEquals("200333444", legacyCard)
+
+        // And a second legacy takeFirstCard() must return null rather than stealing 200111222!
+        assertNull(CardStore.takeFirstCard(context, 200, SimRouting.SIM1))
+
+        // Confirm AutoWallet SMS -> 200111222 deleted and permanently blocked from re-import
+        WalletSmsSentReceiver().handleSentCallback(context, fakeTransport.sent[0].operationUid, 0, 1, Activity.RESULT_OK)
+        assertEquals(0, CardStore.count(context, 200, SimRouting.SIM1))
+        assertTrue(CardStore.isCardAllocatedOrSold(context, "200111222"))
+        assertEquals(0, CardStore.addCards(context, 200, "200111222", SimRouting.SIM1))
+    }
+
+    @Test
+    fun `crash or reboot during pending send marks UNCONFIRMED keeps card blocks resend and handles late confirmation`() {
+        CardStore.addCards(context, 200, "200111222\n200333444", SimRouting.SIM1)
+
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("الكريمي", "Kuraimi", sampleTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "771234567", sampleTemplate)
+        }
+
+        val transfer1 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,500.00 ر.ي"
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "Kuraimi", "Kuraimi", transfer1, 30_000L, SimRouting.SIM1, 1))
+        assertEquals(1, fakeTransport.sent.size)
+        val op1Uid = fakeTransport.sent[0].operationUid
+        assertTrue(fakeTransport.sent[0].message.contains("200111222"))
+
+        // Simulate process crash / device reboot before SMS confirmation arrives
+        val reconciled = WalletTransferEngine.reconcileInterruptedOperations(context, forceAll = true)
+        assertEquals(1, reconciled)
+
+        // Operation is now UNCONFIRMED, card 200111222 is STILL in CardStore (not deleted without RESULT_OK),
+        // and its reservation is AMBIGUOUS_LOCKED.
+        AutoWalletDb(context).use { db ->
+            val op1 = db.getOperationByUid(op1Uid)!!
+            assertEquals(WalletOperationStatus.UNCONFIRMED, op1.status)
+            assertEquals(AutoWalletDb.RESERVATION_AMBIGUOUS_LOCKED, db.getCardReservationState("200111222"))
+        }
+        assertTrue(CardStore.cards(context, 200, SimRouting.SIM1).contains("200111222"))
+
+        // Repeating transfer #1 after restart MUST NOT re-send!
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "Kuraimi", "Kuraimi", transfer1, 35_000L, SimRouting.SIM1, 1))
+        assertEquals(1, fakeTransport.sent.size)
+
+        // A NEW transfer #2 MUST skip the ambiguously locked 200111222 and send 200333444!
+        val transfer2 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,700.00 ر.ي"
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "Kuraimi", "Kuraimi", transfer2, 40_000L, SimRouting.SIM1, 1))
+        assertEquals(2, fakeTransport.sent.size)
+        assertTrue(fakeTransport.sent[1].message.contains("200333444"))
+
+        // If a delayed Android RESULT_OK callback eventually arrives for op1, it still finalizes cleanly!
+        WalletSmsSentReceiver().handleSentCallback(context, op1Uid, 0, 1, Activity.RESULT_OK)
+        assertFalse(CardStore.cards(context, 200, SimRouting.SIM1).contains("200111222"))
+        assertTrue(CardStore.sales(context).any { it.card == "200111222" })
+        AutoWalletDb(context).use { db ->
+            assertEquals(WalletOperationStatus.SUCCESS, db.getOperationByUid(op1Uid)!!.status)
+            assertEquals(AutoWalletDb.RESERVATION_CONSUMED, db.getCardReservationState("200111222"))
+        }
+    }
+
+    @Test
+    fun `single-part failure releases lock for reuse while partial multipart failure locks ambiguous card`() {
+        CardStore.addCards(context, 200, "200111222\n200333444", SimRouting.SIM1)
+
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("فلوسك", "Floosak", sampleTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "771234567", sampleTemplate)
+        }
+
+        // Case A: Single-part SMS fails cleanly (no part sent) -> card stays in stock AND lock is released
+        val t1 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,000.00 ر.ي"
+        WalletTransferEngine.handleIncomingSms(context, "Floosak", "Floosak", t1, 50_000L, SimRouting.SIM1, 1)
+        val op1Uid = fakeTransport.sent[0].operationUid
+        assertTrue(fakeTransport.sent[0].message.contains("200111222"))
+
+        WalletSmsSentReceiver().handleSentCallback(context, op1Uid, 0, 1, SmsManager.RESULT_ERROR_NO_SERVICE)
+        assertTrue(CardStore.cards(context, 200, SimRouting.SIM1).contains("200111222"))
+        assertNull(AutoWalletDb(context).use { it.getCardReservationState("200111222") })
+
+        // Next transfer cleanly picks 200111222 since it was never sent
+        val t2 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,200.00 ر.ي"
+        WalletTransferEngine.handleIncomingSms(context, "Floosak", "Floosak", t2, 51_000L, SimRouting.SIM1, 1)
+        val op2Uid = fakeTransport.sent[1].operationUid
+        assertTrue(fakeTransport.sent[1].message.contains("200111222"))
+
+        // Case B: Multipart SMS has part 0 succeed, then part 1 fails!
+        // Card must NOT be deleted from stock, AND must stay AMBIGUOUS_LOCKED so transfer #3 skips it.
+        WalletSmsSentReceiver().handleSentCallback(context, op2Uid, 0, 2, Activity.RESULT_OK)
+        WalletSmsSentReceiver().handleSentCallback(context, op2Uid, 1, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+
+        assertTrue(CardStore.cards(context, 200, SimRouting.SIM1).contains("200111222"))
+        AutoWalletDb(context).use { db ->
+            assertEquals(WalletOperationStatus.FAILED, db.getOperationByUid(op2Uid)!!.status)
+            assertEquals(AutoWalletDb.RESERVATION_AMBIGUOUS_LOCKED, db.getCardReservationState("200111222"))
+        }
+
+        // Transfer #3 skips the partially-sent 200111222 and uses 200333444
+        val t3 = "استلمت 200.00\nمن محمد كامل\nرصيدك1,400.00 ر.ي"
+        WalletTransferEngine.handleIncomingSms(context, "Floosak", "Floosak", t3, 52_000L, SimRouting.SIM1, 1)
+        assertEquals(3, fakeTransport.sent.size)
+        assertTrue(fakeTransport.sent[2].message.contains("200333444"))
+    }
+
+    @Test
+    fun `no-balance carrier retry within same minute is deduplicated persistently`() {
+        CardStore.addCards(context, 100, "100111222\n100333444", SimRouting.SIM1)
+
+        val noBalanceTemplate = "استلمت 100.00\nمن محمد كامل"
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("محفظة سريعة", "FastWallet", noBalanceTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "771234567", noBalanceTemplate)
+        }
+
+        val incoming = "استلمت 100.00\nمن محمد كامل"
+        val t0 = 1_732_000_020_000L // within minute bucket
+        val tRetry = t0 + 15_000L   // carrier retry 15 seconds later in same 60s bucket
+
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "FastWallet", "FastWallet", incoming, t0, SimRouting.SIM1, 1))
+        assertTrue(WalletTransferEngine.handleIncomingSms(context, "FastWallet", "FastWallet", incoming, tRetry, SimRouting.SIM1, 1))
+
+        assertEquals(1, fakeTransport.sent.size)
+        assertEquals(1, AutoWalletDb(context).use { it.getOperations().size })
     }
 }

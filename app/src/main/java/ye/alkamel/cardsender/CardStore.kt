@@ -118,6 +118,27 @@ object CardStore {
         return prefs.edit().putStringSet(KEY_ALLOCATED_CARDS, current).commit()
     }
 
+    /** Checks whether a card was already permanently allocated or sold across any app flow. */
+    fun isCardAllocatedOrSold(context: Context, card: String): Boolean = lock.withLock {
+        val clean = card.trim()
+        if (clean.isBlank()) return true
+        clean in allocatedCards(context) || sales(context).any { it.card == clean }
+    }
+
+    /**
+     * Marks a card as permanently consumed in the global allocation ledger after confirmed delivery,
+     * ensuring it can never be re-imported or re-sent by any subsystem.
+     */
+    fun markCardPermanentlyConsumed(context: Context, card: String): Boolean = lock.withLock {
+        val clean = card.trim()
+        if (clean.isBlank()) return false
+        val prefs = context.getSharedPreferences(PREF_ALLOCATIONS, Context.MODE_PRIVATE)
+        val current = prefs.getStringSet(KEY_ALLOCATED_CARDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (clean in current) return true
+        current.add(clean)
+        prefs.edit().putStringSet(KEY_ALLOCATED_CARDS, current).commit()
+    }
+
     fun addCards(context: Context, amount: Int, raw: String): Int = addCards(context, amount, raw, 1)
 
     fun addCards(context: Context, amount: Int, raw: String, sim: Int): Int = lock.withLock {
@@ -134,6 +155,7 @@ object CardStore {
             .toMutableSet()
         existing += sales(context).map { it.card }
         existing += allocatedCards(context)
+        existing += AutoWalletCardLock.allLockedCards(context)
         val uniqueCards = cards.filterNot { existing.contains(it) }
         if (uniqueCards.isEmpty()) return 0
 
@@ -284,7 +306,9 @@ object CardStore {
         val f = file(context, amount, sim)
         if (!f.exists()) f.createNewFile()
         val lines = f.readLines().map { it.trim() }
-        val globallyBlocked = allocatedCards(context) + sales(context).map { it.card }
+        val globallyBlocked = allocatedCards(context) +
+            sales(context).map { it.card } +
+            AutoWalletCardLock.allLockedCards(context)
         // Remove duplicate/previously sold numbers from this stock file while searching.
         val seen = mutableSetOf<String>()
         val candidate = lines.firstOrNull { it.isNotEmpty() && it !in globallyBlocked && seen.add(it) } ?: return null

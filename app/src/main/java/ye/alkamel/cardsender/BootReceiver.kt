@@ -9,6 +9,9 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
             intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+            runCatching {
+                WalletTransferEngine.reconcileInterruptedOperations(context, forceAll = true)
+            }
             Log.i("AlKamelCardSender", "Device rebooted; SMS receiver is ready.")
         }
     }

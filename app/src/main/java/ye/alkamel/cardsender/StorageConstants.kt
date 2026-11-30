@@ -58,6 +58,7 @@ object StorageConstants {
     const val PREF_REWARD_SMS_PARTS = "alkamel_sales_reward_parts"
     const val PREF_UNAVAILABLE_SMS_PARTS = "alkamel_sales_unavailable_parts"
     const val PREF_WALLET_SMS_PARTS = "alkamel_sales_wallet_sms_parts"
+    const val PREF_WALLET_CARD_LOCKS = "alkamel_sales_wallet_card_locks"
     const val PREF_SMS_ARCHIVE_SYNC = "alkamel_sales_archive_sync"
     const val PREF_SMS_ARCHIVE_STATUS = "alkamel_sales_archive_status"
     const val PREF_BACKGROUND_NOTICE = "alkamel_sales_bg_notice"

@@ -111,6 +111,9 @@ class MainActivity : ComponentActivity() {
         setupSmsArchiveSchedules()
         requestRequiredPermissions()
         CardStore.initializeFiles(this)
+        runCatching {
+            WalletTransferEngine.reconcileInterruptedOperations(this, forceAll = false)
+        }
 
         val noticePrefs = getSharedPreferences(StorageConstants.PREF_BACKGROUND_NOTICE, MODE_PRIVATE)
         if (!noticePrefs.getBoolean("shown", false)) {

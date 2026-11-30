@@ -10,11 +10,19 @@ import android.util.Log
 /**
  * Confirms SMS delivery for Auto Wallet transfers.
  *
- * CRITICAL PROTECTION GUARANTEE:
- * - The card is NEVER deleted from CardStore inventory until Android confirms
- *   Activity.RESULT_OK for all parts of the SMS.
- * - If SMS sending fails for any reason, the card stays untouched in CardStore
- *   inventory and the operation is logged as FAILED with the exact failure reason.
+ * CRITICAL PROTECTION GUARANTEES:
+ * 1. The card is NEVER deleted from CardStore inventory until Android confirms
+ *    Activity.RESULT_OK for ALL parts of the SMS.
+ * 2. Upon confirmed Activity.RESULT_OK, the card is immediately deleted from CardStore,
+ *    permanently marked consumed in both CardStore's global ledger and AutoWallet's
+ *    reservation table (so it can never be re-imported or re-sent), and recorded in sales.
+ * 3. If SMS sending fails before any part succeeded, the card stays untouched in CardStore
+ *    AND its IN_FLIGHT lock is cleanly released so it remains available.
+ * 4. If a multipart SMS partially succeeded before a later part failed, the card stays in
+ *    CardStore (never deleted without full confirmation) AND remains AMBIGUOUS_LOCKED so
+ *    it can never be accidentally assigned to another transfer.
+ * 5. Handles late confirmation callbacks even if an operation was previously reconciled to
+ *    UNCONFIRMED during an app restart.
  */
 class WalletSmsSentReceiver : BroadcastReceiver() {
 
@@ -43,57 +51,74 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
         sendResultCode: Int
     ) {
         synchronized(AutoWalletGate.lock) {
-            val db = AutoWalletDb(app)
-            try {
+            AutoWalletDb(app).use { db ->
                 val operation = db.getOperationByUid(operationUid) ?: return
-                // Idempotent: ignore late/duplicate callbacks once operation is already finalized.
-                if (operation.status != WalletOperationStatus.PENDING) return
+                // Allow finalizing PENDING or reconciled UNCONFIRMED operations; ignore already-terminal states.
+                if (operation.status != WalletOperationStatus.PENDING &&
+                    operation.status != WalletOperationStatus.UNCONFIRMED
+                ) {
+                    return
+                }
 
                 val tracker = app.getSharedPreferences(StorageConstants.PREF_WALLET_SMS_PARTS, Context.MODE_PRIVATE)
                 val partsKey = "parts_$operationUid"
+                val previouslyConfirmedParts = tracker.getStringSet(partsKey, emptySet())?.toMutableSet() ?: mutableSetOf()
 
                 if (partCount < 1 || partIndex !in 0 until partCount) {
                     tracker.edit().remove(partsKey).commit()
-                    db.updateOperationResult(
+                    db.finalizeOperationFailure(
                         operationUid = operationUid,
-                        status = WalletOperationStatus.FAILED,
-                        failureReason = "فشل التحقق من أجزاء رسالة SMS؛ بقي الكرت في المخزون"
+                        failureReason = "فشل التحقق من أجزاء رسالة SMS؛ بقي الكرت في المخزون",
+                        releaseCardLock = previouslyConfirmedParts.isEmpty()
                     )
                     return
                 }
 
                 if (sendResultCode != Activity.RESULT_OK) {
+                    val hadConfirmedParts = previouslyConfirmedParts.isNotEmpty()
                     tracker.edit().remove(partsKey).commit()
-                    val reason = when (sendResultCode) {
+                    val baseReason = when (sendResultCode) {
                         SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "فشل إرسال SMS (خطأ عام في الشبكة)"
                         SmsManager.RESULT_ERROR_NO_SERVICE -> "فشل إرسال SMS: لا توجد خدمة شبكة"
                         SmsManager.RESULT_ERROR_NULL_PDU -> "فشل إرسال SMS: بيانات الرسالة غير صالحة"
                         SmsManager.RESULT_ERROR_RADIO_OFF -> "فشل إرسال SMS: الشبكة/وضع الطيران متوقف"
                         else -> "فشل إرسال SMS (رمز الخطأ $sendResultCode)"
                     }
-                    // Card is NOT deleted from CardStore; it stays available in inventory.
-                    db.updateOperationResult(
+                    val reason = if (hadConfirmedParts) {
+                        "$baseReason — تم إرسال جزء سابق من الرسالة؛ بقي الكرت في المخزون وتم تجميده لمنع تكرار استخدامه"
+                    } else {
+                        baseReason
+                    }
+                    // Card is NEVER deleted from CardStore on failure.
+                    // Release lock only if zero parts were confirmed; otherwise keep AMBIGUOUS_LOCKED.
+                    db.finalizeOperationFailure(
                         operationUid = operationUid,
-                        status = WalletOperationStatus.FAILED,
-                        failureReason = reason
+                        failureReason = reason,
+                        releaseCardLock = !hadConfirmedParts
                     )
-                    Log.w(TAG, "Wallet SMS send failed for $operationUid: $reason (card preserved in stock)")
+                    Log.w(
+                        TAG,
+                        "Wallet SMS send failed for $operationUid: $reason (card preserved in stock, releaseLock=${!hadConfirmedParts})"
+                    )
                     return
                 }
 
-                // Wait for all multipart parts before finalizing and removing card from stock.
-                val received = tracker.getStringSet(partsKey, emptySet())?.toMutableSet() ?: mutableSetOf()
-                if (!received.add(partIndex.toString())) return
-                if (received.size < partCount) {
-                    tracker.edit().putStringSet(partsKey, received).commit()
+                // Wait for ALL multipart parts before finalizing and removing card from stock.
+                if (!previouslyConfirmedParts.add(partIndex.toString())) return
+                if (previouslyConfirmedParts.size < partCount) {
+                    tracker.edit().putStringSet(partsKey, previouslyConfirmedParts).commit()
                     return
                 }
                 tracker.edit().remove(partsKey).commit()
 
-                // SMS confirmed sent! NOW remove the exact card from the existing CardStore inventory
-                // and record the confirmed sale in the app's unified sales ledger.
+                // Atomically transition operation -> SUCCESS and reservation -> CONSUMED.
+                if (!db.finalizeOperationSuccess(operationUid)) return
+
+                // SMS confirmed sent! NOW immediately remove the exact card from CardStore inventory,
+                // permanently mark it consumed so it can never be re-imported or re-sent, and log the sale.
                 if (operation.cardCategory > 0 && operation.cardNumber.isNotBlank()) {
                     CardStore.deleteCard(app, operation.cardCategory, operation.cardNumber, operation.sim)
+                    CardStore.markCardPermanentlyConsumed(app, operation.cardNumber)
                     CardStore.recordSale(
                         app,
                         operation.cardCategory,
@@ -105,17 +130,10 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
                     StockNotification.notifyIfLow(app, operation.cardCategory, remaining, operation.sim)
                 }
 
-                db.updateOperationResult(
-                    operationUid = operationUid,
-                    status = WalletOperationStatus.SUCCESS,
-                    failureReason = ""
-                )
                 Log.i(
                     TAG,
                     "Wallet SMS confirmed for ${operation.walletName}: ${operation.subscriberName} -> ${operation.cardCategory} (${operation.cardNumber})"
                 )
-            } finally {
-                db.close()
             }
         }
     }

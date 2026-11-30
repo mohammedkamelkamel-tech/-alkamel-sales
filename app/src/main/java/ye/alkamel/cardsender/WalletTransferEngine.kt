@@ -12,19 +12,33 @@ import java.util.UUID
 /**
  * Automatic transfer engine for «إدارة المحافظ والتحويلات التلقائية».
  *
- * Strictly enforces all protection rules:
+ * Strictly enforces all financial safety & concurrency guarantees:
  * 1. Ignores SMS from unregistered senders.
  * 2. Respects each wallet's independent enabled/disabled state.
  * 3. Validates incoming SMS strictly against the wallet's saved message template.
- * 4. Deduplicates every transfer using a persistent SHA-256 transfer UID.
+ * 4. Atomically deduplicates every transfer inside SQLite before any SMS dispatch.
  * 5. Never sends a card if subscriber name is not registered in the same wallet.
  * 6. Uses the app's existing CardStore inventory with exact denomination matching only.
- * 7. Never deletes a card from CardStore until WalletSmsSentReceiver confirms RESULT_OK.
- * 8. Logs every successful, failed, and out-of-stock transfer attempt.
+ * 7. Reserves a card atomically in-flight (visible to both AutoWallet and legacy CardStore flows)
+ *    and NEVER deletes it from CardStore until WalletSmsSentReceiver confirms Activity.RESULT_OK.
+ * 8. Releases AutoWalletGate.lock before SmsManager IPC to avoid blocking concurrent threads.
+ * 9. Reconciles interrupted/crashed PENDING sends into UNCONFIRMED without deleting the card
+ *    and without ever re-sending the transfer or reusing an ambiguous card.
  */
 object WalletTransferEngine {
 
     private const val TAG = "AlKamelAutoWallet"
+    private const val STALE_PENDING_TIMEOUT_MS = 2 * 60_000L
+
+    private data class PendingDispatch(
+        val walletName: String,
+        val subscriberName: String,
+        val subscriberPhone: String,
+        val cardCategory: Int,
+        val cardNumber: String,
+        val cardSim: Int,
+        val operationUid: String
+    )
 
     /**
      * Evaluates an incoming SMS against registered Auto Wallets.
@@ -44,27 +58,28 @@ object WalletTransferEngine {
         val app = context.applicationContext
         if (rawBody.isBlank()) return false
 
-        return synchronized(AutoWalletGate.lock) {
-            val db = AutoWalletDb(app)
-            try {
+        // Phase 1: Validate, atomically claim transfer UID, reserve exact card IN_FLIGHT,
+        // and persist PENDING operation — then release lock BEFORE SmsManager IPC.
+        val dispatch: PendingDispatch = synchronized(AutoWalletGate.lock) {
+            AutoWalletDb(app).use { db ->
                 // 1. Identify wallet strictly by registered sender address.
                 val wallet = db.findWalletBySender(originating, displayOriginating)
-                    ?: return@synchronized false
+                    ?: return false
 
                 // 2. Respect wallet's independent enable/disable toggle.
                 if (!wallet.enabled) {
                     Log.i(TAG, "Wallet '${wallet.name}' is disabled; ignoring SMS from $originating")
-                    return@synchronized true
+                    return true
                 }
 
                 // 3. Strictly verify incoming message matches this wallet's transfer template.
                 val parsed = WalletMessageParser.parseIncoming(wallet.sampleMessage, rawBody)
                 if (parsed == null) {
                     Log.d(TAG, "SMS from '${wallet.senderAddress}' did not match wallet transfer format; ignored")
-                    return@synchronized true
+                    return true
                 }
 
-                // 4. Create unique transfer UID & atomically prevent duplicate processing (even after restarts).
+                // 4. Create deterministic transfer UID & fast-reject duplicates before any work.
                 val effectiveTimestamp = if (smsTimestamp > 0L) smsTimestamp else System.currentTimeMillis()
                 val transferUid = WalletMessageParser.computeTransferUid(
                     walletId = wallet.id,
@@ -73,19 +88,22 @@ object WalletTransferEngine {
                     rawBody = rawBody,
                     smsTimestamp = smsTimestamp
                 )
-                if (!db.tryClaimTransferUid(transferUid, wallet.id)) {
+                if (db.isTransferProcessed(transferUid)) {
                     Log.w(TAG, "Duplicate wallet transfer ignored (uid=$transferUid, wallet=${wallet.name})")
-                    return@synchronized true
+                    return true
                 }
 
                 val operationUid = UUID.randomUUID().toString()
                 val cardCategory = parsed.cardCategory ?: 0
+                val senderDisplay = originating.ifBlank { displayOriginating }
 
                 // 5. Match extracted payer name against subscribers registered INSIDE THIS SAME WALLET.
                 val subscriber = db.findSubscriberByName(wallet.id, parsed.normalizedName)
                 if (subscriber == null) {
-                    db.insertOperation(
-                        WalletOperation(
+                    db.claimAndRecordNonSendingOperation(
+                        walletId = wallet.id,
+                        transferUid = transferUid,
+                        op = WalletOperation(
                             id = 0L,
                             operationUid = operationUid,
                             transferUid = transferUid,
@@ -97,7 +115,7 @@ object WalletTransferEngine {
                             cardCategory = cardCategory,
                             cardNumber = "",
                             remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = originating.ifBlank { displayOriginating },
+                            senderAddress = senderDisplay,
                             rawMessage = rawBody,
                             sim = sim,
                             status = WalletOperationStatus.FAILED,
@@ -106,14 +124,16 @@ object WalletTransferEngine {
                         )
                     )
                     Log.w(TAG, "Unregistered subscriber '${parsed.senderName}' in wallet '${wallet.name}'; no card sent")
-                    return@synchronized true
+                    return true
                 }
 
                 // 6. Validate exact integer card denomination (never send a different denomination).
                 if (cardCategory <= 0) {
                     val amountFormatted = String.format(Locale.US, "%.2f", parsed.amount)
-                    db.insertOperation(
-                        WalletOperation(
+                    db.claimAndRecordNonSendingOperation(
+                        walletId = wallet.id,
+                        transferUid = transferUid,
+                        op = WalletOperation(
                             id = 0L,
                             operationUid = operationUid,
                             transferUid = transferUid,
@@ -125,7 +145,7 @@ object WalletTransferEngine {
                             cardCategory = 0,
                             cardNumber = "",
                             remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = originating.ifBlank { displayOriginating },
+                            senderAddress = senderDisplay,
                             rawMessage = rawBody,
                             sim = sim,
                             status = WalletOperationStatus.NO_CARD_FOUND,
@@ -133,16 +153,17 @@ object WalletTransferEngine {
                             timestamp = effectiveTimestamp
                         )
                     )
-                    return@synchronized true
+                    return true
                 }
 
-                // 7. Find an available exact-category card directly from the app's existing CardStore
-                //    WITHOUT deleting it yet! Prefer incoming SIM, fallback to other SIM only for the
-                //    exact same category if incoming SIM has no stock.
-                val picked = pickAvailableCardWithoutDeleting(app, db, cardCategory, sim)
-                if (picked == null) {
-                    db.insertOperation(
-                        WalletOperation(
+                // 7. Find candidate exact-category cards from CardStore WITHOUT deleting them.
+                //    Excludes sold cards, globally allocated cards, and all reserved/consumed wallet cards.
+                val candidates = listAvailableCandidateCards(app, db, cardCategory, sim)
+                if (candidates.isEmpty()) {
+                    db.claimAndRecordNonSendingOperation(
+                        walletId = wallet.id,
+                        transferUid = transferUid,
+                        op = WalletOperation(
                             id = 0L,
                             operationUid = operationUid,
                             transferUid = transferUid,
@@ -154,7 +175,7 @@ object WalletTransferEngine {
                             cardCategory = cardCategory,
                             cardNumber = "",
                             remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = originating.ifBlank { displayOriginating },
+                            senderAddress = senderDisplay,
                             rawMessage = rawBody,
                             sim = sim,
                             status = WalletOperationStatus.NO_CARD_FOUND,
@@ -163,15 +184,45 @@ object WalletTransferEngine {
                         )
                     )
                     Log.w(TAG, "No stock for category $cardCategory in CardStore for '${subscriber.extractedName}'")
-                    return@synchronized true
+                    return true
                 }
 
-                val (cardNumber, cardSim) = picked
-
-                // Verify SEND_SMS permission before dispatching
+                // 8. Verify SEND_SMS permission before reserving any card.
                 if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-                    db.insertOperation(
-                        WalletOperation(
+                    db.claimAndRecordNonSendingOperation(
+                        walletId = wallet.id,
+                        transferUid = transferUid,
+                        op = WalletOperation(
+                            id = 0L,
+                            operationUid = operationUid,
+                            transferUid = transferUid,
+                            walletId = wallet.id,
+                            walletName = wallet.name,
+                            subscriberName = subscriber.extractedName,
+                            subscriberPhone = subscriber.phone,
+                            transferAmount = parsed.amount,
+                            cardCategory = cardCategory,
+                            cardNumber = "",
+                            remainingBalance = parsed.remainingBalance.orEmpty(),
+                            senderAddress = senderDisplay,
+                            rawMessage = rawBody,
+                            sim = candidates.first().second,
+                            status = WalletOperationStatus.FAILED,
+                            failureReason = "صلاحية إرسال الرسائل SMS غير ممنوحة؛ بقي الكرت في المخزون",
+                            timestamp = effectiveTimestamp
+                        )
+                    )
+                    return true
+                }
+
+                // 9. Atomically claim transfer UID + reserve card IN_FLIGHT + insert PENDING operation
+                //    in a single SQLite transaction. If a candidate is already reserved, roll back and try next.
+                var claimedDispatch: PendingDispatch? = null
+                for ((cardNumber, cardSim) in candidates) {
+                    val claim = db.claimAndPreparePendingOperation(
+                        walletId = wallet.id,
+                        transferUid = transferUid,
+                        op = WalletOperation(
                             id = 0L,
                             operationUid = operationUid,
                             transferUid = transferUid,
@@ -183,98 +234,155 @@ object WalletTransferEngine {
                             cardCategory = cardCategory,
                             cardNumber = cardNumber,
                             remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = originating.ifBlank { displayOriginating },
+                            senderAddress = senderDisplay,
                             rawMessage = rawBody,
                             sim = cardSim,
-                            status = WalletOperationStatus.FAILED,
-                            failureReason = "صلاحية إرسال الرسائل SMS غير ممنوحة؛ بقي الكرت في المخزون",
+                            status = WalletOperationStatus.PENDING,
+                            failureReason = "",
                             timestamp = effectiveTimestamp
                         )
                     )
-                    return@synchronized true
+                    when (claim) {
+                        WalletClaimResult.Claimed -> {
+                            claimedDispatch = PendingDispatch(
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                cardCategory = cardCategory,
+                                cardNumber = cardNumber,
+                                cardSim = cardSim,
+                                operationUid = operationUid
+                            )
+                            break
+                        }
+                        WalletClaimResult.DuplicateTransfer -> {
+                            Log.w(TAG, "Duplicate wallet transfer blocked atomically (uid=$transferUid)")
+                            return true
+                        }
+                        WalletClaimResult.CardAlreadyReserved -> {
+                            continue
+                        }
+                    }
                 }
 
-                // 8. Record PENDING operation (reserves this card in-flight so concurrent transfers
-                //    cannot pick it, while keeping it physically inside CardStore until send confirmation).
-                db.insertOperation(
-                    WalletOperation(
-                        id = 0L,
-                        operationUid = operationUid,
-                        transferUid = transferUid,
+                if (claimedDispatch == null) {
+                    db.claimAndRecordNonSendingOperation(
                         walletId = wallet.id,
-                        walletName = wallet.name,
-                        subscriberName = subscriber.extractedName,
-                        subscriberPhone = subscriber.phone,
-                        transferAmount = parsed.amount,
-                        cardCategory = cardCategory,
-                        cardNumber = cardNumber,
-                        remainingBalance = parsed.remainingBalance.orEmpty(),
-                        senderAddress = originating.ifBlank { displayOriginating },
-                        rawMessage = rawBody,
-                        sim = cardSim,
-                        status = WalletOperationStatus.PENDING,
-                        failureReason = "",
-                        timestamp = effectiveTimestamp
+                        transferUid = transferUid,
+                        op = WalletOperation(
+                            id = 0L,
+                            operationUid = operationUid,
+                            transferUid = transferUid,
+                            walletId = wallet.id,
+                            walletName = wallet.name,
+                            subscriberName = subscriber.extractedName,
+                            subscriberPhone = subscriber.phone,
+                            transferAmount = parsed.amount,
+                            cardCategory = cardCategory,
+                            cardNumber = "",
+                            remainingBalance = parsed.remainingBalance.orEmpty(),
+                            senderAddress = senderDisplay,
+                            rawMessage = rawBody,
+                            sim = sim,
+                            status = WalletOperationStatus.NO_CARD_FOUND,
+                            failureReason = "جميع كروت فئة $cardCategory ريال محجوزة حالياً لعمليات أخرى قيد الإرسال",
+                            timestamp = effectiveTimestamp
+                        )
                     )
-                )
-
-                // 9. Dispatch card SMS to subscriber's saved mobile number.
-                val sendResult = WalletSmsSender.sendCard(
-                    context = app,
-                    phone = subscriber.phone,
-                    card = cardNumber,
-                    amount = cardCategory,
-                    sim = cardSim,
-                    subscriptionId = subscriptionId,
-                    operationUid = operationUid
-                )
-
-                if (!sendResult.success) {
-                    // Submission threw an immediate error -> card stays untouched in CardStore!
-                    db.updateOperationResult(
-                        operationUid = operationUid,
-                        status = WalletOperationStatus.FAILED,
-                        failureReason = sendResult.error.ifBlank { "تعذر إرسال رسالة الكرت؛ بقي الكرت في المخزون" }
-                    )
-                    Log.e(TAG, "Immediate SMS submit failure for $operationUid: ${sendResult.error}")
-                } else {
-                    Log.i(
-                        TAG,
-                        "Wallet card SMS submitted (awaiting send confirmation): wallet=${wallet.name} sub=${subscriber.extractedName} phone=${subscriber.phone} cat=$cardCategory"
-                    )
+                    return true
                 }
 
-                true
-            } finally {
-                db.close()
+                claimedDispatch
             }
+        } ?: return true
+
+        // Phase 2: Dispatch card SMS OUTSIDE AutoWalletGate.lock so SmsManager IPC never blocks other receivers.
+        val sendResult = try {
+            WalletSmsSender.sendCard(
+                context = app,
+                phone = dispatch.subscriberPhone,
+                card = dispatch.cardNumber,
+                amount = dispatch.cardCategory,
+                sim = dispatch.cardSim,
+                subscriptionId = subscriptionId,
+                operationUid = dispatch.operationUid
+            )
+        } catch (e: Exception) {
+            CardSendResult(false, e.localizedMessage ?: "تعذر إرسال رسالة الكرت؛ بقي الكرت في المخزون")
+        }
+
+        // Phase 3: If SmsManager submission itself threw immediately (no SMS queued),
+        // mark FAILED and release the IN_FLIGHT card lock so the untouched card in CardStore stays available.
+        if (!sendResult.success) {
+            synchronized(AutoWalletGate.lock) {
+                AutoWalletDb(app).use { db ->
+                    db.finalizeOperationFailure(
+                        operationUid = dispatch.operationUid,
+                        failureReason = sendResult.error.ifBlank { "تعذر إرسال رسالة الكرت؛ بقي الكرت في المخزون" },
+                        releaseCardLock = true
+                    )
+                }
+            }
+            Log.e(TAG, "Immediate SMS submit failure for ${dispatch.operationUid}: ${sendResult.error}")
+        } else {
+            Log.i(
+                TAG,
+                "Wallet card SMS submitted (awaiting send confirmation): wallet=${dispatch.walletName} sub=${dispatch.subscriberName} phone=${dispatch.subscriberPhone} cat=${dispatch.cardCategory}"
+            )
+        }
+
+        return true
+    }
+
+    /**
+     * Reconciles any PENDING wallet operations whose SMS sent confirmation never arrived
+     * (e.g., process killed or device rebooted mid-send).
+     *
+     * @param forceAll true on device boot (all prior PENDING broadcasts are permanently lost);
+     *                 false on normal app startup/resume (only marks sends older than 2 minutes).
+     */
+    fun reconcileInterruptedOperations(context: Context, forceAll: Boolean = false): Int {
+        val app = context.applicationContext
+        val staleBefore = if (forceAll) Long.MAX_VALUE else System.currentTimeMillis() - STALE_PENDING_TIMEOUT_MS
+        return AutoWalletDb(app).use { db ->
+            db.reconcileInterruptedOperations(staleBefore)
         }
     }
 
     /**
-     * Looks up the first available card of the EXACT requested category from CardStore
-     * without removing it from disk. Excludes already-sold cards and in-flight PENDING cards.
+     * Returns all candidate available cards of the EXACT requested category from CardStore
+     * without removing any card from disk. Excludes sold cards, globally allocated cards,
+     * and all reserved/consumed/ambiguous cards in AutoWallet.
      */
-    private fun pickAvailableCardWithoutDeleting(
+    private fun listAvailableCandidateCards(
         context: Context,
         db: AutoWalletDb,
         category: Int,
         preferredSim: Int
-    ): Pair<String, Int>? {
-        val soldCards = CardStore.sales(context).map { it.card }.toSet()
+    ): List<Pair<String, Int>> {
+        val lockedInDb = db.getAllLockedCardNumbers()
+        val lockedMirror = AutoWalletCardLock.allLockedCards(context)
         val simOrder = if (preferredSim == SimRouting.SIM2) listOf(SimRouting.SIM2, SimRouting.SIM1)
         else listOf(SimRouting.SIM1, SimRouting.SIM2)
 
+        val candidates = mutableListOf<Pair<String, Int>>()
+        val seen = mutableSetOf<String>()
         for (candidateSim in simOrder) {
             if (!CardStore.categories(context, candidateSim).contains(category)) continue
-            val inFlight = db.getInFlightReservedCards(candidateSim, category)
-            val available = CardStore.cards(context, category, candidateSim)
-                .firstOrNull { card -> card.isNotBlank() && card !in soldCards && card !in inFlight }
-            if (available != null) {
-                return available to candidateSim
+            CardStore.cards(context, category, candidateSim).forEach { rawCard ->
+                val card = rawCard.trim()
+                if (card.isNotEmpty() &&
+                    card !in seen &&
+                    card !in lockedInDb &&
+                    card !in lockedMirror &&
+                    !CardStore.isCardAllocatedOrSold(context, card)
+                ) {
+                    seen.add(card)
+                    candidates.add(card to candidateSim)
+                }
             }
         }
-        return null
+        return candidates
     }
 
     fun resolveDefaultSubscriptionId(intentSubscriptionId: Int?): Int {

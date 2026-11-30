@@ -88,6 +88,7 @@ object BackupManager {
         StorageConstants.PREF_REWARD_SMS_PARTS,
         StorageConstants.PREF_UNAVAILABLE_SMS_PARTS,
         StorageConstants.PREF_WALLET_SMS_PARTS,
+        StorageConstants.PREF_WALLET_CARD_LOCKS,
         StorageConstants.PREF_SMS_ARCHIVE_SYNC,
         StorageConstants.PREF_SMS_ARCHIVE_STATUS,
         StorageConstants.PREF_BACKGROUND_NOTICE
@@ -1069,7 +1070,16 @@ object BackupManager {
                 if (lastPath != null) e.putString("last_backup_path", lastPath)
                 if (lastAuto != null) e.putString("last_auto_backup", lastAuto)
                 if (lastManual != null) e.putString("last_manual_backup", lastManual)
-                if (!e.commit()) throw IllegalStateException("تعذر حفظ إعدادات النسخ الاحتياطي لهذا الجهاز")
+                if (!e.commit()) throw IllegalStateException("تعذر حفظ إعدادات النسخة المستعادة لهذا الجهاز")
+            }
+        }
+
+        // Keep AutoWalletCardLock synchronized with authoritative SQLite reservations after restore.
+        val restoredAutoWalletDb = context.getDatabasePath(StorageConstants.AUTO_WALLET_DB_NAME)
+        if (restoredAutoWalletDb.isFile && restoredAutoWalletDb.length() > 0L) {
+            runCatching {
+                val locked = AutoWalletDb(context).use { it.getAllLockedCardNumbers() }
+                AutoWalletCardLock.syncFromDb(context, locked)
             }
         }
 

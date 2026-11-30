@@ -16,6 +16,7 @@ import ye.alkamel.cardsender.WalletMessageParser
 import ye.alkamel.cardsender.WalletOperation
 import ye.alkamel.cardsender.WalletOperationStatus
 import ye.alkamel.cardsender.WalletSubscriber
+import ye.alkamel.cardsender.WalletTransferEngine
 
 enum class WalletSubSection { SUBSCRIBERS, OPERATIONS }
 
@@ -284,6 +285,9 @@ class AutoWalletsViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun loadSnapshot(preferredWalletId: Long?): AutoWalletsUiState {
         val current = _uiState.value
+        runCatching {
+            WalletTransferEngine.reconcileInterruptedOperations(getApplication(), forceAll = false)
+        }
         return AutoWalletDb(getApplication()).use { db ->
             val wallets = db.getAllWallets()
             val counts = db.getSubscriberCountsByWallet()

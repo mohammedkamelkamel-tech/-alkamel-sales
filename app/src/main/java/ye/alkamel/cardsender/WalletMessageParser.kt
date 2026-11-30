@@ -360,18 +360,32 @@ object WalletMessageParser {
         val normBody = normalizeMessageForStructure(rawBody)
         val canonicalAmount = String.format(Locale.US, "%.2f", parsed.amount)
         val balanceKey = parsed.remainingBalance?.replace(",", "")?.trim().orEmpty()
-        // When remaining balance is present in the SMS, the combination of wallet + amount +
-        // subscriber + remaining balance + normalized text uniquely identifies the exact transfer
-        // even if a carrier replays the SMS later with a different timestamp.
-        // When balance is absent, include smsTimestamp so genuinely distinct transfers at different
-        // times get distinct IDs while identical re-delivered broadcasts share the same ID.
-        val payload = if (balanceKey.isNotBlank()) {
-            "w=$walletId|s=$normalizedSender|a=$canonicalAmount|n=${parsed.normalizedName}|b=$balanceKey|body=$normBody"
-        } else {
-            "w=$walletId|s=$normalizedSender|a=$canonicalAmount|n=${parsed.normalizedName}|ts=$smsTimestamp|body=$normBody"
+        // Priority 1: Remaining balance uniquely identifies the ledger state of the transfer
+        //             even if a carrier replays the SMS later with a newer timestamp.
+        // Priority 2: Reference / transaction number (6+ digits) embedded in the SMS.
+        // Priority 3: 60-second timestamp bucket so immediate/delayed carrier retries produce
+        //             the exact same UID while a genuine new transfer later produces a fresh UID.
+        val referenceId = if (balanceKey.isBlank()) extractReferenceToken(normBody, parsed.amountText) else ""
+        val payload = when {
+            balanceKey.isNotBlank() ->
+                "w=$walletId|s=$normalizedSender|a=$canonicalAmount|n=${parsed.normalizedName}|b=$balanceKey|body=$normBody"
+            referenceId.isNotBlank() ->
+                "w=$walletId|s=$normalizedSender|a=$canonicalAmount|n=${parsed.normalizedName}|ref=$referenceId|body=$normBody"
+            else -> {
+                val bucket = if (smsTimestamp > 0L) smsTimestamp / 60_000L else 0L
+                "w=$walletId|s=$normalizedSender|a=$canonicalAmount|n=${parsed.normalizedName}|tb=$bucket|body=$normBody"
+            }
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun extractReferenceToken(normBody: String, amountText: String): String {
+        val cleanAmount = amountText.replace(",", "")
+        return Regex("""\b\d{6,}\b""").findAll(normBody)
+            .map { it.value }
+            .firstOrNull { it != cleanAmount }
+            .orEmpty()
     }
 
     private fun findAmountSpan(normalized: String, balanceSpan: TemplateFieldSpan?): TemplateFieldSpan? {
