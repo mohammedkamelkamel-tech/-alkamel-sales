@@ -111,7 +111,7 @@ fun CustomWalletFormatsScreen(onBack: () -> Unit) {
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "الإرسال التلقائي للكروت مقصور على المحافظ المعتمدة (Jawali و Jaib) للحماية، بينما تتيح لك هذه الشاشة حفظ وتنظيم صيغ المحافظ الإضافية محلياً.",
+                        text = "يدعم التطبيق الإرسال التلقائي عبر نظام المحافظ الذكية (ون كاش، جوالي، جيب والمحافظ المضافة)، بينما تتيح لك هذه الشاشة حفظ وتنظيم صيغ المحافظ المخصصة محلياً.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

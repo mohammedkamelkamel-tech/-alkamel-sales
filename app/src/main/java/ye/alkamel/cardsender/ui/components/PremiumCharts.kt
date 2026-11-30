@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alkamel.sales.ui.graphics.TriColorAmbientGlow
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.AlkamelColors
 import ye.alkamel.cardsender.ui.theme.AlkamelDimens
@@ -69,48 +70,12 @@ fun PremiumScreenBackground(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .drawBehind {
-                if (ext.isDark) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                AlkamelColors.BrandBlue.copy(alpha = 0.14f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.86f, size.height * 0.05f),
-                            radius = size.minDimension * 0.78f
-                        ),
-                        radius = size.minDimension * 0.78f,
-                        center = Offset(size.width * 0.86f, size.height * 0.05f)
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                AlkamelColors.BrandOrange.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.12f, size.height * 0.24f),
-                            radius = size.minDimension * 0.60f
-                        ),
-                        radius = size.minDimension * 0.60f,
-                        center = Offset(size.width * 0.12f, size.height * 0.24f)
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                AlkamelColors.BrandRed.copy(alpha = 0.06f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.80f, size.height * 0.75f),
-                            radius = size.minDimension * 0.55f
-                        ),
-                        radius = size.minDimension * 0.55f,
-                        center = Offset(size.width * 0.80f, size.height * 0.75f)
-                    )
-                }
-            },
-        content = content
-    )
+    ) {
+        if (ext.isDark) {
+            TriColorAmbientGlow(modifier = Modifier.fillMaxSize())
+        }
+        content()
+    }
 }
 
 /**
@@ -286,8 +251,6 @@ fun BentoWalletCard(
         modifier = modifier
             .width(196.dp)
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
-            .tilt3D(maxAngleDeg = 11f, enabled = true)
-            .pressScale(interactionSource)
             .shadow(
                 elevation = 10.dp,
                 shape = shape,
@@ -384,17 +347,14 @@ fun JewelledKpiCard(
     val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
     Surface(
         modifier = modifier
-            .tilt3D(maxAngleDeg = 10f, enabled = true)
             .clip(shape)
             .then(
                 if (onClick != null) {
-                    Modifier
-                        .pressScale(interactionSource)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(color = Color.White),
-                            onClick = onClick
-                        )
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(color = Color.White),
+                        onClick = onClick
+                    )
                 } else Modifier
             )
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/alkamel_sales_icon_fg_1795896320016"
+        android:drawable="@drawable/ic_launcher_alkamel_online_fg"
         android:gravity="center" />
 </layer-list>

@@ -262,7 +262,7 @@ fun InventoryScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${ArabicTextFormat.simLabel(1)}: ${ArabicTextFormat.number(sim1Stock)} • ${ArabicTextFormat.simLabel(2)}: ${ArabicTextFormat.number(sim2Stock)}",
+                                    text = ArabicTextFormat.simStockSummary(sim1Stock, sim2Stock),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = ext.brandOrange,

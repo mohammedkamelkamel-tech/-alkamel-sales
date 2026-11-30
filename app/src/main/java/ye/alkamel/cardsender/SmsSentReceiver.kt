@@ -63,9 +63,11 @@ class SmsSentReceiver : BroadcastReceiver() {
             if (operation != null && pending.amount > 0 && operation.card.isNotBlank()) {
                 CardStore.recordSale(app, pending.amount, pending.phone, operation.card, pending.sim)
                 SaleCounter.recordConfirmed(app, pending.phone)
-                val gift = RewardManager.recordPurchase(app, pending.phone, pending.amount, pending.sim, pending.subscriptionId)
-                if (gift != null && !RewardGiftSender.send(app, gift)) {
-                    Log.e("AlKamelCardSender", "Reward gift SMS submission failed; purchase counter remains eligible")
+                val gifts = RewardManager.recordPurchaseAll(app, pending.phone, pending.amount, pending.sim, pending.subscriptionId)
+                gifts.forEach { gift ->
+                    if (!RewardGiftSender.send(app, gift)) {
+                        Log.e("AlKamelCardSender", "Reward gift SMS submission failed for rule ${gift.ruleId}; purchase counter remains eligible")
+                    }
                 }
             }
             // Repayment is committed when the incoming transfer is allocated, not

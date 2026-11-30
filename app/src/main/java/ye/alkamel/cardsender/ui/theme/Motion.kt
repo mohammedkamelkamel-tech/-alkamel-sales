@@ -60,8 +60,8 @@ object AlKamelMotion {
         fadeOut(tween(DURATION_FAST, easing = EasingStandard)) +
             slideOutHorizontally(tween(DURATION_FAST, easing = EasingStandard)) { -it / 10 }
 
-    fun tabEnter(): EnterTransition = fadeIn(tween(DURATION_FAST, easing = EasingStandard))
-    fun tabExit(): ExitTransition = fadeOut(tween(DURATION_INSTANT, easing = EasingStandard))
+    fun tabEnter(): EnterTransition = fadeIn(tween(80, easing = EasingStandard))
+    fun tabExit(): ExitTransition = fadeOut(tween(60, easing = EasingStandard))
 }
 
 /** Subtle tactile press feedback (scales smoothly to 0.975 while pressed). */

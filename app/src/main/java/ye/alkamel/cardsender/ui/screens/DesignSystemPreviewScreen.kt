@@ -39,6 +39,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.alkamel.sales.ui.graphics.RadialMetricRing
+import com.alkamel.sales.ui.graphics.SalesSmoothAreaChart
+import com.alkamel.sales.ui.graphics3d.Interactive3DBentoCard
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelBottomSheet
 import ye.alkamel.cardsender.ui.components.AlKamelCard
@@ -83,7 +86,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
     var darkPreview by remember { mutableStateOf(true) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var phoneInput by remember { mutableStateOf("774776373") }
+    var phoneInput by remember { mutableStateOf("772072056") }
     var invalidInput by remember { mutableStateOf("12") }
     var selectedSim by remember { mutableIntStateOf(1) }
     var selectedFilter by remember { mutableStateOf("today") }
@@ -179,8 +182,8 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                                 "التحذير" to ext.warning,
                                 "الخطر" to ext.danger,
                                 "معلومة" to ext.info,
-                                "SIM 1" to ext.sim1,
-                                "SIM 2" to ext.sim2
+                                ArabicTextFormat.simLabel(1) to ext.sim1,
+                                ArabicTextFormat.simLabel(2) to ext.sim2
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs),
@@ -189,6 +192,53 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                                 swatches.forEach { (label, swatchColor) ->
                                     ColorSwatchChip(label = label, color = swatchColor)
                                 }
+                            }
+                        }
+                    }
+
+                    // 2B. Reference 3D Bento & Graphics Modules Showcase
+                    item { SectionHeader(title = "بطاقة 3D التفاعلية والرسوم البيانية") }
+                    item {
+                        Interactive3DBentoCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            darkTheme = darkPreview
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "حركة المبيعات والتوفر ثلاثي الأبعاد",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = colors.onSurface
+                                        )
+                                        Text(
+                                            text = ArabicTextFormat.simStockSummary(458, 120),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    }
+                                    RadialMetricRing(
+                                        progress = 0.84f,
+                                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+                                        trackColor = ext.cardBorder
+                                    ) {
+                                        Text(
+                                            text = "84%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.onSurface
+                                        )
+                                    }
+                                }
+                                SalesSmoothAreaChart(
+                                    values = listOf(18f, 34f, 29f, 52f, 48f, 71f, 84f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(92.dp)
+                                )
                             }
                         }
                     }
@@ -346,7 +396,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)) {
                             AlKamelListItem(
-                                title = "فئة ${ArabicTextFormat.riyal(250)} — ${ArabicTextFormat.ltr("774776373")}",
+                                title = "فئة ${ArabicTextFormat.riyal(250)} — ${ArabicTextFormat.ltr("772072056")}",
                                 subtitle = "كرت ${ArabicTextFormat.ltr("4920184729")} • تم الإرسال بنجاح",
                                 meta = "${ArabicTextFormat.ltr("2026-11-28 14:20")} • ${ArabicTextFormat.simLabel(1)}",
                                 leadingIcon = AlKamelIcons.Sales,
@@ -358,7 +408,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                                 tag = "ds_list_item_1"
                             )
                             AlKamelListItem(
-                                title = "سلفة نشطة — ${ArabicTextFormat.ltr("771234567")}",
+                                title = "سلفة نشطة — ${ArabicTextFormat.ltr("772072056")}",
                                 subtitle = "المبلغ المستحق ${ArabicTextFormat.riyal(500)} (تحصيل تلقائي)",
                                 leadingIcon = AlKamelIcons.Loans,
                                 accentColor = ext.warning,

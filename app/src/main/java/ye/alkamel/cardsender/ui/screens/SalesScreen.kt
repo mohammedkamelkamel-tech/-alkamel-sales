@@ -72,7 +72,6 @@ import ye.alkamel.cardsender.ui.components.GradientButton3D
 import ye.alkamel.cardsender.ui.components.Recessed3D
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.components.SimSelectorBar
-import ye.alkamel.cardsender.ui.components.tilt3D
 import ye.alkamel.cardsender.ui.navigation.AppRoute
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
@@ -547,7 +546,6 @@ private fun FullWalletCard3D(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("wallet_full_card_${wallet.id}")
-            .tilt3D(maxAngleDeg = 12f, enabled = true)
             .shadow(
                 elevation = 16.dp,
                 shape = shape,

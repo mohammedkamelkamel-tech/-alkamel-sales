@@ -192,8 +192,12 @@ fun AlKamelNavHost(
     }
 
     fun switchToTab(route: AppRoute) {
-        closeDrawer()
-        if (currentDestination?.hasRoute(route::class) == true) return
+        val liveDest = navController.currentDestination
+        if (liveDest?.hasRoute(route::class) == true) {
+            closeDrawer()
+            return
+        }
+        // Navigate synchronously inside onClick before any drawer animation
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -201,14 +205,19 @@ fun AlKamelNavHost(
             launchSingleTop = true
             restoreState = true
         }
+        closeDrawer()
     }
 
     fun navigateSubRoute(route: AppRoute) {
-        closeDrawer()
-        if (currentDestination?.hasRoute(route::class) == true) return
+        val liveDest = navController.currentDestination
+        if (liveDest?.hasRoute(route::class) == true) {
+            closeDrawer()
+            return
+        }
         navController.navigate(route) {
             launchSingleTop = true
         }
+        closeDrawer()
     }
 
     fun openSmsArchive() {
@@ -261,6 +270,7 @@ fun AlKamelNavHost(
 
                 Scaffold(
                     containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     bottomBar = {
                         if (isPrimaryTab && !useNavigationRail) {
                             FloatingPillBottomNavBar3D(
@@ -630,7 +640,7 @@ private fun FloatingPillBottomNavBar3D(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEach { tab ->
@@ -645,7 +655,8 @@ private fun FloatingPillBottomNavBar3D(
 
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .weight(if (selected) 1.75f else 1f)
+                            .heightIn(min = 50.dp)
                             .then(
                                 if (selected) {
                                     Modifier
@@ -679,10 +690,7 @@ private fun FloatingPillBottomNavBar3D(
                                 role = Role.Tab,
                                 onClick = { onSelectTab(tab.route) }
                             )
-                            .padding(
-                                horizontal = if (selected) 15.dp else 11.dp,
-                                vertical = 10.dp
-                            ),
+                            .padding(horizontal = if (selected) 10.dp else 4.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -695,18 +703,16 @@ private fun FloatingPillBottomNavBar3D(
                                 badgeCount = badgeCount,
                                 tint = iconTint
                             )
-                            AnimatedVisibility(visible = selected) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            if (selected) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

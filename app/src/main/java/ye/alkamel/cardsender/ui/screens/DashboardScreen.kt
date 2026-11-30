@@ -615,9 +615,9 @@ private fun ExecutiveBentoHeroCard3D(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${ArabicTextFormat.simLabel(1)}: ${ArabicTextFormat.number(state.stockSim1)} • ${ArabicTextFormat.simLabel(2)}: ${ArabicTextFormat.number(state.stockSim2)}",
+                            text = ArabicTextFormat.simStockSummary(state.stockSim1, state.stockSim2),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = Color.White.copy(alpha = 0.78f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

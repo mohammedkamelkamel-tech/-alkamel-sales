@@ -31,11 +31,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -125,21 +127,31 @@ fun Modifier.tilt3D(
         .onSizeChanged { cardSize = it }
         .pointerInput(maxAngleDeg) {
             awaitPointerEventScope {
+                var downX = 0f
+                var downY = 0f
+                var tracking = false
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val active = event.changes.firstOrNull { it.pressed }
                     if (active != null && cardSize.width > 0 && cardSize.height > 0) {
-                        val px = (active.position.x / cardSize.width.toFloat()).coerceIn(0f, 1f)
-                        val py = (active.position.y / cardSize.height.toFloat()).coerceIn(0f, 1f)
-                        val normX = px - 0.5f
-                        val normY = py - 0.5f
-                        targetRotY = (normX * maxAngleDeg * 2f).coerceIn(-maxAngleDeg, maxAngleDeg)
-                        targetRotX = (-normY * maxAngleDeg * 2f).coerceIn(-maxAngleDeg, maxAngleDeg)
-                        targetScale = 1.018f
-                        glareXFraction = px
-                        glareYFraction = py
-                        targetGlareAlpha = 1f
+                        if (!tracking) {
+                            downX = active.position.x
+                            downY = active.position.y
+                            tracking = true
+                        } else if (abs(active.position.x - downX) > 10f || abs(active.position.y - downY) > 10f) {
+                            val px = (active.position.x / cardSize.width.toFloat()).coerceIn(0f, 1f)
+                            val py = (active.position.y / cardSize.height.toFloat()).coerceIn(0f, 1f)
+                            val normX = px - 0.5f
+                            val normY = py - 0.5f
+                            targetRotY = (normX * maxAngleDeg * 2f).coerceIn(-maxAngleDeg, maxAngleDeg)
+                            targetRotX = (-normY * maxAngleDeg * 2f).coerceIn(-maxAngleDeg, maxAngleDeg)
+                            targetScale = 1.015f
+                            glareXFraction = px
+                            glareYFraction = py
+                            targetGlareAlpha = 1f
+                        }
                     } else {
+                        tracking = false
                         targetRotX = 0f
                         targetRotY = 0f
                         targetScale = 1f
@@ -221,10 +233,13 @@ fun Surface3D(
     val bottomShade = if (ext.isDark) Color.Black.copy(alpha = 0.24f) else Color(0xFF0F172A).copy(alpha = 0.06f)
     val shadowColor = ext.bevelBottom
 
+    val contentColor = MaterialTheme.colorScheme.onSurface
+    val allowTilt = enableTilt && onClick == null
+
     Box(
         modifier = modifier
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
-            .tilt3D(maxAngleDeg = maxTiltAngle, enabled = enableTilt)
+            .tilt3D(maxAngleDeg = maxTiltAngle, enabled = allowTilt)
             .shadow(
                 elevation = if (ext.isDark) elevation else (elevation * 0.7f),
                 shape = shape,
@@ -263,22 +278,22 @@ fun Surface3D(
             }
             .then(
                 if (onClick != null) {
-                    Modifier
-                        .pressScale(interactionSource)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(),
-                            onClick = onClick
-                        )
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(),
+                        onClick = onClick
+                    )
                 } else Modifier
             )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(contentPadding),
-            content = content
-        )
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+        }
     }
 }
 
@@ -302,6 +317,8 @@ fun Recessed3D(
     val innerShadow = if (useDark) Color.Black.copy(alpha = 0.50f) else Color(0xFF0F172A).copy(alpha = 0.10f)
     val shape = RoundedCornerShape(cornerRadius)
 
+    val contentColor = if (useDark) AlkamelColors.DarkTextPrimary else AlkamelColors.LightTextPrimary
+
     Box(
         modifier = modifier
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
@@ -319,9 +336,12 @@ fun Recessed3D(
                 )
             }
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(contentPadding),
-        content = content
-    )
+            .padding(contentPadding)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            content()
+        }
+    }
 }
 
 /**
@@ -381,12 +401,14 @@ fun HeroCard3D(
                 )
             }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(contentPadding),
-            content = content
-        )
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+        }
     }
 }
 

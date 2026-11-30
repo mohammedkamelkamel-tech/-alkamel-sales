@@ -86,7 +86,7 @@ fun ServicesHubScreen(
     val activeLoans = remember(reloadToken) { LoanManager.activeLoans(context).size }
     val loanEnabled = remember(reloadToken) { LoanManager.isServiceEnabled(context) }
     val rewardEnabled = remember(reloadToken) { RewardManager.isEnabled(context) }
-    val rewardRules = remember(reloadToken) { RewardManager.rules(context).size }
+    val rewardRules = remember(reloadToken) { RewardManager.rules(context).count { it.enabled } }
     val unavailableEnabled = remember(reloadToken) { UnavailableCardManager.isEnabled(context) }
     val mappedCount = remember(reloadToken) { ContactMap.all(context, 1).size + ContactMap.all(context, 2).size }
     val bgEnabled = remember(reloadToken) { BackgroundHelper.isIgnoringBatteryOptimizations(context) }
@@ -253,11 +253,11 @@ fun ServicesHubScreen(
 
             item {
                 FeatureActionCard(
-                    title = "ربط الأرقام البديلة (Jaib)",
+                    title = "ربط الأرقام البديلة (جيب)",
                     subtitle = "تحويل أرقام المحفظة تلقائياً لأرقام العملاء مع الملاحظات ونسخ الروابط",
                     icon = AlKamelIcons.AlternateNumbers,
                     badgeText = ArabicTextFormat.number(mappedCount),
-                    accentColor = AlkamelColors.BrandBlueBright,
+                    accentColor = AlkamelColors.BrandRed,
                     onClick = { onNavigateSubRoute(AppRoute.AlternateNumbers) },
                     tag = "services_contacts_card"
                 )
@@ -268,7 +268,7 @@ fun ServicesHubScreen(
             item {
                 FeatureActionCard(
                     title = "إعدادات نصوص رسائل الكروت",
-                    subtitle = "تخصيص قالب رسالة SIM 1 و SIM 2 بحد أقصى 44 حرفاً",
+                    subtitle = "تخصيص قالب رسالة ${ArabicTextFormat.simLabel(1)} و ${ArabicTextFormat.simLabel(2)} بحد أقصى 44 حرفاً",
                     icon = AlKamelIcons.SmsTemplate,
                     accentColor = AlkamelColors.BrandOrangeBright,
                     onClick = { onNavigateSubRoute(AppRoute.MessageSettings) },
@@ -301,7 +301,7 @@ fun ServicesHubScreen(
             item {
                 FeatureActionCard(
                     title = "بادئات فئات الكروت",
-                    subtitle = "حماية إضافة الكروت وفق بادئة كل فئة على SIM 1 و SIM 2",
+                    subtitle = "حماية إضافة الكروت وفق بادئة كل فئة على ${ArabicTextFormat.simLabel(1)} و ${ArabicTextFormat.simLabel(2)}",
                     icon = AlKamelIcons.Prefixes,
                     accentColor = AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.CategoryPrefixes) },

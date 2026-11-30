@@ -66,7 +66,7 @@ fun WalletEditorSheet(
             value = name,
             onValueChange = { name = it },
             label = "اسم المحفظة",
-            placeholder = "مثال: محفظة الكريمي أو فلوسك",
+            placeholder = "مثال: ون كاش أو جوالي أو جيب",
             leadingIcon = AlKamelIcons.Loans,
             tag = "auto_wallet_name_input"
         )
@@ -75,7 +75,7 @@ fun WalletEditorSheet(
             value = sender,
             onValueChange = { sender = it },
             label = "رقم أو معرّف المرسل (Sender)",
-            placeholder = "مثال: Kuraimi أو 1212 أو 770000000",
+            placeholder = "مثال: OneCash أو Jawali أو Jaib",
             leadingIcon = AlKamelIcons.SmsTemplate,
             forceLtrContent = true,
             tag = "auto_wallet_sender_input"

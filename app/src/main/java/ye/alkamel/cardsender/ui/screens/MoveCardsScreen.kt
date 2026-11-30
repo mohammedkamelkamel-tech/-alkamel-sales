@@ -69,7 +69,7 @@ fun MoveCardsScreen(
     ) {
         AlKamelTopBar(
             title = "نقل الكروت وتصحيح الفئة",
-            subtitle = "نقل ذري آمن بين الفئات أو بين SIM 1 و SIM 2",
+            subtitle = "نقل ذري آمن بين الفئات أو بين ${ArabicTextFormat.simLabel(1)} و ${ArabicTextFormat.simLabel(2)}",
             onBack = onBack
         )
 

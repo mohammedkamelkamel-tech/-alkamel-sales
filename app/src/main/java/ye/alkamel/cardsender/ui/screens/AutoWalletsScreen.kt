@@ -614,6 +614,8 @@ private fun WalletDetailHeaderCard(
                         Text(
                             text = wallet.name,
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -824,7 +826,12 @@ private fun WalletOperationCard(
         "${String.format(Locale.US, "%.2f", op.transferAmount)} ريال"
     }
 
-    AlKamelCard(tag = "wallet_op_card_${op.id}") {
+    val walletAccent = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(op.walletName, op.walletId.toInt())
+
+    AlKamelCard(
+        accentColor = walletAccent,
+        tag = "wallet_op_card_${op.id}"
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -834,12 +841,14 @@ private fun WalletOperationCard(
                 Text(
                     text = op.walletName,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    fontWeight = FontWeight.Bold,
+                    color = walletAccent
                 )
                 Text(
                     text = op.subscriberName.ifBlank { "مشترك غير معروف" },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
