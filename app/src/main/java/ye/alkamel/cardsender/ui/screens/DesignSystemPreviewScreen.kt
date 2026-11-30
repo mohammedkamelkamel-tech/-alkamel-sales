@@ -80,8 +80,7 @@ import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DesignSystemPreviewScreen(onBack: () -> Unit) {
-    val systemDark = isSystemInDarkTheme()
-    var darkPreview by remember { mutableStateOf(systemDark) }
+    var darkPreview by remember { mutableStateOf(true) }
 
     var searchQuery by remember { mutableStateOf("") }
     var phoneInput by remember { mutableStateOf("774776373") }
@@ -99,10 +98,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
         val colors = MaterialTheme.colorScheme
         val ext = AlKamelTheme.colors
 
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = colors.background
-        ) {
+        ye.alkamel.cardsender.ui.components.PremiumScreenBackground {
             Column(modifier = Modifier.fillMaxSize()) {
                 AlKamelTopBar(
                     title = "نظام التصميم والهوية",

@@ -255,6 +255,9 @@ fun AlKamelInfoDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         icon = {
             Icon(
                 imageVector = icon,
@@ -282,6 +285,9 @@ fun AlKamelConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         icon = {
             Icon(
                 imageVector = if (isDestructive) AlKamelIcons.Warning else AlKamelIcons.Info,
@@ -320,7 +326,7 @@ fun AlKamelBottomSheet(
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = AlKamelRadius.xl, topEnd = AlKamelRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        dragHandle = { BottomSheetDefaults.DragHandle(color = AlKamelTheme.colors.cardBorderStrong) }
     ) {
         Column(
             modifier = Modifier

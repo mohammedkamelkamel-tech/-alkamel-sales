@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -64,6 +65,7 @@ import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
 import ye.alkamel.cardsender.ui.components.AlKamelSecondaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelTopBar
 import ye.alkamel.cardsender.ui.components.BadgeTone
+import ye.alkamel.cardsender.ui.components.PremiumScreenBackground
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelRadius
@@ -92,7 +94,10 @@ class SmsArchiveActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         db = SmsArchiveDb(this)
         setContent {
@@ -247,11 +252,10 @@ class SmsArchiveActivity : ComponentActivity() {
             Toast.makeText(this@SmsArchiveActivity, "تم نسخ $label", Toast.LENGTH_SHORT).show()
         }
 
-        Surface(
+        PremiumScreenBackground(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding(),
-            color = MaterialTheme.colorScheme.background
+                .navigationBarsPadding()
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),

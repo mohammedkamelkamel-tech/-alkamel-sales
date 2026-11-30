@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,10 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,25 +31,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.CardStore
+import ye.alkamel.cardsender.LoanManager
+import ye.alkamel.cardsender.WalletOperationStatus
+import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelCard
 import ye.alkamel.cardsender.ui.components.AlKamelChoiceChipsRow
 import ye.alkamel.cardsender.ui.components.AlKamelEmptyState
+import ye.alkamel.cardsender.ui.components.AlKamelHeroCard
 import ye.alkamel.cardsender.ui.components.AlKamelListItem
 import ye.alkamel.cardsender.ui.components.AlKamelOutlinedButton
 import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
+import ye.alkamel.cardsender.ui.components.AlKamelSecondaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelTopBar
 import ye.alkamel.cardsender.ui.components.BadgeTone
-import ye.alkamel.cardsender.ui.components.KpiStatCard
+import ye.alkamel.cardsender.ui.components.DailySalesPoint
+import ye.alkamel.cardsender.ui.components.PremiumSalesLineChart
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.components.SimSelectorBar
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
+import ye.alkamel.cardsender.ui.viewmodel.DashboardViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -60,8 +73,11 @@ fun SalesReportScreen(onBack: () -> Unit) {
     val today = remember { dateFormat.format(Date()) }
 
     var selectedSim by rememberSaveable { mutableIntStateOf(0) }
-    var preset by rememberSaveable { mutableStateOf("TODAY") } // TODAY | WEEK | MONTH | ALL | CUSTOM
-    var fromDate by rememberSaveable { mutableStateOf(today) }
+    var preset by rememberSaveable { mutableStateOf("WEEK") } // TODAY | WEEK | MONTH | ALL | CUSTOM
+    var fromDate by rememberSaveable {
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6) }
+        mutableStateOf(dateFormat.format(cal.time))
+    }
     var toDate by rememberSaveable { mutableStateOf(today) }
     var query by rememberSaveable { mutableStateOf("") }
 
@@ -135,14 +151,48 @@ fun SalesReportScreen(onBack: () -> Unit) {
             .map { (day, list) -> Triple(day, list.size, list.sumOf { it.amount }) }
     }
 
-    fun copySummary() {
+    // Real chart series matching the selected range (or last 7 days when Today/empty)
+    val chartPoints = remember(filteredSales, allSales, preset) {
+        if (preset == "WEEK" || dailyBreakdown.size <= 1) {
+            DashboardViewModel.buildLast7DaysSeries(allSales)
+        } else {
+            dailyBreakdown
+                .take(7)
+                .reversed()
+                .map { (day, count, sum) ->
+                    DailySalesPoint(
+                        dateKey = day,
+                        dayLabel = day.takeLast(5),
+                        totalValue = sum,
+                        salesCount = count
+                    )
+                }
+        }
+    }
+
+    // Real supplementary analytics from AutoWallets & Loans
+    val extraMetrics = remember {
+        var walletTransfersTotal = 0.0
+        var subscribersCount = 0
+        runCatching {
+            AutoWalletDb(context).use { db ->
+                subscribersCount = db.getTotalSubscribersCount()
+                walletTransfersTotal = db.getOperations(status = WalletOperationStatus.SUCCESS, limit = 1000)
+                    .sumOf { it.transferAmount }
+            }
+        }
+        val activeLoansCount = LoanManager.activeLoans(context).size
+        Triple(walletTransfersTotal, subscribersCount, activeLoansCount)
+    }
+
+    fun buildSummaryText(): String {
         val simText = when (selectedSim) {
             1 -> "SIM 1"
             2 -> "SIM 2"
             else -> "جميع الشرائح"
         }
         val periodText = if (preset == "ALL") "كل الفترات" else "$fromDate إلى $toDate"
-        val summary = buildString {
+        return buildString {
             appendLine("تقرير مبيعات الكامل-مبيعات")
             appendLine("الشريحة: $simText")
             appendLine("الفترة: $periodText")
@@ -155,9 +205,25 @@ fun SalesReportScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    fun copySummary() {
         val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clip.setPrimaryClip(ClipData.newPlainText("sales_report", summary))
+        clip.setPrimaryClip(ClipData.newPlainText("sales_report", buildSummaryText()))
         Toast.makeText(context, "تم نسخ ملخص التقرير للحافظة", Toast.LENGTH_SHORT).show()
+    }
+
+    fun shareSummary() {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "تقرير مبيعات الكامل-مبيعات")
+            putExtra(Intent.EXTRA_TEXT, buildSummaryText())
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, "مشاركة التقرير"))
+        }.onFailure {
+            copySummary()
+        }
     }
 
     Column(
@@ -166,7 +232,7 @@ fun SalesReportScreen(onBack: () -> Unit) {
     ) {
         AlKamelTopBar(
             title = "تقرير المبيعات التفصيلي",
-            subtitle = if (preset == "ALL") "جميع الفترات" else "${ArabicTextFormat.ltr(fromDate)} — ${ArabicTextFormat.ltr(toDate)}",
+            subtitle = if (preset == "ALL") "التقارير والإحصائيات • جميع الفترات" else "${ArabicTextFormat.ltr(fromDate)} — ${ArabicTextFormat.ltr(toDate)}",
             onBack = onBack
         )
 
@@ -176,7 +242,7 @@ fun SalesReportScreen(onBack: () -> Unit) {
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(
                 horizontal = AlKamelSpacing.screenHorizontal,
-                vertical = AlKamelSpacing.sm
+                vertical = AlKamelSpacing.xs
             ),
             verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
         ) {
@@ -201,6 +267,68 @@ fun SalesReportScreen(onBack: () -> Unit) {
                 )
             }
 
+            // Hero Analytics Chart Card matching the Reports screen in reference image
+            item {
+                AlKamelHeroCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "إجمالي المبيعات",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = ArabicTextFormat.riyal(totalValue),
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        AlKamelBadge(
+                            label = "${ArabicTextFormat.number(filteredSales.size)} عملية",
+                            tone = BadgeTone.GOLD,
+                            showDot = false
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                    PremiumSalesLineChart(
+                        points = chartPoints,
+                        heightDp = 148
+                    )
+                }
+            }
+
+            // Structured Metrics Table Card (100% Real Data)
+            item {
+                AlKamelCard {
+                    ReportMetricRow(
+                        label = "عدد العمليات في الفترة",
+                        value = ArabicTextFormat.number(filteredSales.size)
+                    )
+                    HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
+                    ReportMetricRow(
+                        label = "إجمالي المبيعات",
+                        value = ArabicTextFormat.riyal(totalValue),
+                        valueColor = ext.amberGlow
+                    )
+                    HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
+                    ReportMetricRow(
+                        label = "إجمالي تحويلات المحافظ الناجحة",
+                        value = String.format(Locale.US, "%,.0f ر.ي", extraMetrics.first)
+                    )
+                    HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
+                    ReportMetricRow(
+                        label = "مشتركو المحافظ / السلف النشطة",
+                        value = "${ArabicTextFormat.number(extraMetrics.second)} / ${ArabicTextFormat.number(extraMetrics.third)}"
+                    )
+                }
+            }
+
             item {
                 AlKamelCard {
                     Text("تحديد فترة مخصصة", style = MaterialTheme.typography.titleSmall)
@@ -211,14 +339,14 @@ fun SalesReportScreen(onBack: () -> Unit) {
                     ) {
                         AlKamelOutlinedButton(
                             text = "من: ${if (preset == "ALL") "البداية" else fromDate}",
-                            icon = AlKamelIcons.SalesReport,
+                            icon = AlKamelIcons.Calendar,
                             modifier = Modifier.weight(1f),
                             tag = "report_from_date_btn",
                             onClick = { pickDate(if (preset == "ALL") today else fromDate) { fromDate = it } }
                         )
                         AlKamelOutlinedButton(
                             text = "إلى: ${if (preset == "ALL") "اليوم" else toDate}",
-                            icon = AlKamelIcons.SalesReport,
+                            icon = AlKamelIcons.Calendar,
                             modifier = Modifier.weight(1f),
                             tag = "report_to_date_btn",
                             onClick = { pickDate(if (preset == "ALL") today else toDate) { toDate = it } }
@@ -230,36 +358,25 @@ fun SalesReportScreen(onBack: () -> Unit) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
                 ) {
-                    KpiStatCard(
-                        title = "الكروت المباعة",
-                        value = ArabicTextFormat.number(filteredSales.size),
-                        subtitle = "ضمن الفترة المحددة",
-                        icon = AlKamelIcons.Sales,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
+                    AlKamelPrimaryButton(
+                        text = "نسخ ملخص التقرير",
+                        icon = AlKamelIcons.Copy,
+                        modifier = Modifier.weight(1f),
+                        enabled = filteredSales.isNotEmpty(),
+                        tag = "report_copy_summary_btn",
+                        onClick = ::copySummary
                     )
-                    KpiStatCard(
-                        title = "إجمالي المبلغ",
-                        value = ArabicTextFormat.riyal(totalValue),
-                        subtitle = "${ArabicTextFormat.number(categoryBreakdown.size)} فئة مباعة",
-                        icon = AlKamelIcons.Trend,
-                        accentColor = ext.success,
-                        modifier = Modifier.weight(1f)
+                    AlKamelSecondaryButton(
+                        text = "مشاركة",
+                        icon = AlKamelIcons.Share,
+                        modifier = Modifier.weight(0.65f),
+                        enabled = filteredSales.isNotEmpty(),
+                        tag = "report_share_summary_btn",
+                        onClick = ::shareSummary
                     )
                 }
-            }
-
-            item {
-                AlKamelPrimaryButton(
-                    text = "نسخ ملخص التقرير",
-                    icon = AlKamelIcons.Copy,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = filteredSales.isNotEmpty(),
-                    tag = "report_copy_summary_btn",
-                    onClick = ::copySummary
-                )
             }
 
             if (categoryBreakdown.isNotEmpty()) {
@@ -283,7 +400,7 @@ fun SalesReportScreen(onBack: () -> Unit) {
                         title = ArabicTextFormat.ltr(day),
                         subtitle = "إجمالي اليوم: ${ArabicTextFormat.riyal(sum)}",
                         leadingIcon = AlKamelIcons.SalesReport,
-                        accentColor = MaterialTheme.colorScheme.primary,
+                        accentColor = ext.amberStart,
                         trailingBadgeLabel = "${ArabicTextFormat.number(count)} كرت",
                         trailingBadgeTone = BadgeTone.INFO
                     )
@@ -324,5 +441,32 @@ fun SalesReportScreen(onBack: () -> Unit) {
 
             item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
         }
+    }
+}
+
+@Composable
+private fun ReportMetricRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = valueColor
+        )
     }
 }

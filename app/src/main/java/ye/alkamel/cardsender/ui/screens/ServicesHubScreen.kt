@@ -39,6 +39,13 @@ import ye.alkamel.cardsender.RewardManager
 import ye.alkamel.cardsender.SmsArchiveActivity
 import ye.alkamel.cardsender.StorageConstants
 import ye.alkamel.cardsender.UnavailableCardManager
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import ye.alkamel.cardsender.ui.components.AlKamelBadge
+import ye.alkamel.cardsender.ui.components.AlKamelHeroCard
+import ye.alkamel.cardsender.ui.components.BadgeTone
 import ye.alkamel.cardsender.ui.components.FeatureActionCard
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.navigation.AppRoute
@@ -95,11 +102,11 @@ fun ServicesHubScreen(
             },
             title = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.nav_services), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.nav_services), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "الإصدار ${BuildConfig.VERSION_NAME} • $licenseText",
+                        text = "v${BuildConfig.VERSION_NAME} • $licenseText",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = ext.amberGlow
                     )
                 }
             },
@@ -112,8 +119,10 @@ fun ServicesHubScreen(
                 }
             },
             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground
+                containerColor = Color.Transparent,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                actionIconContentColor = MaterialTheme.colorScheme.onBackground
             )
         )
 
@@ -123,7 +132,7 @@ fun ServicesHubScreen(
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(
                 horizontal = AlKamelSpacing.screenHorizontal,
-                vertical = AlKamelSpacing.sm
+                vertical = AlKamelSpacing.xs
             ),
             verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.itemGap)
         ) {

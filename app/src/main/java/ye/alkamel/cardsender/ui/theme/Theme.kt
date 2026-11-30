@@ -1,6 +1,5 @@
 package ye.alkamel.cardsender.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -37,7 +36,16 @@ data class AlKamelExtendedColors(
     val cardBorderStrong: Color,
     val textMuted: Color,
     val heroStart: Color,
-    val heroEnd: Color
+    val heroEnd: Color,
+    // Premium Midnight + Amber-Gold Tokens
+    val canvasTop: Color,
+    val canvasMid: Color,
+    val canvasBottom: Color,
+    val dockSurface: Color,
+    val amberStart: Color,
+    val amberEnd: Color,
+    val amberGlow: Color,
+    val isDark: Boolean
 )
 
 private val LightExtendedColors = AlKamelExtendedColors(
@@ -64,7 +72,15 @@ private val LightExtendedColors = AlKamelExtendedColors(
     cardBorderStrong = LightOutlineStrong,
     textMuted = LightOnSurfaceMuted,
     heroStart = BrandNavyDeep,
-    heroEnd = BrandNavyMid
+    heroEnd = BrandNavyMid,
+    canvasTop = LightBackground,
+    canvasMid = LightBackground,
+    canvasBottom = LightSurfaceVariant,
+    dockSurface = LightSurface,
+    amberStart = AmberGoldStart,
+    amberEnd = AmberGoldEnd,
+    amberGlow = AmberGoldGlow,
+    isDark = false
 )
 
 private val DarkExtendedColors = AlKamelExtendedColors(
@@ -90,21 +106,29 @@ private val DarkExtendedColors = AlKamelExtendedColors(
     cardBorder = DarkOutline,
     cardBorderStrong = DarkOutlineStrong,
     textMuted = DarkOnSurfaceMuted,
-    heroStart = Color(0xFF071C36),
-    heroEnd = Color(0xFF103A68)
+    heroStart = Color(0xFF0A1836),
+    heroEnd = Color(0xFF172F5E),
+    canvasTop = MidnightCanvasTop,
+    canvasMid = MidnightCanvasMid,
+    canvasBottom = MidnightCanvasBottom,
+    dockSurface = DarkDockSurface,
+    amberStart = AmberGoldStart,
+    amberEnd = AmberGoldEnd,
+    amberGlow = AmberGoldGlow,
+    isDark = true
 )
 
-val LocalAlKamelColors = staticCompositionLocalOf { LightExtendedColors }
+val LocalAlKamelColors = staticCompositionLocalOf { DarkExtendedColors }
 
 private val LightColorScheme = lightColorScheme(
     primary = BrandNavy,
     onPrimary = Color.White,
-    primaryContainer = BrandNavyContainer,
+    primaryContainer = Color(0xFFDCEBFF),
     onPrimaryContainer = BrandNavyDeep,
-    secondary = BrandCyan,
+    secondary = AmberGoldEnd,
     onSecondary = Color.White,
-    secondaryContainer = BrandCyanContainer,
-    onSecondaryContainer = BrandNavyDeep,
+    secondaryContainer = BrandGoldContainer,
+    onSecondaryContainer = Color(0xFF451A03),
     tertiary = StatusSuccessLight,
     onTertiary = Color.White,
     tertiaryContainer = StatusSuccessBgLight,
@@ -124,14 +148,14 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = BrandCyanBright,
-    onPrimary = Color(0xFF04223B),
-    primaryContainer = Color(0xFF0F355E),
-    onPrimaryContainer = Color(0xFFD6EAFF),
-    secondary = Color(0xFF7DD3FC),
-    onSecondary = Color(0xFF05243A),
-    secondaryContainer = Color(0xFF113954),
-    onSecondaryContainer = Color(0xFFE0F2FE),
+    primary = AmberGoldStart,
+    onPrimary = Color.White,
+    primaryContainer = AmberGoldContainerDark,
+    onPrimaryContainer = Color(0xFFFFDFB0),
+    secondary = BrandCyanBright,
+    onSecondary = Color(0xFF04223B),
+    secondaryContainer = Color(0xFF12325A),
+    onSecondaryContainer = Color(0xFFD9EEFF),
     tertiary = StatusSuccessDark,
     onTertiary = Color(0xFF032E1F),
     tertiaryContainer = StatusSuccessBgDark,
@@ -150,9 +174,13 @@ private val DarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFECACA)
 )
 
+/**
+ * «الكامل-مبيعات» Professional Edition Theme.
+ * Defaults to Luxury Midnight Royal Navy + Luminous Amber-Gold across all devices.
+ */
 @Composable
 fun AlKamelSalesTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

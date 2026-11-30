@@ -40,12 +40,18 @@ import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
 import ye.alkamel.cardsender.ui.components.AlKamelTopBar
 import ye.alkamel.cardsender.ui.components.BadgeTone
-import ye.alkamel.cardsender.ui.components.KpiStatCard
+import ye.alkamel.cardsender.ui.components.JewelledKpiCard
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
+import ye.alkamel.cardsender.ui.theme.KpiAmberAccent
+import ye.alkamel.cardsender.ui.theme.KpiAmberEnd
+import ye.alkamel.cardsender.ui.theme.KpiAmberStart
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldAccent
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldEnd
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldStart
 
 @Composable
 fun LoansScreen(
@@ -139,20 +145,24 @@ fun LoansScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                 ) {
-                    KpiStatCard(
+                    JewelledKpiCard(
                         title = "السلف القائمة",
                         value = ArabicTextFormat.number(activeLoans.size),
                         subtitle = ArabicTextFormat.riyal(activeLoans.size * LoanManager.LOAN_AMOUNT),
-                        icon = AlKamelIcons.Loans,
-                        accentColor = ext.warning,
+                        icon = AlKamelIcons.Collection,
+                        startColor = KpiAmberStart,
+                        endColor = KpiAmberEnd,
+                        accentGlow = KpiAmberAccent,
                         modifier = Modifier.weight(1f)
                     )
-                    KpiStatCard(
+                    JewelledKpiCard(
                         title = "المؤهلون للسلفة",
                         value = ArabicTextFormat.number(eligibleCount),
                         subtitle = "من أصل ${ArabicTextFormat.number(customers.size)} عميل",
                         icon = AlKamelIcons.License,
-                        accentColor = ext.success,
+                        startColor = KpiEmeraldStart,
+                        endColor = KpiEmeraldEnd,
+                        accentGlow = KpiEmeraldAccent,
                         modifier = Modifier.weight(1f)
                     )
                 }

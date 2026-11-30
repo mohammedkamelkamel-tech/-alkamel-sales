@@ -2,6 +2,7 @@ package ye.alkamel.cardsender.ui.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -25,11 +27,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.BuildConfig
@@ -55,8 +59,8 @@ fun AlKamelNavigationDrawerContent(
     val ext = AlKamelTheme.colors
 
     ModalDrawerSheet(
-        modifier = Modifier.widthIn(min = 280.dp, max = 320.dp),
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.widthIn(min = 285.dp, max = 324.dp),
+        drawerContainerColor = ext.dockSurface,
         drawerShape = RoundedCornerShape(topEnd = AlKamelRadius.xl, bottomEnd = AlKamelRadius.xl)
     ) {
         Column(
@@ -64,7 +68,7 @@ fun AlKamelNavigationDrawerContent(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
         ) {
-            // Executive Header
+            // Luxury Professional Edition Header
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -78,17 +82,47 @@ fun AlKamelNavigationDrawerContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(listOf(ext.amberStart, ext.amberEnd))
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AlKamelIcons.Sales,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "AlKamel Sales • Professional",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.amberGlow
+                            )
+                        }
+                    }
                     AlKamelBadge(
                         label = "v${BuildConfig.VERSION_NAME}",
                         tone = BadgeTone.GOLD,
                         showDot = false
                     )
                 }
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = dashboardState.licenseText.ifBlank { stringResource(R.string.app_subtitle) },
                     style = MaterialTheme.typography.bodySmall,
@@ -96,7 +130,6 @@ fun AlKamelNavigationDrawerContent(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 AlKamelBadge(
                     label = if (dashboardState.servicesEnabled) "الإرسال التلقائي نشط" else "وضع الصيانة متوقف",
                     tone = if (dashboardState.servicesEnabled) BadgeTone.SUCCESS else BadgeTone.DANGER
@@ -156,6 +189,8 @@ fun AlKamelNavigationDrawerContent(
                 label = "إدارة المحافظ والتحويلات التلقائية",
                 icon = AlKamelIcons.Loans,
                 selected = isRouteSelected(AppRoute.AutoWallets),
+                badgeText = dashboardState.activeWalletsCount.takeIf { it > 0 }?.toString(),
+                badgeTone = BadgeTone.GOLD,
                 tag = "drawer_auto_wallets",
                 onClick = { onNavigateSubRoute(AppRoute.AutoWallets) }
             )
@@ -167,7 +202,7 @@ fun AlKamelNavigationDrawerContent(
                 onClick = { onNavigateSubRoute(AppRoute.AddCards) }
             )
             DrawerItem(
-                label = "تقرير المبيعات للفترة",
+                label = "التقارير والإحصائيات",
                 icon = AlKamelIcons.SalesReport,
                 selected = isRouteSelected(AppRoute.SalesReport),
                 tag = "drawer_sales_report",
@@ -175,7 +210,7 @@ fun AlKamelNavigationDrawerContent(
             )
             DrawerItem(
                 label = "سلفني والمتسلفون",
-                icon = AlKamelIcons.Loans,
+                icon = AlKamelIcons.Collection,
                 selected = isRouteSelected(AppRoute.Loans),
                 badgeText = dashboardState.activeLoansCount.takeIf { it > 0 }?.toString(),
                 badgeTone = BadgeTone.INFO,
@@ -269,6 +304,7 @@ private fun DrawerItem(
     badgeTone: BadgeTone = BadgeTone.NEUTRAL,
     onClick: () -> Unit
 ) {
+    val ext = AlKamelTheme.colors
     NavigationDrawerItem(
         label = {
             Text(
@@ -294,9 +330,9 @@ private fun DrawerItem(
         },
         shape = RoundedCornerShape(AlKamelRadius.md),
         colors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedIconColor = MaterialTheme.colorScheme.primary,
-            selectedTextColor = MaterialTheme.colorScheme.primary,
+            selectedContainerColor = ext.amberStart.copy(alpha = 0.20f),
+            selectedIconColor = ext.amberStart,
+            selectedTextColor = ext.amberGlow,
             unselectedContainerColor = Color.Transparent,
             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             unselectedTextColor = MaterialTheme.colorScheme.onSurface

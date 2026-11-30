@@ -128,8 +128,9 @@ fun AutoWalletsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
         ) {
-            // 1. Hero Summary & Add Wallet CTA
+            // 1. Luxury Hero Balance Summary & Amber-Gold Add Wallet CTA
             item {
+                val formattedTotalBalance = String.format(Locale.US, "%,.2f ر.ي", state.totalBalance)
                 AlKamelHeroCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -138,31 +139,57 @@ fun AutoWalletsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "نظام التحويل التلقائي المرتبط بالمخزون",
+                                text = "إجمالي رصيد المحافظ المرصود",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.80f)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "${ArabicTextFormat.number(state.activeWalletsCount)} من ${ArabicTextFormat.number(state.wallets.size)} محفظة نشطة",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = formattedTotalBalance,
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${ArabicTextFormat.number(state.activeWalletsCount)} من ${ArabicTextFormat.number(state.wallets.size)} محفظة نشطة • ${ArabicTextFormat.number(state.totalSubscribers)} مشترك",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.amberGlow
+                            )
                         }
-                        AlKamelBadge(
-                            label = "${ArabicTextFormat.number(state.successfulOperationsCount)} ناجحة",
-                            tone = BadgeTone.SUCCESS,
-                            showDot = false
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(AlKamelRadius.md))
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = AlKamelIcons.Loans,
+                                    contentDescription = null,
+                                    tint = ext.amberGlow,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            AlKamelBadge(
+                                label = "${ArabicTextFormat.number(state.successfulOperationsCount)} ناجحة",
+                                tone = BadgeTone.SUCCESS,
+                                showDot = false
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
                     Text(
                         text = "أضف محافظك واستخرج أسماء المشتركين تلقائياً من رسائل الحوالات. لا يُحذف أي كرت من المخزون إلا بعد تأكيد إرسال SMS.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = Color.White.copy(alpha = 0.82f)
                     )
                     Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
-                    AlKamelSecondaryButton(
+                    AlKamelPrimaryButton(
                         text = "إضافة محفظة جديدة",
                         icon = AlKamelIcons.AddCard,
                         modifier = Modifier.fillMaxWidth(),
@@ -233,6 +260,7 @@ fun AutoWalletsScreen(
                     WalletDetailHeaderCard(
                         wallet = activeWallet,
                         subscribersCount = state.currentSubscribers.size,
+                        latestBalance = state.latestBalancesByWallet[activeWallet.id],
                         onToggleEnabled = { newEnabled ->
                             viewModel.toggleWalletEnabled(activeWallet.id, newEnabled) { outcome ->
                                 Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
@@ -533,6 +561,7 @@ private fun WalletTabsRow(
 private fun WalletDetailHeaderCard(
     wallet: AutoWallet,
     subscribersCount: Int,
+    latestBalance: Double?,
     onToggleEnabled: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -541,6 +570,19 @@ private fun WalletDetailHeaderCard(
     val parsedSample = remember(wallet.sampleMessage) {
         WalletMessageParser.analyzeTemplate(wallet.sampleMessage)
     }
+    val avatarColor = remember(wallet.id) {
+        val palette = listOf(
+            Color(0xFFF97316),
+            Color(0xFF0EA5E9),
+            Color(0xFF8B5CF6),
+            Color(0xFF10B981),
+            Color(0xFFEC4899)
+        )
+        palette[((wallet.id % palette.size) + palette.size).toInt() % palette.size]
+    }
+    val monogram = remember(wallet.name) {
+        wallet.name.trim().take(2).ifBlank { "م" }
+    }
 
     AlKamelCard {
         Row(
@@ -548,28 +590,55 @@ private fun WalletDetailHeaderCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(avatarColor.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = wallet.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    AlKamelBadge(
-                        label = if (wallet.enabled) "مفعّلة" else "معطّلة",
-                        tone = if (wallet.enabled) BadgeTone.SUCCESS else BadgeTone.DANGER
+                        text = monogram,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = avatarColor
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "المرسل: ${ArabicTextFormat.ltr(wallet.senderAddress)} • ${ArabicTextFormat.number(subscribersCount)} مشترك",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = wallet.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        AlKamelBadge(
+                            label = if (wallet.enabled) "متصل" else "متوقف",
+                            tone = if (wallet.enabled) BadgeTone.SUCCESS else BadgeTone.DANGER
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "المرسل: ${ArabicTextFormat.ltr(wallet.senderAddress)} • ${ArabicTextFormat.number(subscribersCount)} مشترك",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (latestBalance != null) {
+                        Text(
+                            text = "آخر رصيد مرصود: ${String.format(Locale.US, "%,.2f ر.ي", latestBalance)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.amberGlow
+                        )
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 AlKamelIconActionButton(

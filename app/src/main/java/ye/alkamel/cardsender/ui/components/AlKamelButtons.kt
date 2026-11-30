@@ -1,11 +1,17 @@
 package ye.alkamel.cardsender.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,10 +27,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.ui.theme.AlKamelRadius
@@ -32,6 +42,9 @@ import ye.alkamel.cardsender.ui.theme.AlKamelSizes
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.pressScale
 
+/**
+ * Signature Luminous Amber-Gold Gradient Primary Button matching the «الكامل مبيعات» Premium Edition.
+ */
 @Composable
 fun AlKamelPrimaryButton(
     text: String,
@@ -42,39 +55,75 @@ fun AlKamelPrimaryButton(
     loading: Boolean = false,
     tag: String = ""
 ) {
+    val ext = AlKamelTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
+    val active = enabled && !loading
+    val shape = RoundedCornerShape(AlKamelRadius.md)
+    val gradient = if (active) {
+        Brush.horizontalGradient(listOf(ext.amberStart, ext.amberEnd))
+    } else {
+        Brush.horizontalGradient(
+            listOf(
+                MaterialTheme.colorScheme.surfaceVariant,
+                MaterialTheme.colorScheme.surfaceVariant
+            )
+        )
+    }
+
     Button(
         onClick = onClick,
-        enabled = enabled && !loading,
+        enabled = active,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(AlKamelRadius.md),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        ),
+        contentPadding = PaddingValues(0.dp),
         modifier = modifier
             .heightIn(min = AlKamelSizes.buttonHeight)
             .pressScale(interactionSource)
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
     ) {
-        if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-        } else if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(AlKamelSizes.iconSmall)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = AlKamelSizes.buttonHeight)
+                .clip(shape)
+                .background(gradient)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                } else if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(AlKamelSizes.iconSmall)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -87,12 +136,18 @@ fun AlKamelSecondaryButton(
     enabled: Boolean = true,
     tag: String = ""
 ) {
+    val ext = AlKamelTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(AlKamelRadius.md),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = BorderStroke(1.dp, ext.cardBorderStrong),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier = modifier
             .heightIn(min = AlKamelSizes.minTouchTarget)
@@ -103,6 +158,7 @@ fun AlKamelSecondaryButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
+                tint = ext.amberStart,
                 modifier = Modifier.size(AlKamelSizes.iconSmall)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -131,6 +187,10 @@ fun AlKamelOutlinedButton(
         enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(AlKamelRadius.md),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
         border = BorderStroke(AlKamelSizes.cardStroke, AlKamelTheme.colors.cardBorderStrong),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier = modifier
@@ -171,7 +231,7 @@ fun AlKamelDangerButton(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(AlKamelRadius.md),
         colors = ButtonDefaults.buttonColors(
-            containerColor = AlKamelTheme.colors.danger,
+            containerColor = Color(0xFFDC2626),
             contentColor = Color.White
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),

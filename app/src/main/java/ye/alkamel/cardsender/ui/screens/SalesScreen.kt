@@ -31,9 +31,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.CardStore
 import ye.alkamel.cardsender.R
@@ -47,7 +49,7 @@ import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
 import ye.alkamel.cardsender.ui.components.BadgeTone
 import ye.alkamel.cardsender.ui.components.FeatureActionCard
-import ye.alkamel.cardsender.ui.components.KpiStatCard
+import ye.alkamel.cardsender.ui.components.JewelledKpiCard
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.components.SimSelectorBar
 import ye.alkamel.cardsender.ui.navigation.AppRoute
@@ -55,6 +57,12 @@ import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldAccent
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldEnd
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldStart
+import ye.alkamel.cardsender.ui.theme.KpiVioletAccent
+import ye.alkamel.cardsender.ui.theme.KpiVioletEnd
+import ye.alkamel.cardsender.ui.theme.KpiVioletStart
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,11 +121,11 @@ fun SalesScreen(
             },
             title = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.nav_sales), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.nav_sales), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
                         text = "السجل المؤكد • ${ArabicTextFormat.number(allSimSales.size)} كرت",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = ext.amberGlow
                     )
                 }
             },
@@ -130,8 +138,10 @@ fun SalesScreen(
                 }
             },
             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground
+                containerColor = Color.Transparent,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                actionIconContentColor = MaterialTheme.colorScheme.onBackground
             )
         )
 
@@ -141,7 +151,7 @@ fun SalesScreen(
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(
                 horizontal = AlKamelSpacing.screenHorizontal,
-                vertical = AlKamelSpacing.sm
+                vertical = AlKamelSpacing.xs
             ),
             verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
         ) {
@@ -158,20 +168,24 @@ fun SalesScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                 ) {
-                    KpiStatCard(
+                    JewelledKpiCard(
                         title = "مبيعات اليوم",
                         value = ArabicTextFormat.number(todaySales.size),
                         subtitle = ArabicTextFormat.riyal(todaySales.sumOf { it.amount }),
                         icon = AlKamelIcons.Sales,
-                        accentColor = ext.success,
+                        startColor = KpiEmeraldStart,
+                        endColor = KpiEmeraldEnd,
+                        accentGlow = KpiEmeraldAccent,
                         modifier = Modifier.weight(1f)
                     )
-                    KpiStatCard(
+                    JewelledKpiCard(
                         title = "الإجمالي الكلي",
-                        value = ArabicTextFormat.number(allSimSales.size),
-                        subtitle = ArabicTextFormat.riyal(allSimSales.sumOf { it.amount }),
+                        value = ArabicTextFormat.riyal(allSimSales.sumOf { it.amount }),
+                        subtitle = "${ArabicTextFormat.number(allSimSales.size)} كرت مؤكد",
                         icon = AlKamelIcons.Trend,
-                        accentColor = MaterialTheme.colorScheme.primary,
+                        startColor = KpiVioletStart,
+                        endColor = KpiVioletEnd,
+                        accentGlow = KpiVioletAccent,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -179,10 +193,11 @@ fun SalesScreen(
 
             item {
                 FeatureActionCard(
-                    title = "تقرير المبيعات التفصيلي للفترة",
-                    subtitle = "تصفية حسب تاريخ البداية والنهاية وتفصيل الفئات ونسخ الملخص",
+                    title = "التقارير والإحصائيات التفصيلية",
+                    subtitle = "الرسوم البيانية، تصفية الفترات، تفصيل الفئات، والنسخ والمشاركة",
                     icon = AlKamelIcons.SalesReport,
-                    accentColor = ext.success,
+                    badgeText = "عرض",
+                    accentColor = ext.amberStart,
                     onClick = { onNavigateSubRoute(AppRoute.SalesReport) },
                     tag = "sales_open_report_btn"
                 )

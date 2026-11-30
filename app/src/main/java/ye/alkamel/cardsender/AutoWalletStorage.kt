@@ -915,6 +915,33 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
         list
     }
 
+    /**
+     * Returns the latest non-blank extracted remaining balance per wallet (parsed to Double),
+     * ordered by most recent operation timestamp. Never modifies state.
+     */
+    fun getLatestBalancesByWallet(): Map<Long, Double> = synchronized(AutoWalletGate.lock) {
+        val result = mutableMapOf<Long, Double>()
+        readableDatabase.rawQuery(
+            "SELECT wallet_id, remaining_balance FROM $TABLE_OPERATIONS " +
+                "WHERE TRIM(remaining_balance) != '' ORDER BY timestamp DESC, id DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val walletId = c.getLong(0)
+                if (result.containsKey(walletId)) continue
+                val raw = c.getString(1) ?: continue
+                val cleaned = WalletMessageParser.normalizeDigits(raw)
+                    .replace(",", "")
+                    .replace(" ", "")
+                val parsed = cleaned.toDoubleOrNull()
+                if (parsed != null && parsed >= 0.0) {
+                    result[walletId] = parsed
+                }
+            }
+        }
+        result
+    }
+
     fun checkpointForBackup() = synchronized(AutoWalletGate.lock) {
         writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use {
             while (it.moveToNext()) { /* drain */ }

@@ -24,6 +24,7 @@ data class AutoWalletsUiState(
     val isLoading: Boolean = true,
     val wallets: List<AutoWallet> = emptyList(),
     val subscriberCounts: Map<Long, Int> = emptyMap(),
+    val latestBalancesByWallet: Map<Long, Double> = emptyMap(),
     val totalSubscribers: Int = 0,
     val selectedTabId: Long = AutoWalletsViewModel.TAB_OPERATIONS,
     val walletSubSection: WalletSubSection = WalletSubSection.SUBSCRIBERS,
@@ -37,6 +38,9 @@ data class AutoWalletsUiState(
 
     val activeWalletsCount: Int
         get() = wallets.count { it.enabled }
+
+    val totalBalance: Double
+        get() = latestBalancesByWallet.values.sum()
 
     val successfulOperationsCount: Int
         get() = allOperations.count { it.status == WalletOperationStatus.SUCCESS }
@@ -291,6 +295,7 @@ class AutoWalletsViewModel(application: Application) : AndroidViewModel(applicat
         return AutoWalletDb(getApplication()).use { db ->
             val wallets = db.getAllWallets()
             val counts = db.getSubscriberCountsByWallet()
+            val balances = db.getLatestBalancesByWallet()
             val totalSubs = db.getTotalSubscribersCount()
             val operations = db.getOperations(limit = 500)
 
@@ -311,6 +316,7 @@ class AutoWalletsViewModel(application: Application) : AndroidViewModel(applicat
                 isLoading = false,
                 wallets = wallets,
                 subscriberCounts = counts,
+                latestBalancesByWallet = balances,
                 totalSubscribers = totalSubs,
                 selectedTabId = resolvedTab,
                 currentSubscribers = subs,

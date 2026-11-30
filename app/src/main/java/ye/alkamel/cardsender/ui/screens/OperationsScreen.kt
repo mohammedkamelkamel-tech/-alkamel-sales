@@ -51,15 +51,26 @@ import ye.alkamel.cardsender.ui.components.AlKamelOutlinedButton
 import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
 import ye.alkamel.cardsender.ui.components.AlKamelSecondaryButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import ye.alkamel.cardsender.ui.components.BadgeTone
 import ye.alkamel.cardsender.ui.components.FeatureActionCard
-import ye.alkamel.cardsender.ui.components.KpiStatCard
+import ye.alkamel.cardsender.ui.components.JewelledKpiCard
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.navigation.AppRoute
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
+import ye.alkamel.cardsender.ui.theme.KpiAmberAccent
+import ye.alkamel.cardsender.ui.theme.KpiAmberEnd
+import ye.alkamel.cardsender.ui.theme.KpiAmberStart
+import ye.alkamel.cardsender.ui.theme.KpiIndigoAccent
+import ye.alkamel.cardsender.ui.theme.KpiIndigoEnd
+import ye.alkamel.cardsender.ui.theme.KpiIndigoStart
+import ye.alkamel.cardsender.ui.theme.KpiRoseAccent
+import ye.alkamel.cardsender.ui.theme.KpiRoseEnd
+import ye.alkamel.cardsender.ui.theme.KpiRoseStart
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +128,7 @@ fun OperationsScreen(
             },
             title = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.nav_operations), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.nav_operations), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
                         text = if (servicesEnabled) "الإرسال التلقائي نشط" else "وضع الصيانة مفعّل",
                         style = MaterialTheme.typography.labelSmall,
@@ -134,8 +145,10 @@ fun OperationsScreen(
                 }
             },
             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground
+                containerColor = Color.Transparent,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                actionIconContentColor = MaterialTheme.colorScheme.onBackground
             )
         )
 
@@ -211,24 +224,29 @@ fun OperationsScreen(
             }
 
             item {
+                val hasReview = queue.any { it.state == "REVIEW" }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                 ) {
-                    KpiStatCard(
+                    JewelledKpiCard(
                         title = "حوالات الطابور",
                         value = ArabicTextFormat.number(queue.size),
                         subtitle = "مراجعة: ${ArabicTextFormat.number(queue.count { it.state == "REVIEW" })}",
                         icon = AlKamelIcons.Queue,
-                        accentColor = if (queue.any { it.state == "REVIEW" }) ext.danger else ext.warning,
+                        startColor = if (hasReview) KpiRoseStart else KpiAmberStart,
+                        endColor = if (hasReview) KpiRoseEnd else KpiAmberEnd,
+                        accentGlow = if (hasReview) KpiRoseAccent else KpiAmberAccent,
                         modifier = Modifier.weight(1f)
                     )
-                    KpiStatCard(
+                    JewelledKpiCard(
                         title = "سجل 48 ساعة",
                         value = ArabicTextFormat.number(allOps.size),
                         subtitle = "عملية مسجلة",
                         icon = AlKamelIcons.Trend,
-                        accentColor = MaterialTheme.colorScheme.primary,
+                        startColor = KpiIndigoStart,
+                        endColor = KpiIndigoEnd,
+                        accentGlow = KpiIndigoAccent,
                         modifier = Modifier.weight(1f)
                     )
                 }

@@ -49,6 +49,14 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material.icons.rounded.WarningAmber
 
 /**
@@ -58,15 +66,15 @@ import androidx.compose.material.icons.rounded.WarningAmber
  */
 object AlKamelIcons {
     // Navigation (Active Rounded / Inactive Outlined)
-    val NavDashboardActive = Icons.Rounded.Dashboard
+    val NavDashboardActive = Icons.Rounded.Home
     val NavDashboardInactive = Icons.Outlined.Dashboard
     val NavInventoryActive = Icons.Rounded.Inventory2
     val NavInventoryInactive = Icons.Outlined.Inventory2
-    val NavSalesActive = Icons.AutoMirrored.Rounded.ReceiptLong
+    val NavSalesActive = Icons.Rounded.ShoppingCart
     val NavSalesInactive = Icons.AutoMirrored.Outlined.ReceiptLong
     val NavOperationsActive = Icons.Rounded.PendingActions
     val NavOperationsInactive = Icons.Outlined.PendingActions
-    val NavServicesActive = Icons.Rounded.SettingsApplications
+    val NavServicesActive = Icons.Rounded.Dashboard
     val NavServicesInactive = Icons.Outlined.SettingsApplications
 
     // Directional (RTL AutoMirrored)
@@ -84,7 +92,14 @@ object AlKamelIcons {
     val SimCard = Icons.Rounded.SimCard
 
     val Sales = Icons.Rounded.ShoppingCart
-    val SalesReport = Icons.Rounded.CalendarMonth
+    val SalesReport = Icons.Rounded.BarChart
+    val Calendar = Icons.Rounded.CalendarMonth
+    val Analytics = Icons.Rounded.AutoGraph
+    val Subscribers = Icons.Rounded.Groups
+    val Collection = Icons.Rounded.Payments
+    val Notifications = Icons.Rounded.Notifications
+    val Share = Icons.Rounded.Share
+    val Premium = Icons.Rounded.WorkspacePremium
 
     val Maintenance = Icons.Rounded.PowerSettingsNew
     val Queue = Icons.Rounded.PendingActions

@@ -43,6 +43,7 @@ import ye.alkamel.cardsender.ui.components.AlKamelHeroCard
 import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelTextField
 import ye.alkamel.cardsender.ui.components.BadgeTone
+import ye.alkamel.cardsender.ui.components.PremiumScreenBackground
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
@@ -73,15 +74,15 @@ fun ActivationScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .safeDrawingPadding()
-            .imePadding()
-            .padding(horizontal = AlKamelSpacing.lg),
-        contentAlignment = Alignment.Center
-    ) {
+    PremiumScreenBackground {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = AlKamelSpacing.lg),
+            contentAlignment = Alignment.Center
+        ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 480.dp)
@@ -168,5 +169,6 @@ fun ActivationScreen(
                 )
             }
         }
+    }
     }
 }

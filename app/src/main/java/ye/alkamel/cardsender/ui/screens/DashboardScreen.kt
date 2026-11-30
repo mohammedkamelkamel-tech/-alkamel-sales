@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -41,15 +44,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.Operation
 import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
+import ye.alkamel.cardsender.ui.components.AlKamelCard
 import ye.alkamel.cardsender.ui.components.AlKamelConfirmDialog
 import ye.alkamel.cardsender.ui.components.AlKamelEmptyState
 import ye.alkamel.cardsender.ui.components.AlKamelHeroCard
@@ -57,19 +62,38 @@ import ye.alkamel.cardsender.ui.components.AlKamelListItem
 import ye.alkamel.cardsender.ui.components.AlKamelLoadingIndicator
 import ye.alkamel.cardsender.ui.components.BadgeTone
 import ye.alkamel.cardsender.ui.components.FeatureActionCard
-import ye.alkamel.cardsender.ui.components.KpiStatCard
+import ye.alkamel.cardsender.ui.components.JewelledKpiCard
+import ye.alkamel.cardsender.ui.components.PremiumQuickTile
+import ye.alkamel.cardsender.ui.components.PremiumSalesLineChart
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.components.SimSelectorBar
 import ye.alkamel.cardsender.ui.navigation.AppRoute
 import ye.alkamel.cardsender.ui.theme.AlKamelAnimatedReveal
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelRadius
-import ye.alkamel.cardsender.ui.theme.AlKamelSizes
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
-import ye.alkamel.cardsender.ui.theme.pressScale
+import ye.alkamel.cardsender.ui.theme.KpiAmberAccent
+import ye.alkamel.cardsender.ui.theme.KpiAmberEnd
+import ye.alkamel.cardsender.ui.theme.KpiAmberStart
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldAccent
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldEnd
+import ye.alkamel.cardsender.ui.theme.KpiEmeraldStart
+import ye.alkamel.cardsender.ui.theme.KpiIndigoAccent
+import ye.alkamel.cardsender.ui.theme.KpiIndigoEnd
+import ye.alkamel.cardsender.ui.theme.KpiIndigoStart
+import ye.alkamel.cardsender.ui.theme.KpiRoseAccent
+import ye.alkamel.cardsender.ui.theme.KpiRoseEnd
+import ye.alkamel.cardsender.ui.theme.KpiRoseStart
+import ye.alkamel.cardsender.ui.theme.KpiSapphireAccent
+import ye.alkamel.cardsender.ui.theme.KpiSapphireEnd
+import ye.alkamel.cardsender.ui.theme.KpiSapphireStart
+import ye.alkamel.cardsender.ui.theme.KpiVioletAccent
+import ye.alkamel.cardsender.ui.theme.KpiVioletEnd
+import ye.alkamel.cardsender.ui.theme.KpiVioletStart
 import ye.alkamel.cardsender.ui.viewmodel.DashboardUiState
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +113,7 @@ fun DashboardScreen(
     var pendingServiceToggle by remember { mutableStateOf<Boolean?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Luxury Branded Top App Bar matching the Professional Edition reference
         CenterAlignedTopAppBar(
             navigationIcon = {
                 IconButton(
@@ -102,30 +127,77 @@ fun DashboardScreen(
                 }
             },
             title = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val subtitleText = buildString {
-                        append(if (state.servicesEnabled) "الإرسال التلقائي نشط" else "وضع الصيانة مفعّل")
-                        if (state.lastUpdatedLabel.isNotBlank()) {
-                            append(" • ")
-                            append(ArabicTextFormat.ltr(state.lastUpdatedLabel))
-                        }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(ext.amberStart, ext.amberEnd))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AlKamelIcons.Sales,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    Text(
-                        text = subtitleText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (state.servicesEnabled) ext.success else ext.danger,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "AlKamel Sales",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.amberGlow,
+                            maxLines = 1
+                        )
+                    }
                 }
             },
             actions = {
+                IconButton(
+                    onClick = {
+                        if (state.lowStockAlerts.isNotEmpty()) {
+                            onNavigateSubRoute(AppRoute.StockAlerts)
+                        } else {
+                            onOpenTab(AppRoute.Operations)
+                        }
+                    },
+                    modifier = Modifier.testTag("dashboard_notifications_button")
+                ) {
+                    if (state.totalAlertBadgeCount > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge(
+                                    containerColor = Color(0xFFEF4444),
+                                    contentColor = Color.White
+                                ) {
+                                    Text(
+                                        text = if (state.totalAlertBadgeCount > 99) "99+" else state.totalAlertBadgeCount.toString()
+                                    )
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = AlKamelIcons.Notifications,
+                                contentDescription = "التنبيهات"
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = AlKamelIcons.Notifications,
+                            contentDescription = "التنبيهات"
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onRefresh,
                     modifier = Modifier.testTag("dashboard_refresh_button")
@@ -137,8 +209,10 @@ fun DashboardScreen(
                 }
             },
             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground
+                containerColor = Color.Transparent,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                actionIconContentColor = MaterialTheme.colorScheme.onBackground
             )
         )
 
@@ -153,7 +227,7 @@ fun DashboardScreen(
                     .widthIn(max = 760.dp),
                 contentPadding = PaddingValues(
                     horizontal = AlKamelSpacing.screenHorizontal,
-                    vertical = AlKamelSpacing.sm
+                    vertical = AlKamelSpacing.xs
                 ),
                 verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
             ) {
@@ -163,7 +237,7 @@ fun DashboardScreen(
                     }
                 }
 
-                // 1. Executive Hero Status & Control Card
+                // 1. Luxury Executive Hero Banner with Golden Silk Wave & Live Date
                 item {
                     DashboardHeroSection(
                         state = state,
@@ -180,33 +254,37 @@ fun DashboardScreen(
                     )
                 }
 
-                // 3. 2x2 Real-Data KPI Grid
+                // 3. Signature 2x3 Jewelled Gradient KPI Grid (100% Real Data)
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                     ) {
-                        KpiStatCard(
-                            title = "المخزون المتاح",
-                            value = ArabicTextFormat.number(state.visibleStock),
-                            subtitle = "${ArabicTextFormat.number(state.visibleCategoriesCount)} فئة مهيأة",
-                            icon = AlKamelIcons.NavInventoryActive,
-                            accentColor = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("kpi_inventory_card"),
-                            onClick = { onOpenTab(AppRoute.Inventory) }
-                        )
-                        KpiStatCard(
-                            title = "مبيعات اليوم",
+                        // Row 1 Right (RTL Start): عمليات اليوم (Emerald)
+                        JewelledKpiCard(
+                            title = "عمليات اليوم",
                             value = ArabicTextFormat.number(state.visibleTodaySalesCount),
                             subtitle = ArabicTextFormat.riyal(state.visibleTodaySalesValue),
                             icon = AlKamelIcons.Sales,
-                            accentColor = ext.success,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("kpi_sales_card"),
+                            startColor = KpiEmeraldStart,
+                            endColor = KpiEmeraldEnd,
+                            accentGlow = KpiEmeraldAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "kpi_sales_card",
                             onClick = { onOpenTab(AppRoute.Sales) }
+                        )
+                        // Row 1 Left (RTL End): إجمالي المبيعات (Royal Violet)
+                        JewelledKpiCard(
+                            title = "إجمالي المبيعات",
+                            value = ArabicTextFormat.riyal(state.visibleTotalSalesValue),
+                            subtitle = "${ArabicTextFormat.number(state.totalSalesCountAll)} عملية مؤكدة",
+                            icon = AlKamelIcons.SalesReport,
+                            startColor = KpiVioletStart,
+                            endColor = KpiVioletEnd,
+                            accentGlow = KpiVioletAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "kpi_collection_card",
+                            onClick = { onNavigateSubRoute(AppRoute.SalesReport) }
                         )
                     }
                 }
@@ -216,36 +294,130 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                     ) {
-                        KpiStatCard(
-                            title = "طابور الإرسال",
-                            value = ArabicTextFormat.number(state.pendingQueueCount),
-                            subtitle = if (state.reviewQueueCount > 0) {
-                                "${ArabicTextFormat.number(state.reviewQueueCount)} بانتظار المراجعة"
-                            } else {
-                                "لا توجد عمليات معلقة"
-                            },
-                            icon = AlKamelIcons.Queue,
-                            accentColor = if (state.reviewQueueCount > 0) ext.danger else ext.warning,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("kpi_queue_card"),
-                            onClick = { onOpenTab(AppRoute.Operations) }
+                        // Row 2 Right: المشتركين (Sapphire)
+                        JewelledKpiCard(
+                            title = "المشتركين",
+                            value = ArabicTextFormat.number(state.totalSubscribersCount),
+                            subtitle = "${ArabicTextFormat.number(state.activeWalletsCount)} محفظة نشطة",
+                            icon = AlKamelIcons.Subscribers,
+                            startColor = KpiSapphireStart,
+                            endColor = KpiSapphireEnd,
+                            accentGlow = KpiSapphireAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "kpi_wallets_card",
+                            onClick = { onNavigateSubRoute(AppRoute.AutoWallets) }
                         )
-                        KpiStatCard(
+                        // Row 2 Left: السلف النشطة (Burnished Amber)
+                        JewelledKpiCard(
                             title = "السلف النشطة",
                             value = ArabicTextFormat.number(state.activeLoansCount),
-                            subtitle = "الأرقام المربوطة: ${ArabicTextFormat.number(state.mappedContactsCount)}",
-                            icon = AlKamelIcons.Loans,
-                            accentColor = ext.info,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("kpi_loans_card"),
+                            subtitle = if (state.activeLoansValue > 0) {
+                                ArabicTextFormat.riyal(state.activeLoansValue)
+                            } else {
+                                "لا توجد سلف معلّقة"
+                            },
+                            icon = AlKamelIcons.Collection,
+                            startColor = KpiAmberStart,
+                            endColor = KpiAmberEnd,
+                            accentGlow = KpiAmberAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "kpi_loans_card",
                             onClick = { onNavigateSubRoute(AppRoute.Loans) }
                         )
                     }
                 }
 
-                // 4. Contextual Smart Attention Strip (only shown when real attention is needed)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+                    ) {
+                        // Row 3 Right: الكروت المتاحة (Burgundy Rose)
+                        JewelledKpiCard(
+                            title = "الكروت المتاحة",
+                            value = ArabicTextFormat.number(state.visibleStock),
+                            subtitle = "${ArabicTextFormat.number(state.visibleCategoriesCount)} فئة مهيأة",
+                            icon = AlKamelIcons.NavInventoryActive,
+                            startColor = KpiRoseStart,
+                            endColor = KpiRoseEnd,
+                            accentGlow = KpiRoseAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "kpi_inventory_card",
+                            onClick = { onOpenTab(AppRoute.Inventory) }
+                        )
+                        // Row 3 Left: الرصيد بالمحافظ / طابور الإرسال (Deep Indigo)
+                        val formattedWalletBalance = String.format(Locale.US, "%,.0f ر.ي", state.totalWalletBalance)
+                        JewelledKpiCard(
+                            title = if (state.pendingQueueCount > 0) "طابور الإرسال" else "الرصيد بالمحافظ",
+                            value = if (state.pendingQueueCount > 0) {
+                                ArabicTextFormat.number(state.pendingQueueCount)
+                            } else {
+                                formattedWalletBalance
+                            },
+                            subtitle = if (state.reviewQueueCount > 0) {
+                                "${ArabicTextFormat.number(state.reviewQueueCount)} بانتظار المراجعة"
+                            } else if (state.totalWalletsCount > 0) {
+                                "${ArabicTextFormat.number(state.totalWalletsCount)} محفظة مسجّلة"
+                            } else {
+                                "الطابور فارغ وآمن"
+                            },
+                            icon = if (state.pendingQueueCount > 0) AlKamelIcons.Queue else AlKamelIcons.Loans,
+                            startColor = KpiIndigoStart,
+                            endColor = KpiIndigoEnd,
+                            accentGlow = KpiIndigoAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "kpi_queue_card",
+                            onClick = {
+                                if (state.pendingQueueCount > 0) {
+                                    onOpenTab(AppRoute.Operations)
+                                } else {
+                                    onNavigateSubRoute(AppRoute.AutoWallets)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // 4. Premium 7-Day Sales Trend Line Chart Card (100% Real Data)
+                item {
+                    val last7Total = state.visibleLast7DaysSales.sumOf { it.totalValue }
+                    val last7Count = state.visibleLast7DaysSales.sumOf { it.salesCount }
+                    AlKamelCard(
+                        tag = "dashboard_sales_chart",
+                        onClick = { onNavigateSubRoute(AppRoute.SalesReport) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "حركة المبيعات (آخر 7 أيام)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${ArabicTextFormat.number(last7Count)} عملية • ${ArabicTextFormat.riyal(last7Total)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.amberGlow
+                                )
+                            }
+                            AlKamelBadge(
+                                label = "التقرير",
+                                tone = BadgeTone.GOLD,
+                                showDot = false
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                        PremiumSalesLineChart(
+                            points = state.visibleLast7DaysSales,
+                            heightDp = 136
+                        )
+                    }
+                }
+
+                // 5. Contextual Smart Attention Strip (only shown when real attention is needed)
                 val needsAttention = !state.batteryOptimizedIgnored ||
                     state.visibleLowStockAlerts.isNotEmpty() ||
                     state.reviewQueueCount > 0
@@ -294,67 +466,80 @@ fun DashboardScreen(
                     }
                 }
 
-                // 5. Quick Actions Grid (Fast 1-Tap Access)
+                // 6. Clean 1-Tap Quick Actions Row
                 item {
                     SectionHeader(
-                        title = "إجراءات سريعة",
+                        title = "وصول سريع",
                         actionLabel = "كل الخدمات",
                         onAction = { onOpenTab(AppRoute.Services) }
                     )
                 }
 
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-                        ) {
-                            QuickActionTile(
-                                title = "إضافة كروت",
-                                subtitle = "PDF أو نص أو يدوي",
-                                icon = AlKamelIcons.AddCard,
-                                accentColor = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f),
-                                tag = "quick_add_cards",
-                                onClick = { onNavigateSubRoute(AppRoute.AddCards) }
-                            )
-                            QuickActionTile(
-                                title = "تقرير المبيعات",
-                                subtitle = "ملخص الفترة والبحث",
-                                icon = AlKamelIcons.SalesReport,
-                                accentColor = ext.success,
-                                modifier = Modifier.weight(1f),
-                                tag = "quick_sales_report",
-                                onClick = { onNavigateSubRoute(AppRoute.SalesReport) }
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-                        ) {
-                            QuickActionTile(
-                                title = "أرشيف SMS",
-                                subtitle = "سجل الرسائل المستقل",
-                                icon = AlKamelIcons.SmsArchive,
-                                accentColor = ext.info,
-                                modifier = Modifier.weight(1f),
-                                tag = "quick_sms_archive",
-                                onClick = onOpenSmsArchive
-                            )
-                            QuickActionTile(
-                                title = "النسخ الاحتياطي",
-                                subtitle = "حفظ واستعادة آمنة",
-                                icon = AlKamelIcons.Backup,
-                                accentColor = ext.gold,
-                                modifier = Modifier.weight(1f),
-                                tag = "quick_backup",
-                                onClick = { onNavigateSubRoute(AppRoute.Backup) }
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
+                    ) {
+                        PremiumQuickTile(
+                            title = "إضافة كروت",
+                            icon = AlKamelIcons.AddCard,
+                            accentColor = ext.amberStart,
+                            modifier = Modifier.weight(1f),
+                            tag = "quick_add_cards",
+                            onClick = { onNavigateSubRoute(AppRoute.AddCards) }
+                        )
+                        PremiumQuickTile(
+                            title = "المحافظ",
+                            icon = AlKamelIcons.Loans,
+                            accentColor = KpiVioletAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "quick_auto_wallets",
+                            onClick = { onNavigateSubRoute(AppRoute.AutoWallets) }
+                        )
+                        PremiumQuickTile(
+                            title = "التقارير",
+                            icon = AlKamelIcons.SalesReport,
+                            accentColor = ext.success,
+                            modifier = Modifier.weight(1f),
+                            tag = "quick_sales_report",
+                            onClick = { onNavigateSubRoute(AppRoute.SalesReport) }
+                        )
                     }
                 }
 
-                // 6. Recent Live Operations (Max 3 items — zero clutter)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
+                    ) {
+                        PremiumQuickTile(
+                            title = "أرشيف SMS",
+                            icon = AlKamelIcons.SmsArchive,
+                            accentColor = ext.info,
+                            modifier = Modifier.weight(1f),
+                            tag = "quick_sms_archive",
+                            onClick = onOpenSmsArchive
+                        )
+                        PremiumQuickTile(
+                            title = "السلف",
+                            icon = AlKamelIcons.Collection,
+                            accentColor = KpiAmberAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "quick_loans",
+                            onClick = { onNavigateSubRoute(AppRoute.Loans) }
+                        )
+                        PremiumQuickTile(
+                            title = "النسخ الاحتياطي",
+                            icon = AlKamelIcons.Backup,
+                            accentColor = KpiRoseAccent,
+                            modifier = Modifier.weight(1f),
+                            tag = "quick_backup",
+                            onClick = { onNavigateSubRoute(AppRoute.Backup) }
+                        )
+                    }
+                }
+
+                // 7. Recent Live Operations (Max 3 items — zero clutter)
                 item {
                     SectionHeader(
                         title = "آخر العمليات المسجلة",
@@ -380,12 +565,12 @@ fun DashboardScreen(
                     }
                 }
 
-                // 7. Visual Identity Preview Shortcut
+                // 8. Visual Identity Preview Shortcut
                 item {
                     Spacer(modifier = Modifier.height(AlKamelSpacing.xxs))
                     FeatureActionCard(
                         title = "معاينة نظام التصميم والهوية البصرية",
-                        subtitle = "استعراض الألوان، الخطوط، المكونات الموحدة، وتبديل الوضع الفاتح والداكن",
+                        subtitle = "استعراض الألوان الفاخرة، الخطوط العربية، والمكونات الاحترافية",
                         icon = AlKamelIcons.DesignSystem,
                         badgeText = "الهوية",
                         accentColor = ext.gold,
@@ -431,15 +616,27 @@ private fun DashboardHeroSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = AlKamelIcons.Premium,
+                        contentDescription = null,
+                        tint = ext.amberGlow,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "الإصدار الاحترافي • لوحة التحكم",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ext.amberGlow
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "لوحة التحكم التنفيذية",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.78f)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (state.servicesEnabled) "النظام جاهز ويعمل بسلاسة" else "النظام في وضع الصيانة",
+                    text = if (state.servicesEnabled) "النظام نشط وجاهز للإرسال" else "النظام في وضع الصيانة",
                     style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -454,13 +651,50 @@ private fun DashboardHeroSection(
 
         Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
 
-        Text(
-            text = state.licenseText.ifBlank { "النسخة المستقلة • ${ArabicTextFormat.simLabel(1)} / ${ArabicTextFormat.simLabel(2)}" },
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.86f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        // Date & License Bar (matching the date pill in the reference image)
+        Surface(
+            shape = RoundedCornerShape(AlKamelRadius.md),
+            color = Color.White.copy(alpha = 0.08f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = AlKamelIcons.Calendar,
+                        contentDescription = null,
+                        tint = ext.amberGlow,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = state.todayDateArabic.ifBlank {
+                            state.licenseText.ifBlank { "الكامل-مبيعات" }
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (state.lastUpdatedLabel.isNotBlank()) {
+                    Text(
+                        text = ArabicTextFormat.ltr(state.lastUpdatedLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
 
@@ -487,6 +721,7 @@ private fun DashboardHeroSection(
                     containerColor = if (state.servicesEnabled) Color.White.copy(alpha = 0.16f) else ext.success,
                     contentColor = Color.White
                 ),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -511,7 +746,8 @@ private fun DashboardHeroSection(
 private fun HeroMiniStat(label: String, value: String) {
     Surface(
         shape = RoundedCornerShape(AlKamelRadius.sm),
-        color = Color.White.copy(alpha = 0.12f)
+        color = Color.White.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(
@@ -524,73 +760,6 @@ private fun HeroMiniStat(label: String, value: String) {
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White
             )
-        }
-    }
-}
-
-@Composable
-private fun QuickActionTile(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accentColor: Color,
-    tag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(AlKamelRadius.md))
-            .pressScale(interactionSource)
-            .testTag(tag)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(),
-                onClick = onClick
-            ),
-        shape = RoundedCornerShape(AlKamelRadius.md),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(AlKamelSizes.cardStroke, AlKamelTheme.colors.cardBorder)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 72.dp)
-                .padding(horizontal = AlKamelSpacing.sm, vertical = AlKamelSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(AlKamelRadius.sm))
-                    .background(accentColor.copy(alpha = 0.13f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(AlKamelSizes.iconMedium)
-                )
-            }
-            Spacer(modifier = Modifier.width(AlKamelSpacing.xs))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }

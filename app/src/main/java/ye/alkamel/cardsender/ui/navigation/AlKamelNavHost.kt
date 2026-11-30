@@ -194,6 +194,8 @@ fun AlKamelNavHost(
         else -> 0
     }
 
+    val ext = ye.alkamel.cardsender.ui.theme.AlKamelTheme.colors
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = isPrimaryTab,
@@ -208,106 +210,113 @@ fun AlKamelNavHost(
             )
         }
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavigationRail = maxWidth >= 600.dp
+        ye.alkamel.cardsender.ui.components.PremiumScreenBackground {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 600.dp
 
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                bottomBar = {
-                    if (isPrimaryTab && !useNavigationRail) {
-                        NavigationBar(
-                            windowInsets = WindowInsets.navigationBars,
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp
-                        ) {
-                            primaryTabs.forEach { tab ->
-                                val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                val badgeCount = badgeCountFor(tab.route)
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { switchToTab(tab.route) },
-                                    modifier = Modifier.testTag(tab.tag),
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    icon = {
-                                        TabIconWithBadge(
-                                            icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes),
-                                            badgeCount = badgeCount
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(tab.labelRes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                Scaffold(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    bottomBar = {
+                        if (isPrimaryTab && !useNavigationRail) {
+                            androidx.compose.foundation.layout.Column {
+                                androidx.compose.material3.HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = ext.cardBorderStrong.copy(alpha = 0.75f)
+                                )
+                                NavigationBar(
+                                    windowInsets = WindowInsets.navigationBars,
+                                    containerColor = ext.dockSurface,
+                                    tonalElevation = 6.dp
+                                ) {
+                                    primaryTabs.forEach { tab ->
+                                        val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                        val badgeCount = badgeCountFor(tab.route)
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { switchToTab(tab.route) },
+                                            modifier = Modifier.testTag(tab.tag),
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = androidx.compose.ui.graphics.Color.White,
+                                                selectedTextColor = ext.amberStart,
+                                                indicatorColor = ext.amberStart,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            icon = {
+                                                TabIconWithBadge(
+                                                    icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = stringResource(tab.labelRes),
+                                                    badgeCount = badgeCount
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(tab.labelRes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         )
                                     }
-                                )
+                                }
                             }
                         }
                     }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (isPrimaryTab && useNavigationRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            primaryTabs.forEach { tab ->
-                                val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                val badgeCount = badgeCountFor(tab.route)
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { switchToTab(tab.route) },
-                                    modifier = Modifier.testTag("${tab.tag}_rail"),
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    icon = {
-                                        TabIconWithBadge(
-                                            icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes),
-                                            badgeCount = badgeCount
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(tab.labelRes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        if (isPrimaryTab && useNavigationRail) {
+                            NavigationRail(
+                                containerColor = ext.dockSurface.copy(alpha = 0.96f),
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                primaryTabs.forEach { tab ->
+                                    val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                    val badgeCount = badgeCountFor(tab.route)
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { switchToTab(tab.route) },
+                                        modifier = Modifier.testTag("${tab.tag}_rail"),
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = androidx.compose.ui.graphics.Color.White,
+                                            selectedTextColor = ext.amberStart,
+                                            indicatorColor = ext.amberStart,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        icon = {
+                                            TabIconWithBadge(
+                                                icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes),
+                                                badgeCount = badgeCount
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(tab.labelRes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = AppRoute.Dashboard,
-                            enterTransition = { AlKamelMotion.tabEnter() },
-                            exitTransition = { AlKamelMotion.tabExit() },
-                            popEnterTransition = { AlKamelMotion.tabEnter() },
-                            popExitTransition = { AlKamelMotion.tabExit() }
-                        ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = AppRoute.Dashboard,
+                                enterTransition = { AlKamelMotion.tabEnter() },
+                                exitTransition = { AlKamelMotion.tabExit() },
+                                popEnterTransition = { AlKamelMotion.tabEnter() },
+                                popExitTransition = { AlKamelMotion.tabExit() }
+                            ) {
                             // Group 1: 5 Primary Operational Tabs
                             composable<AppRoute.Dashboard> {
                                 DashboardScreen(
@@ -532,6 +541,7 @@ fun AlKamelNavHost(
             }
         }
     }
+}
 }
 
 @Composable

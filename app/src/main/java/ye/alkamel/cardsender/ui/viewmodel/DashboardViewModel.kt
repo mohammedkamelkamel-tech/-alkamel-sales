@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.CardQueueProcessor
 import ye.alkamel.cardsender.CardStore
@@ -20,10 +21,13 @@ import ye.alkamel.cardsender.Operation
 import ye.alkamel.cardsender.OperationLog
 import ye.alkamel.cardsender.PendingQueue
 import ye.alkamel.cardsender.RewardManager
+import ye.alkamel.cardsender.Sale
 import ye.alkamel.cardsender.ServiceControl
 import ye.alkamel.cardsender.StockNotification
 import ye.alkamel.cardsender.UnavailableCardManager
+import ye.alkamel.cardsender.ui.components.DailySalesPoint
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -40,6 +44,7 @@ data class DashboardUiState(
     val servicesEnabled: Boolean = true,
     val batteryOptimizedIgnored: Boolean = false,
     val licenseText: String = "",
+    val todayDateArabic: String = "",
     val stockSim1: Int = 0,
     val stockSim2: Int = 0,
     val categoriesCountSim1: Int = 0,
@@ -49,13 +54,23 @@ data class DashboardUiState(
     val todaySalesValueSim1: Int = 0,
     val todaySalesValueSim2: Int = 0,
     val totalSalesCountAll: Int = 0,
+    val totalSalesValueSim1: Int = 0,
+    val totalSalesValueSim2: Int = 0,
+    val last7DaysSalesAll: List<DailySalesPoint> = emptyList(),
+    val last7DaysSalesSim1: List<DailySalesPoint> = emptyList(),
+    val last7DaysSalesSim2: List<DailySalesPoint> = emptyList(),
     val pendingQueueCount: Int = 0,
     val reviewQueueCount: Int = 0,
     val activeLoansCount: Int = 0,
+    val activeLoansValue: Int = 0,
     val rewardEnabled: Boolean = false,
     val rewardRulesCount: Int = 0,
     val unavailableEnabled: Boolean = false,
     val mappedContactsCount: Int = 0,
+    val walletSubscribersCount: Int = 0,
+    val activeWalletsCount: Int = 0,
+    val totalWalletsCount: Int = 0,
+    val totalWalletBalance: Double = 0.0,
     val lowStockAlerts: List<LowStockAlertItem> = emptyList(),
     val recentOperations: List<Operation> = emptyList(),
     val lastUpdatedLabel: String = "",
@@ -89,8 +104,28 @@ data class DashboardUiState(
             else -> todaySalesValueSim1 + todaySalesValueSim2
         }
 
+    val visibleTotalSalesValue: Int
+        get() = when (selectedSim) {
+            1 -> totalSalesValueSim1
+            2 -> totalSalesValueSim2
+            else -> totalSalesValueSim1 + totalSalesValueSim2
+        }
+
+    val visibleLast7DaysSales: List<DailySalesPoint>
+        get() = when (selectedSim) {
+            1 -> last7DaysSalesSim1
+            2 -> last7DaysSalesSim2
+            else -> last7DaysSalesAll
+        }
+
     val visibleLowStockAlerts: List<LowStockAlertItem>
         get() = if (selectedSim == 0) lowStockAlerts else lowStockAlerts.filter { it.sim == selectedSim }
+
+    val totalSubscribersCount: Int
+        get() = walletSubscribersCount + mappedContactsCount
+
+    val totalAlertBadgeCount: Int
+        get() = lowStockAlerts.size + reviewQueueCount
 }
 
 /**
@@ -165,8 +200,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun loadSnapshot(): DashboardUiState {
         val ctx = getApplication<Application>()
-        val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val timeLabel = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        val now = Date()
+        val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        val timeLabel = SimpleDateFormat("HH:mm", Locale.US).format(now)
+        val arabicDate = SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar")).format(now)
 
         val cats1 = CardStore.categories(ctx, 1)
         val cats2 = CardStore.categories(ctx, 2)
@@ -193,24 +230,47 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         val allSales = CardStore.sales(ctx)
-        val todaySales1 = allSales.filter { it.sim != 2 && it.time.startsWith(todayKey) }
-        val todaySales2 = allSales.filter { it.sim == 2 && it.time.startsWith(todayKey) }
+        val salesSim1 = allSales.filter { it.sim != 2 }
+        val salesSim2 = allSales.filter { it.sim == 2 }
+        val todaySales1 = salesSim1.filter { it.time.startsWith(todayKey) }
+        val todaySales2 = salesSim2.filter { it.time.startsWith(todayKey) }
+
+        val last7All = buildLast7DaysSeries(allSales)
+        val last7Sim1 = buildLast7DaysSeries(salesSim1)
+        val last7Sim2 = buildLast7DaysSeries(salesSim2)
 
         val queue = PendingQueue.pending(ctx)
         val reviewCount = queue.count { it.state == "REVIEW" }
         val recentOps = OperationLog.recent(ctx, limit = 3)
 
-        val activeLoans = LoanManager.activeLoans(ctx).size
+        val activeLoans = LoanManager.activeLoans(ctx)
+        val activeLoansCount = activeLoans.size
+        val activeLoansValue = activeLoansCount * LoanManager.LOAN_AMOUNT
         val rewardEnabled = RewardManager.isEnabled(ctx)
         val rewardRules = RewardManager.rules(ctx).size
         val unavailableEnabled = UnavailableCardManager.isEnabled(ctx)
         val mappedCount = ContactMap.all(ctx, 1).size + ContactMap.all(ctx, 2).size
+
+        var walletSubscribers = 0
+        var activeWallets = 0
+        var totalWallets = 0
+        var walletBalanceSum = 0.0
+        runCatching {
+            AutoWalletDb(ctx).use { db ->
+                val wallets = db.getAllWallets()
+                totalWallets = wallets.size
+                activeWallets = wallets.count { it.enabled }
+                walletSubscribers = db.getTotalSubscribersCount()
+                walletBalanceSum = db.getLatestBalancesByWallet().values.sum()
+            }
+        }
 
         return DashboardUiState(
             isLoading = false,
             servicesEnabled = ServiceControl.isEnabled(ctx),
             batteryOptimizedIgnored = BackgroundHelper.isIgnoringBatteryOptimizations(ctx),
             licenseText = LicenseManager.remainingText(ctx),
+            todayDateArabic = arabicDate,
             stockSim1 = stock1,
             stockSim2 = stock2,
             categoriesCountSim1 = cats1.size,
@@ -220,16 +280,49 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             todaySalesValueSim1 = todaySales1.sumOf { it.amount },
             todaySalesValueSim2 = todaySales2.sumOf { it.amount },
             totalSalesCountAll = allSales.size,
+            totalSalesValueSim1 = salesSim1.sumOf { it.amount },
+            totalSalesValueSim2 = salesSim2.sumOf { it.amount },
+            last7DaysSalesAll = last7All,
+            last7DaysSalesSim1 = last7Sim1,
+            last7DaysSalesSim2 = last7Sim2,
             pendingQueueCount = queue.size,
             reviewQueueCount = reviewCount,
-            activeLoansCount = activeLoans,
+            activeLoansCount = activeLoansCount,
+            activeLoansValue = activeLoansValue,
             rewardEnabled = rewardEnabled,
             rewardRulesCount = rewardRules,
             unavailableEnabled = unavailableEnabled,
             mappedContactsCount = mappedCount,
+            walletSubscribersCount = walletSubscribers,
+            activeWalletsCount = activeWallets,
+            totalWalletsCount = totalWallets,
+            totalWalletBalance = walletBalanceSum,
             lowStockAlerts = lowAlerts,
             recentOperations = recentOps,
             lastUpdatedLabel = timeLabel
         )
+    }
+
+    companion object {
+        fun buildLast7DaysSeries(sales: List<Sale>): List<DailySalesPoint> {
+            val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val shortDayNames = arrayOf("", "أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت")
+            val byDate = sales.groupBy { it.time.take(10) }
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, -6)
+            return (0 until 7).map {
+                val key = keyFmt.format(cal.time)
+                val dow = cal.get(Calendar.DAY_OF_WEEK)
+                val dayLabel = shortDayNames.getOrElse(dow) { "" }
+                val daySales = byDate[key].orEmpty()
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                DailySalesPoint(
+                    dateKey = key,
+                    dayLabel = dayLabel,
+                    totalValue = daySales.sumOf { s -> s.amount },
+                    salesCount = daySales.size
+                )
+            }
+        }
     }
 }
