@@ -23,11 +23,12 @@ object CardQueueProcessor {
             var card: String? = null
             var suffix = ""
             var repaymentApplied = pending.loanSettled
+            var settledLoanAmount = (pending.originalAmount - pending.amount).takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
 
             if (pending.loanSettled) {
-                suffix = "\nتم خصم مبلغ السلفة 100 ريال من حوالتك. شكراً لاستخدامك شبكة الكامل."
+                suffix = "\nتم خصم مبلغ السلفة $settledLoanAmount ريال من حوالتك. شكراً لاستخدامك شبكة الكامل."
                 // A previous attempt already deducted the loan. Reconcile the ledger
-                // before retrying the remaining card; never deduct the 100 again.
+                // before retrying the remaining card; never deduct again.
                 if (!LoanManager.markPaidForQueue(context,pending.phone,pending.id)) {
                     val reason = "تم تسجيل خصم السلفة في الحوالة لكن تعذر تحديث سجل السداد؛ تمت إحالة العملية للمراجعة"
                     PendingQueue.markForReview(context,pending.id,reason)
@@ -37,6 +38,8 @@ object CardQueueProcessor {
             } else {
                 val activeLoan = LoanManager.active(context,pending.phone)
                 if (activeLoan != null) {
+                    val loanAmount = activeLoan.amount.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+                    settledLoanAmount = loanAmount
                     if (activeLoan.status == "SETTLING") {
                         // Migrate a settlement started by the previous version: it had
                         // already reduced the queue amount before reserving the loan.
@@ -45,7 +48,7 @@ object CardQueueProcessor {
                             LoanManager.markPaidForQueue(context,pending.phone,pending.id)) {
                             repaymentApplied = true
                             deliveryAmount = pending.amount
-                            suffix = "\nتم خصم مبلغ السلفة 100 ريال من حوالتك. شكراً لاستخدامك شبكة الكامل."
+                            suffix = "\nتم خصم مبلغ السلفة $loanAmount ريال من حوالتك. شكراً لاستخدامك شبكة الكامل."
                         } else {
                             val reason = "توجد عملية سداد سلفة قديمة لا تطابق هذه الحوالة؛ تمت إحالة العملية للمراجعة لمنع الخصم المكرر"
                             PendingQueue.markForReview(context,pending.id,reason)
@@ -53,13 +56,13 @@ object CardQueueProcessor {
                             continue
                         }
                     } else {
-                        if (pending.amount < LoanManager.LOAN_AMOUNT) {
-                            val reason = "قيمة التحويل أقل من مبلغ السلفة؛ لم يتم إرسال كرت أو إسقاط الدين"
+                        if (pending.amount < loanAmount) {
+                            val reason = "قيمة التحويل أقل من مبلغ السلفة ($loanAmount ريال)؛ لم يتم إرسال كرت أو إسقاط الدين"
                             PendingQueue.markForReview(context,pending.id,reason)
                             OperationLog.markQueueReview(context,pending.id,reason)
                             continue
                         }
-                        deliveryAmount = pending.amount - LoanManager.LOAN_AMOUNT
+                        deliveryAmount = pending.amount - loanAmount
                         // Save the net amount + settled marker atomically in the queue first.
                         // A retry will therefore resume at the net amount and cannot deduct twice.
                         if (!PendingQueue.applyLoanSettlement(context,pending.id,deliveryAmount)) {
@@ -69,7 +72,7 @@ object CardQueueProcessor {
                             continue
                         }
                         repaymentApplied = true
-                        suffix = "\nتم خصم مبلغ السلفة 100 ريال من حوالتك. شكراً لاستخدامك شبكة الكامل."
+                        suffix = "\nتم خصم مبلغ السلفة $loanAmount ريال من حوالتك. شكراً لاستخدامك شبكة الكامل."
                         if (!LoanManager.markPaidForQueue(context,pending.phone,pending.id)) {
                             val reason = "تم حفظ خصم السلفة لكن تعذر تثبيت السداد في السجل؛ تمت إحالة العملية للمراجعة"
                             PendingQueue.markForReview(context,pending.id,reason)
@@ -97,7 +100,7 @@ object CardQueueProcessor {
                         UnavailableCardManager.sendOnce(context, pending.phone, deliveryAmount, effectiveSim, effectiveSubId, pending.originalAmount)
                     }
                     val reason = if (repaymentApplied)
-                        "تم خصم السلفة 100 ريال وتسجيل سدادها، لكن لا يوجد كرت متوفر لفئة $deliveryAmount ريال في مخزون الشريحة $effectiveSim"
+                        "تم خصم السلفة $settledLoanAmount ريال وتسجيل سدادها، لكن لا يوجد كرت متوفر لفئة $deliveryAmount ريال في مخزون الشريحة $effectiveSim"
                     else "لا يوجد كرت متوفر في مخزون فئة $deliveryAmount ريال"
                     PendingQueue.markForReview(context, pending.id, reason)
                     OperationLog.markQueueReview(context, pending.id, reason)
@@ -106,7 +109,7 @@ object CardQueueProcessor {
             }
             val operationId = OperationLog.start(context, deliveryAmount, pending.phone, card.orEmpty(), pending.id, effectiveSim)
             val result = if (deliveryAmount == 0 && repaymentApplied) {
-                CardSmsSender.sendNotice(context, pending.phone, "تم خصم السلفة التي عليك 100 ريال. شكراً لاستخدامك شبكة الكامل.", effectiveSubId, pending.id, effectiveSim)
+                CardSmsSender.sendNotice(context, pending.phone, "تم خصم السلفة التي عليك $settledLoanAmount ريال. شكراً لاستخدامك شبكة الكامل.", effectiveSubId, pending.id, effectiveSim)
             } else {
                 CardSmsSender.send(context, pending.phone, card.orEmpty(), deliveryAmount, effectiveSubId, pending.id, suffix, effectiveSim)
             }

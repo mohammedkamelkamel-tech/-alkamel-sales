@@ -15,6 +15,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -239,17 +241,24 @@ object QuickCardDispatcher {
     fun dispatchSafeLoan(
         context: Context,
         rawPhone: String,
-        sim: Int
+        sim: Int,
+        amount: Int = LoanManager.LOAN_AMOUNT
     ): DispatchOutcome {
-        if (!LoanManager.isServiceEnabled(context)) {
-            return DispatchOutcome(false, "خدمة صرف السلف الجديدة متوقفة حالياً من إعدادات سلفني")
+        if (amount <= 0) {
+            return DispatchOutcome(false, "اختر فئة كرت صحيحة للسلفة")
         }
-        val phone = LoanManager.normalizePhone(rawPhone)
-        val eligibility = LoanManager.eligibility(context, phone)
-        if (!eligibility.eligible) {
-            return DispatchOutcome(false, eligibility.reason.ifBlank { "العميل غير مؤهل للسلفة حالياً" })
+        val phone = normalizePhone(rawPhone)
+        if (phone.length < 7) {
+            return DispatchOutcome(false, "أدخل رقم جوال صحيحاً (7 أرقام على الأقل)")
         }
         val safeSim = SimRouting.normalizeSim(sim)
+        val available = CardStore.count(context, amount, safeSim)
+        if (available <= 0) {
+            return DispatchOutcome(
+                false,
+                "لا يتوفر كرت فئة ${ArabicTextFormat.riyal(amount)} في ${ArabicTextFormat.simLabel(safeSim)}"
+            )
+        }
         val simResolution = SimRouting.resolveSubscriptionForSim(context, safeSim)
         if (!simResolution.isValid) {
             return DispatchOutcome(
@@ -257,20 +266,20 @@ object QuickCardDispatcher {
                 simResolution.errorMessage ?: "تعذر تحديد ${ArabicTextFormat.simLabel(safeSim)} بدقة"
             )
         }
-        val loanId = LoanManager.createPending(context, phone, safeSim)
+        val loanId = LoanManager.createManualPending(context, phone, safeSim, amount)
             ?: return DispatchOutcome(false, "لدى العميل سلفة نشطة أو طلب قيد المعالجة بالفعل", duplicateBlocked = true)
 
-        val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, safeSim)
+        val card = CardStore.takeFirstCard(context, amount, safeSim)
         if (card.isNullOrBlank()) {
             LoanManager.finishRequest(context, loanId, false)
             return DispatchOutcome(
                 false,
-                "لا يتوفر كرت فئة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} في ${ArabicTextFormat.simLabel(safeSim)}"
+                "لا يتوفر كرت فئة ${ArabicTextFormat.riyal(amount)} في ${ArabicTextFormat.simLabel(safeSim)}"
             )
         }
         LoanManager.attachCard(context, loanId, card)
         return try {
-            val message = "شبكة الكامل - سلفة ${LoanManager.LOAN_AMOUNT} ريال - رقم الكرت👇\n$card"
+            val message = "شبكة الكامل - سلفة $amount ريال - رقم الكرت👇\n$card"
             val manager = SimRouting.smsManagerForSubscription(context, simResolution.subscriptionId)
             val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
                 action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId"
@@ -278,6 +287,7 @@ object QuickCardDispatcher {
                 putExtra("loan_phone", phone)
                 putExtra("loan_card", card)
                 putExtra("loan_sim", safeSim)
+                putExtra("loan_amount", amount)
             }
             val pending = PendingIntent.getBroadcast(
                 context,
@@ -286,9 +296,9 @@ object QuickCardDispatcher {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             manager.sendTextMessage(phone, null, message, pending, null)
-            DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone")
+            DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone")
         } catch (e: Exception) {
-            CardStore.returnCard(context, LoanManager.LOAN_AMOUNT, card, safeSim)
+            CardStore.returnCard(context, amount, card, safeSim)
             LoanManager.finishRequest(context, loanId, false)
             DispatchOutcome(false, "تعذر إرسال رسالة السلفة وأُعيد الكرت للمخزون: ${e.message.orEmpty()}")
         }
@@ -324,9 +334,8 @@ fun QuickSendCardBottomSheet(
     val categoryCounts = remember(categories, selectedSim) {
         categories.associateWith { CardStore.count(context, it, selectedSim) }
     }
-    var selectedCategory by remember(categories, initialCategory, asLoan) {
+    var selectedCategory by remember(categories, initialCategory) {
         val preferred = when {
-            asLoan && LoanManager.LOAN_AMOUNT in categories -> LoanManager.LOAN_AMOUNT
             initialCategory != null && initialCategory in categories -> initialCategory
             else -> categories.firstOrNull() ?: 100
         }
@@ -335,7 +344,12 @@ fun QuickSendCardBottomSheet(
 
     fun executeDispatch() {
         val outcome = if (asLoan) {
-            QuickCardDispatcher.dispatchSafeLoan(context, phoneText, selectedSim)
+            QuickCardDispatcher.dispatchSafeLoan(
+                context = context,
+                rawPhone = phoneText,
+                sim = selectedSim,
+                amount = selectedCategory
+            )
         } else {
             QuickCardDispatcher.enqueueSafeCardSale(
                 context = context,
@@ -471,6 +485,7 @@ fun QuickSendCardBottomSheet(
                     color = ext.cardBorder,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
                 )
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -649,7 +664,7 @@ fun QuickSendCardBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             rowCats.forEach { amount ->
-                                val active = (if (asLoan) LoanManager.LOAN_AMOUNT else selectedCategory) == amount
+                                val active = selectedCategory == amount
                                 val stock = categoryCounts[amount] ?: 0
                                 val shape = RoundedCornerShape(14.dp)
                                 Box(
@@ -679,7 +694,7 @@ fun QuickSendCardBottomSheet(
                                                     .border(1.dp, ext.cardBorder, shape)
                                             }
                                         )
-                                        .clickable(enabled = !asLoan || amount == LoanManager.LOAN_AMOUNT) {
+                                        .clickable {
                                             selectedCategory = amount
                                             statusMessage = null
                                         }
@@ -711,7 +726,7 @@ fun QuickSendCardBottomSheet(
                 }
             }
 
-            // Recessed Loan Toggle Row matching HTML
+            // Recessed Loan Toggle Row matching HTML (Owner exception: any card category allowed here)
             Recessed3D(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 18.dp,
@@ -719,7 +734,6 @@ fun QuickSendCardBottomSheet(
                 tag = "quick_send_loan_row",
                 onClick = {
                     asLoan = !asLoan
-                    if (asLoan) selectedCategory = LoanManager.LOAN_AMOUNT
                     statusMessage = null
                 }
             ) {
@@ -732,7 +746,6 @@ fun QuickSendCardBottomSheet(
                         checked = asLoan,
                         onCheckedChange = { checked ->
                             asLoan = checked
-                            if (checked) selectedCategory = LoanManager.LOAN_AMOUNT
                             statusMessage = null
                         },
                         colors = CheckboxDefaults.colors(
@@ -751,10 +764,10 @@ fun QuickSendCardBottomSheet(
                         )
                         if (asLoan) {
                             Text(
-                                text = "فئة السلفة المعتمدة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} • تخضع لقواعد سلفني",
+                                text = "استثناء يدوي: صرف فئة ${ArabicTextFormat.riyal(selectedCategory)} كسلفة (طلب المشترك يبقى ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} فقط)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AlkamelColors.BrandOrangeBright,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -782,7 +795,7 @@ fun QuickSendCardBottomSheet(
 
             // Primary 3D Orange-Red Submit CTA
             GradientButton3D(
-                text = if (asLoan) "تأكيد صرف السلفة الفوري" else "تأكيد الإرسال الفوري",
+                text = if (asLoan) "تأكيد صرف سلفة ${ArabicTextFormat.riyal(selectedCategory)}" else "تأكيد الإرسال الفوري",
                 icon = AlKamelIcons.Bolt,
                 variant = Button3DVariant.ORANGE_RED,
                 cornerRadius = 18.dp,

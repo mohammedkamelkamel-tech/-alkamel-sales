@@ -257,7 +257,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
         val activeLoans = LoanManager.activeLoans(ctx)
         val activeLoansCount = activeLoans.size
-        val activeLoansValue = activeLoansCount * LoanManager.LOAN_AMOUNT
+        val activeLoansValue = activeLoans.sumOf { it.amount }
         val rewardEnabled = RewardManager.isEnabled(ctx)
         val rewardRules = RewardManager.rules(ctx).count { it.enabled }
         val unavailableEnabled = UnavailableCardManager.isEnabled(ctx)

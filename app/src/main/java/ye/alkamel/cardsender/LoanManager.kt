@@ -8,7 +8,19 @@ import java.util.Locale
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-data class LoanRecord(val id:String, val phone:String, val card:String, val sim:Int, val time:String, val status:String, val settlementQueueId:String="")
+data class LoanRecord(
+    val id: String,
+    val phone: String,
+    val card: String,
+    val sim: Int,
+    val time: String,
+    val status: String,
+    val settlementQueueId: String = "",
+    val amount: Int = LoanManager.LOAN_AMOUNT,
+    val source: String = LoanManager.SOURCE_AUTO
+) {
+    val isManual: Boolean get() = source == LoanManager.SOURCE_MANUAL
+}
 
 data class LoanEligibility(val eligible:Boolean, val count:Int, val reason:String)
 
@@ -16,6 +28,8 @@ data class LoanEligibility(val eligible:Boolean, val count:Int, val reason:Strin
 object LoanManager {
     const val LOAN_AMOUNT = 100
     const val REQUIRED_PURCHASES = 10
+    const val SOURCE_AUTO = "AUTO"
+    const val SOURCE_MANUAL = "MANUAL"
     private val lock = ReentrantLock()
     private const val PREFS_NAME = StorageConstants.PREF_SALFNI_SETTINGS
     private const val KEY_SERVICE_ENABLED = "service_enabled"
@@ -40,12 +54,34 @@ object LoanManager {
     private fun read(context:Context):List<LoanRecord> {
         val f=file(context); if(!f.exists()) return emptyList()
         return f.readLines().mapNotNull { line ->
-            val p=line.split("|", limit=7); if(p.size<6) null else LoanRecord(p[0],p[1],p[2],p[3].toIntOrNull()?:1,p[4],p[5],p.getOrNull(6).orEmpty())
+            val p=line.split("|", limit=9)
+            if(p.size<6) null else {
+                val parsedAmount = p.getOrNull(7)?.toIntOrNull()?.takeIf { it > 0 } ?: LOAN_AMOUNT
+                val rawSource = p.getOrNull(8)?.trim()?.uppercase(Locale.US)
+                val parsedSource = when (rawSource) {
+                    SOURCE_MANUAL -> SOURCE_MANUAL
+                    SOURCE_AUTO -> SOURCE_AUTO
+                    else -> if (parsedAmount != LOAN_AMOUNT) SOURCE_MANUAL else SOURCE_AUTO
+                }
+                LoanRecord(
+                    id = p[0],
+                    phone = p[1],
+                    card = p[2],
+                    sim = p[3].toIntOrNull() ?: 1,
+                    time = p[4],
+                    status = p[5],
+                    settlementQueueId = p.getOrNull(6).orEmpty(),
+                    amount = parsedAmount,
+                    source = parsedSource
+                )
+            }
         }
     }
     private fun write(context:Context, rows:List<LoanRecord>) {
         val f=file(context); f.parentFile?.mkdirs(); val tmp=File(f.parentFile,"${f.name}.tmp")
-        tmp.writeText(rows.joinToString("\n") { listOf(it.id,it.phone,it.card,it.sim,it.time,it.status,it.settlementQueueId).joinToString("|") } + if(rows.isNotEmpty()) "\n" else "")
+        tmp.writeText(rows.joinToString("\n") {
+            listOf(it.id, it.phone, it.card, it.sim, it.time, it.status, it.settlementQueueId, it.amount, it.source).joinToString("|")
+        } + if(rows.isNotEmpty()) "\n" else "")
         if(!tmp.renameTo(f)) { f.writeText(tmp.readText()); tmp.delete() }
     }
     fun records(context:Context):List<LoanRecord> = lock.withLock { read(context).sortedByDescending { it.time } }
@@ -81,7 +117,25 @@ object LoanManager {
         if(rows.any { it.phone==normalized && it.status in listOf("ACTIVE","SETTLING","PENDING") }) return null
         val id="LN-${System.currentTimeMillis()}-${System.nanoTime().toString().takeLast(5)}"
         val time=SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())
-        write(context,rows+LoanRecord(id,normalized,"",if(sim==2)2 else 1,time,"PENDING")); id
+        write(context,rows+LoanRecord(id,normalized,"",if(sim==2)2 else 1,time,"PENDING","",LOAN_AMOUNT,SOURCE_AUTO)); id
+    }
+
+    /**
+     * Manual owner-only exception from «إرسال / بيع كرت سريع»:
+     * allows issuing a deferred loan for ANY chosen card denomination while still preventing
+     * concurrent duplicate loans for the same phone number. Subscriber SMS requests («سلفني»)
+     * MUST continue using [createPending] which strictly enforces [LOAN_AMOUNT] (100 riyal).
+     */
+    fun createManualPending(context: Context, phone: String, sim: Int, amount: Int): String? = lock.withLock {
+        if (amount <= 0) return null
+        val normalized = normalizePhone(phone)
+        if (normalized.length < 7) return null
+        val rows = read(context)
+        if (rows.any { it.phone == normalized && it.status in listOf("ACTIVE", "SETTLING", "PENDING") }) return null
+        val id = "LN-${System.currentTimeMillis()}-${System.nanoTime().toString().takeLast(5)}"
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        write(context, rows + LoanRecord(id, normalized, "", if (sim == 2) 2 else 1, time, "PENDING", "", amount, SOURCE_MANUAL))
+        id
     }
     fun attachCard(context:Context,id:String,card:String):Boolean = lock.withLock {
         val rows=read(context); if(rows.none { it.id==id && it.status=="PENDING" }) return false

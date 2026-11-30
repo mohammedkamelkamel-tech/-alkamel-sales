@@ -3,9 +3,12 @@ package ye.alkamel.cardsender
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -172,5 +175,157 @@ class ContactsAndNotificationsRobolectricTest {
         // Mark remaining notifications read via header action
         composeRule.onNodeWithTag("notifications_mark_all_read_btn").performClick()
         assertEquals(0, AppNotificationCenter.unreadCount(context))
+    }
+
+    @Test
+    fun `QuickSendCardBottomSheet allows selecting any denomination when loan toggle is checked`() {
+        CardStore.addCards(context, 100, "1001111", 1)
+        CardStore.addCards(context, 250, "2502222", 1)
+
+        composeRule.setContent {
+            AlKamelSalesTheme(darkTheme = true) {
+                QuickSendCardBottomSheet(
+                    initialSim = 1,
+                    initialCategory = 100,
+                    onDismiss = {},
+                    onDispatched = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Enable loan toggle, then pick category 250 (non-100 exception from Quick Send ONLY)
+        composeRule.onNodeWithTag("quick_send_loan_row")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_send_cat_250")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        val confirmNode = composeRule.onNodeWithTag("quick_send_confirm_btn")
+        val confirmTexts = confirmNode.fetchSemanticsNode().config.getOrElse(
+            androidx.compose.ui.semantics.SemanticsProperties.Text
+        ) { emptyList() }.map { it.text }
+        val loanTexts = composeRule.onNodeWithTag("quick_send_loan_row").fetchSemanticsNode().config.getOrElse(
+            androidx.compose.ui.semantics.SemanticsProperties.Text
+        ) { emptyList() }.map { it.text }
+
+        assertEquals(
+            "confirmTexts=$confirmTexts loanTexts=$loanTexts",
+            listOf("تأكيد صرف سلفة ${ye.alkamel.cardsender.ui.theme.ArabicTextFormat.riyal(250)}"),
+            confirmTexts
+        )
+        assertTrue(
+            "loanTexts=$loanTexts",
+            loanTexts.any {
+                it.contains("استثناء يدوي") &&
+                    it.contains(ye.alkamel.cardsender.ui.theme.ArabicTextFormat.riyal(250)) &&
+                    it.contains(ye.alkamel.cardsender.ui.theme.ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT))
+            }
+        )
+    }
+
+    @Test
+    fun `manual loan supports custom denominations while subscriber self-request stays strictly 100 riyal`() {
+        // Subscriber self-request without 10 purchases must still be rejected
+        assertEquals(null, LoanManager.createPending(context, "772072056", 1))
+
+        // Owner manual loan from Quick Send allows 250 riyal without requiring 10 purchases
+        val manualLoanId = LoanManager.createManualPending(context, "772072056", 1, 250)
+        assertTrue(!manualLoanId.isNullOrBlank())
+        // Duplicate active/pending loan for same phone is still blocked
+        assertEquals(null, LoanManager.createManualPending(context, "772072056", 1, 500))
+
+        LoanManager.attachCard(context, manualLoanId!!, "2509988")
+        LoanManager.finishRequest(context, manualLoanId, true)
+
+        val activeCustom = LoanManager.active(context, "772072056")
+        assertTrue(activeCustom != null)
+        assertEquals(250, activeCustom!!.amount)
+        assertTrue(activeCustom.isManual)
+
+        // Manual 100-riyal loan from Quick Send must STILL be marked manual (distinct from subscriber auto request)
+        val manual100Id = LoanManager.createManualPending(context, "773334455", 1, 100)!!
+        LoanManager.finishRequest(context, manual100Id, true)
+        val manual100 = LoanManager.active(context, "773334455")!!
+        assertEquals(100, manual100.amount)
+        assertTrue(manual100.isManual)
+
+        // Subscriber with 10 purchases using «سلفني» (createPending) strictly receives 100 riyal & SOURCE_AUTO
+        repeat(10) { SaleCounter.recordConfirmed(context, "775551122") }
+        val subscriberLoanId = LoanManager.createPending(context, "775551122", 1)
+        assertTrue(!subscriberLoanId.isNullOrBlank())
+        LoanManager.finishRequest(context, subscriberLoanId!!, true)
+        val subscriberLoan = LoanManager.active(context, "775551122")!!
+        assertEquals(LoanManager.LOAN_AMOUNT, subscriberLoan.amount)
+        assertFalse(subscriberLoan.isManual)
+
+        // Backward compatibility: legacy 7-column CSV defaults to 100 riyal AUTO; 8-column non-100 infers MANUAL
+        val ledgerFile = File(context.filesDir, StorageConstants.LOANS_LEDGER_FILE)
+        ledgerFile.appendText("LN-LEGACY|771112233|1007777|1|2026-01-01 10:00:00|ACTIVE|\n")
+        ledgerFile.appendText("LN-V8-CUSTOM|776667788|3004455|1|2026-01-01 10:05:00|ACTIVE||300\n")
+        val legacyAuto = LoanManager.active(context, "771112233")!!
+        assertEquals(100, legacyAuto.amount)
+        assertFalse(legacyAuto.isManual)
+        val legacyManual = LoanManager.active(context, "776667788")!!
+        assertEquals(300, legacyManual.amount)
+        assertTrue(legacyManual.isManual)
+    }
+
+    @Test
+    fun `LoansScreen displays actual denomination and distinguishes manual vs automatic loan badges`() {
+        // 1) Manual custom-denomination loan (250 riyal)
+        val manualId = LoanManager.createManualPending(context, "772072056", 1, 250)!!
+        LoanManager.attachCard(context, manualId, "2509911")
+        LoanManager.finishRequest(context, manualId, true)
+
+        // 2) Subscriber automatic loan (100 riyal)
+        repeat(10) { SaleCounter.recordConfirmed(context, "775551122") }
+        val autoId = LoanManager.createPending(context, "775551122", 2)!!
+        LoanManager.attachCard(context, autoId, "1008822")
+        LoanManager.finishRequest(context, autoId, true)
+
+        composeRule.setContent {
+            AlKamelSalesTheme(darkTheme = true) {
+                ye.alkamel.cardsender.ui.screens.LoansScreen(onBack = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun assertBadgeText(tag: String, expected: String) {
+            composeRule.onNode(
+                androidx.compose.ui.test.hasTestTag(tag) and
+                    androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText(expected))
+            ).assertExists()
+        }
+
+        assertBadgeText("loan_source_badge_$manualId", "سلفة يدوية")
+        assertBadgeText("loan_amount_badge_$manualId", "فئة ${ye.alkamel.cardsender.ui.theme.ArabicTextFormat.riyal(250)}")
+        assertBadgeText("loan_source_badge_$autoId", "سلفة تلقائية")
+        assertBadgeText("loan_amount_badge_$autoId", "فئة ${ye.alkamel.cardsender.ui.theme.ArabicTextFormat.riyal(100)}")
+    }
+
+    @Test
+    fun `LoanSmsSentReceiver returns failed custom denomination card to exact category stock`() {
+        val before250 = CardStore.count(context, 250, 1)
+        val before100 = CardStore.count(context, 100, 1)
+
+        val loanId = LoanManager.createManualPending(context, "772072056", 1, 250)!!
+        LoanManager.attachCard(context, loanId, "250887766")
+
+        // Default BroadcastReceiver resultCode is 0 (RESULT_CANCELED != Activity.RESULT_OK), simulating SMS send failure
+        val receiver = LoanSmsSentReceiver()
+        val intent = android.content.Intent(context, LoanSmsSentReceiver::class.java).apply {
+            putExtra("loan_id", loanId)
+            putExtra("loan_phone", "772072056")
+            putExtra("loan_card", "250887766")
+            putExtra("loan_sim", 1)
+            putExtra("loan_amount", 250)
+        }
+        receiver.onReceive(context, intent)
+
+        assertEquals(before250 + 1, CardStore.count(context, 250, 1))
+        assertEquals(before100, CardStore.count(context, 100, 1))
+        assertEquals(null, LoanManager.active(context, "772072056"))
     }
 }

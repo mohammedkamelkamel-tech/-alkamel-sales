@@ -158,8 +158,9 @@ class SmsReceiver : BroadcastReceiver() {
         // A low-value transfer for which this SIM has no matching denomination
         // or no card in stock receives one configurable notice per resolved mobile.
         val activeLoan = LoanManager.active(context, destination)
-        val expectedDeliveryAmount = if (activeLoan != null && amount >= LoanManager.LOAN_AMOUNT)
-            amount - LoanManager.LOAN_AMOUNT else amount
+        val activeLoanAmount = activeLoan?.amount?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+        val expectedDeliveryAmount = if (activeLoan != null && amount >= activeLoanAmount)
+            amount - activeLoanAmount else amount
         val stockAvailable = expectedDeliveryAmount == 0 ||
             (categories.contains(expectedDeliveryAmount) && CardStore.count(context, expectedDeliveryAmount, sim) > 0)
         // With an outstanding loan, always queue the transaction: the queue processor

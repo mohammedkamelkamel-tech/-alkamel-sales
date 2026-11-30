@@ -221,6 +221,7 @@ object AppNotificationCenter {
             val allLoans = LoanManager.records(context)
             var paidShown = 0
             allLoans.take(40).forEach { loan ->
+                val loanKind = if (loan.isManual) "سلفة يدوية" else "سلفة تلقائية"
                 when (loan.status) {
                     "ACTIVE", "SETTLING" -> {
                         val id = "loan_${loan.id}_${loan.status}"
@@ -229,13 +230,13 @@ object AppNotificationCenter {
                             AppNotificationItem(
                                 id = id,
                                 category = NotificationCategory.LOANS,
-                                title = if (isSettling) "سلفة قيد التحصيل" else "سلفة نشطة • ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)}",
+                                title = if (isSettling) "$loanKind قيد التحصيل • ${ArabicTextFormat.riyal(loan.amount)}" else "$loanKind نشطة • ${ArabicTextFormat.riyal(loan.amount)}",
                                 body = "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)} • بانتظار السداد",
                                 time = loan.time,
                                 isRead = id in readSet,
                                 isUrgent = true,
                                 target = NotificationTarget.LOANS,
-                                badgeLabel = if (isSettling) "قيد التحصيل" else "سلفة نشطة"
+                                badgeLabel = if (isSettling) "قيد التحصيل" else loanKind
                             )
                         )
                     }
@@ -245,7 +246,7 @@ object AppNotificationCenter {
                             AppNotificationItem(
                                 id = id,
                                 category = NotificationCategory.LOANS,
-                                title = "فشل إرسال سلفة • ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)}",
+                                title = "فشل إرسال $loanKind • ${ArabicTextFormat.riyal(loan.amount)}",
                                 body = "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)} • أُعيد الكرت للمخزون",
                                 time = loan.time,
                                 isRead = id in readSet,
@@ -263,7 +264,7 @@ object AppNotificationCenter {
                                 AppNotificationItem(
                                     id = id,
                                     category = NotificationCategory.LOANS,
-                                    title = "تم سداد سلفة • ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)}",
+                                    title = "تم سداد $loanKind • ${ArabicTextFormat.riyal(loan.amount)}",
                                     body = "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)}",
                                     time = loan.time,
                                     isRead = id in readSet,
