@@ -77,7 +77,22 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            val robolectricDir = layout.buildDirectory.dir("robolectric-deps").get().asFile
+            it.dependsOn("prepareRobolectricDependencies")
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", robolectricDir.absolutePath)
+        }
     }
+}
+
+val robolectricDeps by configurations.creating {
+    isTransitive = false
+}
+
+tasks.register<Copy>("prepareRobolectricDependencies") {
+    from(robolectricDeps)
+    into(layout.buildDirectory.dir("robolectric-deps"))
 }
 
 dependencies {
@@ -112,4 +127,5 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
+    robolectricDeps("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
