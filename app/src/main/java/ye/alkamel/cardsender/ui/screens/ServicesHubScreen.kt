@@ -2,21 +2,26 @@ package ye.alkamel.cardsender.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,9 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.BackgroundHelper
@@ -39,27 +48,27 @@ import ye.alkamel.cardsender.RewardManager
 import ye.alkamel.cardsender.SmsArchiveActivity
 import ye.alkamel.cardsender.StorageConstants
 import ye.alkamel.cardsender.UnavailableCardManager
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import ye.alkamel.cardsender.ui.components.AlKamelBadge
-import ye.alkamel.cardsender.ui.components.AlKamelHeroCard
-import ye.alkamel.cardsender.ui.components.BadgeTone
+import ye.alkamel.cardsender.ui.components.AlKamelBrandedHeader
 import ye.alkamel.cardsender.ui.components.FeatureActionCard
 import ye.alkamel.cardsender.ui.components.SectionHeader
+import ye.alkamel.cardsender.ui.components.Surface3D
+import ye.alkamel.cardsender.ui.components.ThemeModeSegmentedToggle
 import ye.alkamel.cardsender.ui.navigation.AppRoute
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
+import ye.alkamel.cardsender.ui.theme.AlkamelColors
+import ye.alkamel.cardsender.ui.theme.AlkamelDimens
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServicesHubScreen(
     onOpenDrawer: () -> Unit,
     onNavigateSubRoute: (AppRoute) -> Unit,
-    dataVersion: Int = 0
+    onDataChanged: () -> Unit = {},
+    dataVersion: Int = 0,
+    alertBadgeCount: Int = 0,
+    onOpenQuickSend: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ext = AlKamelTheme.colors
@@ -91,39 +100,17 @@ fun ServicesHubScreen(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        CenterAlignedTopAppBar(
-            navigationIcon = {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.testTag("services_drawer_button")
-                ) {
-                    Icon(AlKamelIcons.Menu, contentDescription = "القائمة الجانبية")
-                }
-            },
-            title = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.nav_services), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME} • $licenseText",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.amberGlow
-                    )
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = { refreshKey++ },
-                    modifier = Modifier.testTag("services_refresh_button")
-                ) {
-                    Icon(AlKamelIcons.Refresh, contentDescription = stringResource(R.string.action_refresh))
-                }
-            },
-            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                containerColor = Color.Transparent,
-                titleContentColor = MaterialTheme.colorScheme.onBackground,
-                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-                actionIconContentColor = MaterialTheme.colorScheme.onBackground
-            )
+        AlKamelBrandedHeader(
+            title = "الخدمات والإعدادات",
+            subtitle = "v${BuildConfig.VERSION_NAME} • $licenseText",
+            badgeCount = alertBadgeCount,
+            drawerTag = "services_drawer_button",
+            themeToggleTag = "services_theme_toggle_button",
+            notificationsTag = "services_notifications_button",
+            quickSendTag = "services_quick_send_button",
+            onOpenDrawer = onOpenDrawer,
+            onQuickSend = onOpenQuickSend,
+            onOpenNotifications = { onNavigateSubRoute(AppRoute.StockAlerts) }
         )
 
         LazyColumn(
@@ -131,14 +118,76 @@ fun ServicesHubScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(
-                horizontal = ye.alkamel.cardsender.ui.theme.AlkamelDimens.ScreenPadding,
+                horizontal = AlkamelDimens.ScreenPadding,
                 vertical = AlKamelSpacing.xs
             ),
-            verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.itemGap)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Compact Dark / Light Mode Segmented Toggle (keeps key service cards cleanly above the fold)
+            // Compact 3D Profile & License Card matching HTML Screen 5 (keeps Loans card cleanly visible above fold)
             item {
-                ye.alkamel.cardsender.ui.components.ThemeModeSegmentedToggle(
+                Surface3D(
+                    cornerRadius = 20.dp,
+                    enableTilt = true,
+                    maxTiltAngle = 9f,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .shadow(8.dp, CircleShape, ambientColor = AlkamelColors.BrandBlue.copy(alpha = 0.4f))
+                                .clip(CircleShape)
+                                .background(AlkamelColors.ProfileAvatar3DGradient),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "ك",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "الكامل مبيعات",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "الإصدار الاحترافي v${BuildConfig.VERSION_NAME} • $licenseText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = AlkamelColors.BrandOrangeBright.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, AlkamelColors.BrandOrangeBright.copy(alpha = 0.36f))
+                        ) {
+                            Text(
+                                text = "مفعّل",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AlkamelColors.BrandOrangeBright,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3D Dark / Light Mode Segmented Toggle
+            item {
+                ThemeModeSegmentedToggle(
                     modifier = Modifier.fillMaxWidth(),
                     tag = "services_theme_mode_toggle"
                 )
@@ -157,7 +206,7 @@ fun ServicesHubScreen(
                     },
                     icon = AlKamelIcons.Loans,
                     badgeText = if (totalWallets > 0) "${ArabicTextFormat.number(totalWallets)} محفظة" else "جديد",
-                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
+                    accentColor = AlkamelColors.BrandOrangeBright,
                     onClick = { onNavigateSubRoute(AppRoute.AutoWallets) },
                     tag = "services_auto_wallets_card"
                 )
@@ -168,13 +217,14 @@ fun ServicesHubScreen(
                     title = "سلفني والمتسلفون",
                     subtitle = if (loanEnabled) "صرف السلف مفعّل • التحصيل التلقائي نشط"
                     else "صرف السلف الجديدة متوقف • التحصيل مستمر",
-                    icon = AlKamelIcons.Loans,
+                    icon = AlKamelIcons.Collection,
                     badgeText = "${ArabicTextFormat.number(activeLoans)} نشطة",
-                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+                    accentColor = AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.Loans) },
                     tag = "services_loans_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "برنامج اجمع واربح",
@@ -182,11 +232,12 @@ fun ServicesHubScreen(
                     else "متوقف حالياً • ${ArabicTextFormat.number(rewardRules)} قاعدة محفوظة",
                     icon = AlKamelIcons.Rewards,
                     badgeText = if (rewardEnabled) "مفعّل" else "متوقف",
-                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrange,
+                    accentColor = AlkamelColors.BrandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.CollectAndWin) },
                     tag = "services_rewards_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "الكروت غير المتوفرة",
@@ -194,18 +245,19 @@ fun ServicesHubScreen(
                     else "إشعار عدم التوفر متوقف حالياً",
                     icon = AlKamelIcons.Unavailable,
                     badgeText = if (unavailableEnabled) "مفعّل" else "متوقف",
-                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
+                    accentColor = AlkamelColors.BrandRed,
                     onClick = { onNavigateSubRoute(AppRoute.UnavailableCards) },
                     tag = "services_unavailable_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "ربط الأرقام البديلة (Jaib)",
                     subtitle = "تحويل أرقام المحفظة تلقائياً لأرقام العملاء مع الملاحظات ونسخ الروابط",
                     icon = AlKamelIcons.AlternateNumbers,
                     badgeText = ArabicTextFormat.number(mappedCount),
-                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+                    accentColor = AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.AlternateNumbers) },
                     tag = "services_contacts_card"
                 )
@@ -218,35 +270,40 @@ fun ServicesHubScreen(
                     title = "إعدادات نصوص رسائل الكروت",
                     subtitle = "تخصيص قالب رسالة SIM 1 و SIM 2 بحد أقصى 44 حرفاً",
                     icon = AlKamelIcons.SmsTemplate,
+                    accentColor = AlkamelColors.BrandOrangeBright,
                     onClick = { onNavigateSubRoute(AppRoute.MessageSettings) },
                     tag = "services_messages_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "صيغ رسائل المحافظ المخصصة",
                     subtitle = "إدارة وحفظ صيغ المحافظ المخصصة على الجهاز",
                     icon = AlKamelIcons.CustomFormats,
-                    accentColor = ext.info,
+                    accentColor = AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.CustomWalletFormats) },
                     tag = "services_formats_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "تنبيهات انخفاض المخزون",
                     subtitle = "تحديد الحد الأدنى للتنبيه لكل فئة ولكل شريحة",
                     icon = AlKamelIcons.StockAlert,
-                    accentColor = ext.warning,
+                    accentColor = AlkamelColors.BrandRed,
                     onClick = { onNavigateSubRoute(AppRoute.StockAlerts) },
                     tag = "services_alerts_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "بادئات فئات الكروت",
                     subtitle = "حماية إضافة الكروت وفق بادئة كل فئة على SIM 1 و SIM 2",
                     icon = AlKamelIcons.Prefixes,
+                    accentColor = AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.CategoryPrefixes) },
                     tag = "services_prefixes_card"
                 )
@@ -260,21 +317,23 @@ fun ServicesHubScreen(
                     subtitle = if (!lastBackup.isNullOrBlank()) "آخر نسخة: ${ArabicTextFormat.ltr(lastBackup)}"
                     else "مسار مستقل + نسخ كل 12 ساعة + نسخ ربط الأرقام",
                     icon = AlKamelIcons.Backup,
-                    accentColor = ext.success,
+                    accentColor = AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.Backup) },
                     tag = "services_backup_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = stringResource(R.string.action_open_sms_archive),
-                    subtitle = "قاعدة بيانات مستقلة للقراءة والبحث والنسخ الاحتياطي",
+                    subtitle = "أرشيف أحدث 5 رسائل صادرة مطابقة لصيغة إرسال الكروت",
                     icon = AlKamelIcons.SmsArchive,
-                    accentColor = ext.info,
+                    accentColor = AlkamelColors.BrandOrangeBright,
                     onClick = { context.startActivity(Intent(context, SmsArchiveActivity::class.java)) },
                     tag = "services_sms_archive_card"
                 )
             }
+
             item {
                 FeatureActionCard(
                     title = "تحسين العمل في الخلفية",
@@ -282,17 +341,18 @@ fun ServicesHubScreen(
                     else "اضغط للاستثناء وضمان عمل الاستقبال الخلفي",
                     icon = AlKamelIcons.Battery,
                     badgeText = if (bgEnabled) "مفعّل" else "مطلوب",
-                    accentColor = if (bgEnabled) ext.success else ext.warning,
+                    accentColor = if (bgEnabled) ext.success else AlkamelColors.BrandOrangeBright,
                     onClick = { BackgroundHelper.openBatteryOptimizationSettings(context) },
                     tag = "services_battery_card"
                 )
             }
+
             item {
                 FeatureActionCard(
-                    title = "معاينة نظام التصميم والهوية البصرية",
-                    subtitle = "الألوان والخطوط والمكونات والوضع الداكن والفاتح",
+                    title = "معاينة نظام التصميم 3D والهوية",
+                    subtitle = "الألوان الثلاثية والبطاقات ثلاثية الأبعاد والوضع الداكن والفاتح",
                     icon = AlKamelIcons.DesignSystem,
-                    accentColor = ext.gold,
+                    accentColor = AlkamelColors.BrandRed,
                     onClick = { onNavigateSubRoute(AppRoute.DesignSystemPreview) },
                     tag = "services_design_system_card"
                 )

@@ -39,12 +39,16 @@ data class AlKamelExtendedColors(
     val sim2: Color,
     val sim2Container: Color,
     val surfaceSubtle: Color,
+    val surfaceElevated: Color,
+    val recessedSurface: Color,
+    val bevelTop: Color,
+    val bevelBottom: Color,
     val cardBorder: Color,
     val cardBorderStrong: Color,
     val textMuted: Color,
     val heroStart: Color,
     val heroEnd: Color,
-    // Tri-Color Bento & Surface Tokens
+    // Tri-Color 3D Bento & Surface Tokens
     val canvasTop: Color,
     val canvasMid: Color,
     val canvasBottom: Color,
@@ -78,20 +82,24 @@ private val LightExtendedColors = AlKamelExtendedColors(
     sim2 = Sim2AccentLight,
     sim2Container = Sim2BgLight,
     surfaceSubtle = AlkamelColors.LightSurfaceElevated,
+    surfaceElevated = AlkamelColors.LightSurfaceElevated,
+    recessedSurface = AlkamelColors.LightRecessed,
+    bevelTop = AlkamelColors.LightBevelTop,
+    bevelBottom = AlkamelColors.LightBevelBottom,
     cardBorder = AlkamelColors.LightBorder,
     cardBorderStrong = LightOutlineStrong,
-    textMuted = LightOnSurfaceMuted,
+    textMuted = AlkamelColors.LightTextSecondary,
     heroStart = Color(0xFF172554),
     heroEnd = AlkamelColors.BrandBlue,
     canvasTop = AlkamelColors.LightBackground,
     canvasMid = AlkamelColors.LightBackground,
     canvasBottom = Color(0xFFEDF1F7),
-    dockSurface = AlkamelColors.LightSurface,
+    dockSurface = AlkamelColors.LightDockBg,
     amberStart = AlkamelColors.BrandOrangeBright,
     amberEnd = AlkamelColors.BrandOrange,
     amberGlow = AlkamelColors.BrandOrange,
-    brandBlue = AlkamelColors.BrandBlue,
-    brandOrange = AlkamelColors.BrandOrange,
+    brandBlue = AlkamelColors.BrandBlueBright,
+    brandOrange = AlkamelColors.BrandOrangeBright,
     brandRed = AlkamelColors.BrandRed,
     isDark = false
 )
@@ -116,15 +124,19 @@ private val DarkExtendedColors = AlKamelExtendedColors(
     sim2 = Sim2AccentDark,
     sim2Container = Sim2BgDark,
     surfaceSubtle = DarkSurfaceSubtle,
+    surfaceElevated = AlkamelColors.DarkSurfaceElevated,
+    recessedSurface = AlkamelColors.DarkRecessed,
+    bevelTop = AlkamelColors.DarkBevelTop,
+    bevelBottom = AlkamelColors.DarkBevelBottom,
     cardBorder = AlkamelColors.DarkBorder,
     cardBorderStrong = DarkOutlineStrong,
-    textMuted = DarkOnSurfaceMuted,
+    textMuted = AlkamelColors.DarkTextSecondary,
     heroStart = Color(0xFF172554),
     heroEnd = AlkamelColors.BrandBlue,
     canvasTop = AlkamelColors.DarkBackground,
     canvasMid = MidnightCanvasMid,
     canvasBottom = MidnightCanvasBottom,
-    dockSurface = AlkamelColors.DarkSurface,
+    dockSurface = AlkamelColors.DarkDockBg,
     amberStart = AlkamelColors.BrandOrangeBright,
     amberEnd = AlkamelColors.BrandOrange,
     amberGlow = AmberGoldGlow,
@@ -164,11 +176,11 @@ private val AlkamelDarkColorScheme: ColorScheme = darkColorScheme(
 )
 
 private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
-    primary = AlkamelColors.BrandBlue,
+    primary = AlkamelColors.BrandBlueBright,
     onPrimary = Color.White,
     primaryContainer = AlkamelColors.BrandBlueSoft,
     onPrimaryContainer = AlkamelColors.BrandBlue,
-    secondary = AlkamelColors.BrandOrange,
+    secondary = AlkamelColors.BrandOrangeBright,
     onSecondary = Color.White,
     secondaryContainer = AlkamelColors.BrandOrangeSoft,
     onSecondaryContainer = AlkamelColors.BrandOrange,
@@ -189,10 +201,6 @@ private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
     errorContainer = AlkamelColors.BrandRedSoft,
     onErrorContainer = AlkamelColors.BrandRedDark
 )
-
-// ============================================================================
-// Reference Bento Card & Action Helpers
-// ============================================================================
 
 @Composable
 fun bentoCardColors(
@@ -223,7 +231,7 @@ fun bentoCardBorder(
 }
 
 @Composable
-fun primaryActionButtonColors(accentColor: Color = AlkamelColors.BrandBlue): ButtonColors {
+fun primaryActionButtonColors(accentColor: Color = AlkamelColors.BrandBlueBright): ButtonColors {
     return ButtonDefaults.buttonColors(
         containerColor = accentColor,
         contentColor = Color.White
@@ -231,7 +239,7 @@ fun primaryActionButtonColors(accentColor: Color = AlkamelColors.BrandBlue): But
 }
 
 /**
- * «الكامل-مبيعات» Tri-Color (Red / Blue / Orange) + Bento Grid Theme.
+ * «الكامل-مبيعات» 3D Tri-Color (Crimson Red / Royal Blue / Vibrant Orange) + Bento Theme.
  * Defaults to Dark Mode (#090D16) with complete Light Mode (#F4F6FA) support and RTL enforcement.
  */
 @Composable
@@ -263,7 +271,6 @@ fun AlKamelSalesTheme(
     }
 }
 
-/** Reference alias matching `AlkamelSalesTheme`. */
 @Composable
 fun AlkamelSalesTheme(
     darkTheme: Boolean = true,

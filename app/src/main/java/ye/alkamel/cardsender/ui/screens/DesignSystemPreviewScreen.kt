@@ -142,18 +142,18 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                             ) {
                                 Column {
                                     Text(
-                                        text = "الكامل-مبيعات",
+                                        text = "الكامل مبيعات",
                                         style = MaterialTheme.typography.headlineMedium,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "الهوية الثلاثية • أحمر قرمزي + أزرق ملكي + برتقالي حيوي • Bento Grid",
+                                        text = "الهوية الثلاثية 3D • أحمر قرمزي + برتقالي حيوي + أزرق ملكي",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.88f)
                                     )
                                 }
                                 AlKamelBadge(
-                                    label = "Bento Pro",
+                                    label = "3D Pro",
                                     tone = BadgeTone.GOLD,
                                     showDot = true
                                 )
@@ -168,13 +168,13 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                     }
 
                     // 2. Color System
-                    item { SectionHeader(title = "1. نظام الألوان الثلاثي المعتمد") }
+                    item { SectionHeader(title = "1. نظام الألوان الثلاثي 3D المعتمد") }
                     item {
                         AlKamelCard {
                             val swatches = listOf(
-                                "الأزرق الملكي (بيي يو)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
-                                "البرتقالي الحيوي (جوالي)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
-                                "الأحمر القرمزي (ون كاش)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
+                                "البرتقالي الحيوي (ون كاش)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
+                                "الأزرق الملكي (جوالي)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+                                "الأحمر القرمزي (جيب)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
                                 "النجاح" to ext.success,
                                 "التحذير" to ext.warning,
                                 "الخطر" to ext.danger,

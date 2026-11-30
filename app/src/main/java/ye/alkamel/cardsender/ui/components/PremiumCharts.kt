@@ -1,19 +1,18 @@
 package ye.alkamel.cardsender.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,24 +29,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
+import androidx.compose.ui.unit.sp
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.AlkamelColors
 import ye.alkamel.cardsender.ui.theme.AlkamelDimens
-import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
 import ye.alkamel.cardsender.ui.theme.pressScale
 
 /**
@@ -61,7 +56,7 @@ data class DailySalesPoint(
 )
 
 /**
- * Full-screen Bento Canvas: crisp #090D16 with subtle Tri-Color radial ambience in Dark Mode
+ * Full-screen 3D Bento Canvas: crisp #090D16 with subtle Tri-Color radial ambience in Dark Mode
  * and clean #F4F6FA neutral surface in Light Mode.
  */
 @Composable
@@ -119,7 +114,74 @@ fun PremiumScreenBackground(
 }
 
 /**
- * Bento Quick-Access Metric Tile (18.dp corners, 1.dp border, Tri-Color icon badge & live value).
+ * Compact Vertical 3D Bento Shortcut Tile for the 4-column Home Grid matching the HTML reference
+ * (`tilt-3d surface-3d rounded-2xl p-2.5 flex-col items-center`).
+ */
+@Composable
+fun BentoVerticalShortcut3D(
+    title: String,
+    badge: String,
+    icon: ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeColor: Color = accentColor,
+    tag: String = ""
+) {
+    val ext = AlKamelTheme.colors
+    Surface3D(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        enableTilt = true,
+        maxTiltAngle = 14f,
+        elevation = 8.dp,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+        onClick = onClick,
+        tag = tag
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = if (ext.isDark) 0.18f else 0.13f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accentColor,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                fontWeight = FontWeight.Black,
+                color = badgeColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * 3D Bento Quick-Access Metric Tile (used in 2-column grids across Sales, Operations, Dashboard).
  */
 @Composable
 fun BentoQuickShortcutTile(
@@ -133,35 +195,19 @@ fun BentoQuickShortcutTile(
     onClick: (() -> Unit)? = null
 ) {
     val ext = AlKamelTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
-
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .pressScale(interactionSource)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(),
-                            onClick = onClick
-                        )
-                } else Modifier
-            )
-            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (ext.isDark) ext.cardBorder else accentColor.copy(alpha = 0.20f)
-        )
+    Surface3D(
+        modifier = modifier,
+        cornerRadius = AlkamelDimens.CardCornerMedium,
+        accentBorderColor = if (ext.isDark) null else accentColor.copy(alpha = 0.25f),
+        enableTilt = true,
+        maxTiltAngle = 10f,
+        elevation = 8.dp,
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick,
+        tag = tag
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -186,7 +232,7 @@ fun BentoQuickShortcutTile(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -196,7 +242,7 @@ fun BentoQuickShortcutTile(
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -205,7 +251,7 @@ fun BentoQuickShortcutTile(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = accentColor,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -214,10 +260,10 @@ fun BentoQuickShortcutTile(
 }
 
 /**
- * Bento Wallet Card color-coded by wallet identity:
- * - ون كاش (OneCash) -> Crimson Red
- * - جوالي (Jawali) -> Vibrant Orange
- * - بيي يو (PayU/YOU) -> Royal Blue
+ * 3D Bento Wallet Card color-coded to exact HTML reference identity:
+ * - ون كاش (OneCash) -> Vibrant Orange
+ * - جوالي (Jawali)  -> Royal Blue
+ * - جيب (Jaib)      -> Crimson Red
  */
 @Composable
 fun BentoWalletCard(
@@ -231,34 +277,35 @@ fun BentoWalletCard(
     modifier: Modifier = Modifier,
     tag: String = ""
 ) {
-    val ext = AlKamelTheme.colors
     val accent = AlkamelColors.walletAccent(name, fallbackIndex)
     val gradient = AlkamelColors.walletGradient(name, fallbackIndex)
+    val shape = RoundedCornerShape(22.dp)
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
 
-    Surface(
+    Box(
         modifier = modifier
-            .width(184.dp)
-            .clip(shape)
+            .width(196.dp)
+            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
+            .tilt3D(maxAngleDeg = 11f, enabled = true)
             .pressScale(interactionSource)
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                ambientColor = accent.copy(alpha = 0.42f),
+                spotColor = accent.copy(alpha = 0.45f)
+            )
+            .clip(shape)
+            .background(gradient)
+            .border(1.dp, Color.White.copy(alpha = 0.24f), shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(),
+                indication = ripple(color = Color.White),
                 onClick = onClick
             )
-            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = accent.copy(alpha = if (ext.isDark) 0.42f else 0.28f)
-        )
+            .padding(14.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -266,70 +313,51 @@ fun BentoWalletCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(gradient),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = name.trim().take(2).ifBlank { "م" },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (enabled) ext.success else ext.danger)
-                    )
-                    Text(
-                        text = if (enabled) "متصل" else "متوقف",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (enabled) ext.success else ext.danger
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = name,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Surface(
+                    shape = RoundedCornerShape(AlkamelDimens.PillCorner),
+                    color = Color.Black.copy(alpha = 0.26f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                ) {
+                    Text(
+                        text = if (enabled) "نشطة" else "متوقفة",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Text(
+                text = balanceText,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
                 Text(
                     text = senderAddress.ifBlank { "$subscribersCount مشترك" },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color.White.copy(alpha = 0.90f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = accent.copy(alpha = if (ext.isDark) 0.16f else 0.10f)
-            ) {
-                Text(
-                    text = balanceText,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }
@@ -337,7 +365,7 @@ fun BentoWalletCard(
 }
 
 /**
- * Harmonized Tri-Color Gradient KPI Card kept for screens using high-impact metric tiles.
+ * Harmonized 3D Gradient KPI Card kept for screens using high-impact metric tiles.
  */
 @Composable
 fun JewelledKpiCard(
@@ -356,6 +384,7 @@ fun JewelledKpiCard(
     val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
     Surface(
         modifier = modifier
+            .tilt3D(maxAngleDeg = 10f, enabled = true)
             .clip(shape)
             .then(
                 if (onClick != null) {
@@ -385,20 +414,6 @@ fun JewelledKpiCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Brush.linearGradient(colors = listOf(startColor, endColor)))
-                .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accentGlow.copy(alpha = 0.24f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.15f, size.height * 0.18f),
-                            radius = size.maxDimension * 0.7f
-                        ),
-                        radius = size.maxDimension * 0.7f,
-                        center = Offset(size.width * 0.15f, size.height * 0.18f)
-                    )
-                }
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -434,7 +449,7 @@ fun JewelledKpiCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -442,7 +457,7 @@ fun JewelledKpiCard(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.80f),
+                color = Color.White.copy(alpha = 0.82f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -451,176 +466,25 @@ fun JewelledKpiCard(
 }
 
 /**
- * Tri-Color Adaptive 7-Day Sales Line & Area Chart built natively in Compose Canvas.
- * Uses Vibrant Orange trend line with smooth contrast in both Dark Mode and Light Mode.
+ * Legacy-compatible alias delegating directly to the new interactive Cubic Bezier Tri-Color Chart.
  */
 @Composable
 fun PremiumSalesLineChart(
     points: List<DailySalesPoint>,
     modifier: Modifier = Modifier,
-    heightDp: Int = 148
+    heightDp: Int = 136,
+    onPointSelected: ((DailySalesPoint) -> Unit)? = null
 ) {
-    val ext = AlKamelTheme.colors
-    val safePoints = if (points.isEmpty()) {
-        listOf(DailySalesPoint("", "اليوم", 0, 0))
-    } else {
-        points
-    }
-    val maxVal = remember(safePoints) {
-        (safePoints.maxOfOrNull { it.totalValue } ?: 0).coerceAtLeast(1)
-    }
-    val hasAnySales = remember(safePoints) {
-        safePoints.any { it.totalValue > 0 }
-    }
-    val gridColor = ext.cardBorder.copy(alpha = if (ext.isDark) 0.70f else 0.95f)
-    val labelMuted = ext.textMuted
-    val lineStart = AlkamelColors.BrandOrange
-    val lineEnd = AlkamelColors.BrandOrangeBright
-    val nodeCenterColor = if (ext.isDark) Color.White else AlkamelColors.LightSurface
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(heightDp.dp)
-        ) {
-            val leftPad = 14.dp.toPx()
-            val rightPad = 14.dp.toPx()
-            val topPad = 16.dp.toPx()
-            val bottomPad = 12.dp.toPx()
-            val chartWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-            val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-
-            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-            for (i in 0..3) {
-                val y = topPad + (chartHeight / 3f) * i
-                drawLine(
-                    color = gridColor,
-                    start = Offset(leftPad, y),
-                    end = Offset(size.width - rightPad, y),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = if (i == 3) null else dashEffect
-                )
-            }
-
-            val stepX = if (safePoints.size > 1) chartWidth / (safePoints.size - 1) else 0f
-            val coords = safePoints.mapIndexed { idx, pt ->
-                val x = if (safePoints.size > 1) leftPad + stepX * idx else leftPad + chartWidth / 2f
-                val normalized = if (hasAnySales) {
-                    (pt.totalValue.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0.06f
-                }
-                val y = topPad + chartHeight * (1f - normalized * 0.90f)
-                Offset(x, y)
-            }
-
-            if (coords.size >= 2) {
-                val areaPath = Path().apply {
-                    moveTo(coords.first().x, topPad + chartHeight)
-                    lineTo(coords.first().x, coords.first().y)
-                    for (i in 1 until coords.size) {
-                        lineTo(coords[i].x, coords[i].y)
-                    }
-                    lineTo(coords.last().x, topPad + chartHeight)
-                    close()
-                }
-                drawPath(
-                    path = areaPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            lineEnd.copy(alpha = if (hasAnySales) 0.34f else 0.12f),
-                            lineStart.copy(alpha = 0.06f),
-                            Color.Transparent
-                        ),
-                        startY = topPad,
-                        endY = topPad + chartHeight
-                    )
-                )
-
-                val linePath = Path().apply {
-                    moveTo(coords.first().x, coords.first().y)
-                    for (i in 1 until coords.size) {
-                        lineTo(coords[i].x, coords[i].y)
-                    }
-                }
-
-                drawPath(
-                    path = linePath,
-                    color = lineEnd.copy(alpha = 0.24f),
-                    style = Stroke(
-                        width = 8.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
-
-                drawPath(
-                    path = linePath,
-                    brush = Brush.horizontalGradient(
-                        listOf(AlkamelColors.BrandRed, lineStart, lineEnd)
-                    ),
-                    style = Stroke(
-                        width = 2.8.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
-            }
-
-            coords.forEach { pt ->
-                drawCircle(
-                    color = lineEnd.copy(alpha = 0.26f),
-                    radius = 7.dp.toPx(),
-                    center = pt
-                )
-                drawCircle(
-                    color = lineStart,
-                    radius = 4.2.dp.toPx(),
-                    center = pt
-                )
-                drawCircle(
-                    color = nodeCenterColor,
-                    radius = 2.dp.toPx(),
-                    center = pt
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            safePoints.forEach { pt ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = pt.dayLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = labelMuted,
-                        maxLines = 1
-                    )
-                    if (pt.salesCount > 0) {
-                        Text(
-                            text = ArabicTextFormat.number(pt.salesCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.brandOrange,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
+    CurvedSalesBezierChart(
+        points = points,
+        modifier = modifier,
+        heightDp = heightDp.dp,
+        onPointSelected = onPointSelected
+    )
 }
 
 /**
- * Compact quick-shortcut Bento tile with tinted circular icon badge.
+ * Compact quick-shortcut 3D tile with tinted circular icon badge.
  */
 @Composable
 fun PremiumQuickTile(
@@ -633,26 +497,18 @@ fun PremiumQuickTile(
     tag: String = ""
 ) {
     val ext = AlKamelTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .pressScale(interactionSource)
-            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(),
-                onClick = onClick
-            ),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, ext.cardBorder)
+    Surface3D(
+        modifier = modifier,
+        cornerRadius = AlkamelDimens.CardCornerMedium,
+        enableTilt = true,
+        maxTiltAngle = 12f,
+        elevation = 7.dp,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+        onClick = onClick,
+        tag = tag
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -674,7 +530,7 @@ fun PremiumQuickTile(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -683,6 +539,7 @@ fun PremiumQuickTile(
                     text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = accentColor,
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

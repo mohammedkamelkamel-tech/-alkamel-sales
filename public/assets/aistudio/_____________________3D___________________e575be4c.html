@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>معاينة الكامل مبيعات 3D</title>
+  <!-- خطوط Cairo و IBM Plex Sans Arabic لدعم العربية والأرقام بوضوح -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- أيقونات Lucide -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    :root {
+      /* لوحة الألوان المعتمدة: الأحمر القرمزي، الأزرق الملكي، البرتقالي الحيوي */
+      --crimson: #E11D48;
+      --crimson-dark: #9F1239;
+      --crimson-soft: rgba(225, 29, 72, 0.16);
+
+      --royal: #1D4ED8;
+      --royal-bright: #2563EB;
+      --royal-soft: rgba(37, 99, 235, 0.18);
+
+      --orange: #EA580C;
+      --orange-bright: #F97316;
+      --orange-soft: rgba(249, 115, 22, 0.18);
+
+      /* الوضع الداكن الافتراضي */
+      --stage-bg: #040710;
+      --phone-bg: #090D16;
+      --card-bg: #111827;
+      --card-elevated: #1E293B;
+      --recessed-bg: #0B1120;
+      --border-line: #283548;
+      --text-main: #F8FAFC;
+      --text-muted: #94A3B8;
+      --dock-bg: rgba(17, 24, 39, 0.94);
+      --bevel-top: rgba(255, 255, 255, 0.13);
+      --bevel-bottom: rgba(0, 0, 0, 0.68);
+    }
+
+    [data-theme="light"] {
+      --stage-bg: #DCE3EE;
+      --phone-bg: #F4F6FA;
+      --card-bg: #FFFFFF;
+      --card-elevated: #F8FAFC;
+      --recessed-bg: #E2E8F0;
+      --border-line: #CBD5E1;
+      --text-main: #0F172A;
+      --text-muted: #475569;
+      --dock-bg: rgba(255, 255, 255, 0.96);
+      --bevel-top: rgba(255, 255, 255, 0.95);
+      --bevel-bottom: rgba(15, 23, 42, 0.14);
+    }
+
+    * {
+      font-family: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    h1, h2, h3, .font-cairo {
+      font-family: 'Cairo', sans-serif;
+    }
+
+    /* عزل اتجاه الأرقام والرموز الإنجليزية (مثل SIM 1 و SIM 2) لمنع انعكاس النقاط */
+    .ltr-iso {
+      direction: ltr;
+      unicode-bidi: isolate;
+      display: inline-block;
+    }
+
+    body {
+      background-color: var(--stage-bg);
+      color: var(--text-main);
+      transition: background-color 0.35s ease, color 0.35s ease;
+    }
+
+    .phone-chassis {
+      background-color: var(--phone-bg);
+      transition: background-color 0.35s ease;
+    }
+
+    /* بطاقة 3D بارزة بحواف مشطوفة وظلال متعددة */
+    .surface-3d {
+      background: linear-gradient(165deg, var(--card-elevated) 0%, var(--card-bg) 100%);
+      border: 1px solid var(--border-line);
+      box-shadow:
+        0 10px 22px -6px var(--bevel-bottom),
+        inset 0 1px 0 0 var(--bevel-top),
+        inset 0 -2px 4px 0 rgba(0, 0, 0, 0.22);
+      transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    /* شريط داخلي غائر */
+    .recessed-3d {
+      background-color: var(--recessed-bg);
+      box-shadow:
+        inset 0 3px 8px rgba(0, 0, 0, 0.55),
+        0 1px 0 rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .text-muted-ui {
+      color: var(--text-muted);
+    }
+
+    /* حاوية المنظور ثلاثي الأبعاد */
+    .stage-3d {
+      perspective: 1000px;
+    }
+
+    /* بطاقة 3D التفاعلية مع بريق الإضاءة الديناميكي */
+    .tilt-3d {
+      position: relative;
+      transform-style: preserve-3d;
+      will-change: transform;
+      transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease;
+    }
+
+    .tilt-3d.tilting-active {
+      transition: transform 0.05s linear;
+    }
+
+    .tilt-3d::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      background: radial-gradient(
+        circle at var(--glare-x, 50%) var(--glare-y, 50%),
+        rgba(255, 255, 255, 0.28) 0%,
+        rgba(255, 255, 255, 0.07) 36%,
+        transparent 72%
+      );
+      opacity: var(--glare-op, 0);
+      transition: opacity 0.25s ease;
+      z-index: 10;
+    }
+
+    /* بطاقة البطل الرئيسية بتدرج أحمر-برتقالي-أزرق وتوهج ثلاثي الألوان */
+    .hero-card-3d {
+      background:
+        radial-gradient(circle at 85% 15%, rgba(255, 255, 255, 0.18), transparent 45%),
+        linear-gradient(135deg, #E11D48 0%, #EA580C 48%, #1D4ED8 100%);
+      border-radius: 26px;
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      box-shadow:
+        0 20px 40px -10px rgba(225, 29, 72, 0.42),
+        0 16px 34px -10px rgba(29, 78, 216, 0.44),
+        inset 0 1.5px 1px rgba(255, 255, 255, 0.45),
+        inset 0 -3px 6px rgba(0, 0, 0, 0.32);
+      color: #FFFFFF;
+    }
+
+    /* أزرار 3D مجسمة عالية التباين */
+    .btn-3d-orange-red {
+      background: linear-gradient(145deg, #F97316 0%, #E11D48 100%);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow:
+        0 8px 18px -4px rgba(225, 29, 72, 0.48),
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.38),
+        inset 0 -2px 4px rgba(0, 0, 0, 0.28);
+    }
+
+    .btn-3d-royal-blue {
+      background: linear-gradient(145deg, #2563EB 0%, #1D4ED8 100%);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow:
+        0 8px 18px -4px rgba(29, 78, 216, 0.52),
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.38),
+        inset 0 -2px 4px rgba(0, 0, 0, 0.28);
+    }
+
+    /* شريط التنقل السفلي العائم 3D */
+    .floating-pill-3d {
+      background-color: var(--dock-bg);
+      border: 1px solid var(--border-line);
+      backdrop-filter: blur(18px);
+      box-shadow:
+        0 14px 32px -6px rgba(0, 0, 0, 0.65),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    .screen-enter {
+      animation: screenSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes screenSlide {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-2 sm:p-5">
+
+  <!-- 1. الشريط العلوي الخارجي للتبديل بين الوضع الداكن والوضع النهاري -->
+  <div class="w-full max-w-[396px] mb-3 px-3 py-2 rounded-full surface-3d flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2 pr-1">
+      <span class="w-2.5 h-2.5 rounded-full" style="background: linear-gradient(135deg, #E11D48, #F97316, #2563EB);"></span>
+      <span class="text-xs font-black">معاينة الكامل مبيعات <span class="ltr-iso">3D</span></span>
+    </div>
+
+    <div class="flex items-center gap-1 p-0.5 rounded-full recessed-3d">
+      <button onclick="setTheme('dark')" id="outerDarkBtn" class="px-3 py-1 rounded-full text-[11px] font-extrabold btn-3d-royal-blue transition cursor-pointer flex items-center gap-1">
+        <i data-lucide="moon" class="w-3 h-3"></i>
+        <span>الوضع الداكن</span>
+      </button>
+      <button onclick="setTheme('light')" id="outerLightBtn" class="px-3 py-1 rounded-full text-[11px] font-bold text-muted-ui transition cursor-pointer flex items-center gap-1">
+        <i data-lucide="sun" class="w-3 h-3"></i>
+        <span>الوضع النهاري</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- إطار الهاتف الذكي الواقعي -->
+  <div class="phone-chassis relative w-full max-w-[396px] h-[820px] max-h-[89vh] rounded-[46px] border-[8px] border-slate-800 shadow-[0_32px_95px_-15px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
+
+    <!-- شريط حالة الهاتف (Status Bar) -->
+    <div class="px-6 pt-3 pb-1.5 flex items-center justify-between text-[11px] font-bold select-none z-20">
+      <span class="ltr-iso">10:24</span>
+      <div class="w-24 h-5 bg-black rounded-full flex items-center justify-end px-2.5 border border-slate-800">
+        <div class="w-2 h-2 rounded-full bg-blue-950 border border-blue-500/50"></div>
+      </div>
+      <div class="flex items-center gap-1.5" dir="ltr">
+        <i data-lucide="signal" class="w-3.5 h-3.5"></i>
+        <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+        <i data-lucide="battery-full" class="w-4 h-4 text-orange-500"></i>
+      </div>
+    </div>
+
+    <!-- 2. الترويسة الداخلية للهاتف (Top Header) -->
+    <header class="px-4 py-2.5 flex items-center justify-between border-b z-10" style="border-color: var(--border-line);">
+      <!-- اليمين: أيقونة التطبيق الدائرية بإطار ثلاثي الألوان + العنوان والتحية -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-11 h-11 rounded-full p-[2px] shrink-0 shadow-lg" style="background: linear-gradient(135deg, #E11D48, #F97316, #2563EB);">
+          <div class="w-full h-full rounded-full surface-3d flex items-center justify-center">
+            <i data-lucide="shopping-cart" class="w-5 h-5 text-orange-500"></i>
+          </div>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm font-black leading-tight truncate">الكامل مبيعات</h1>
+          <p class="text-[11px] text-muted-ui font-semibold truncate">مرحباً بك، محمد كامل</p>
+        </div>
+      </div>
+
+      <!-- اليسار: زر إرسال سريع البرتقالي-الأحمر + جرس الإشعارات بالشارة الحمراء 3 -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="openSendModal(false)" class="px-3 py-2 rounded-2xl btn-3d-orange-red text-[11px] font-extrabold flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition cursor-pointer">
+          <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+          <span>إرسال سريع</span>
+        </button>
+
+        <button onclick="showToast('لديك 3 إشعارات حوالات واردة جاهزة للمطابقة')" class="relative w-10 h-10 rounded-2xl surface-3d flex items-center justify-center hover:brightness-110 transition cursor-pointer">
+          <i data-lucide="bell" class="w-4 h-4"></i>
+          <span class="absolute -top-1 -right-1 w-4 h-4 rounded-full text-white text-[9px] font-black flex items-center justify-center ltr-iso shadow" style="background-color: var(--crimson);">3</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 3. منطقة المحتوى الرئيسية للشاشات الخمس -->
+    <main class="flex-1 overflow-y-auto no-scrollbar px-4 pt-3 pb-28 space-y-4">
+
+      <!-- ==================== شاشة 1: الرئيسية ('الرئيسية') ==================== -->
+      <section id="screen-home" class="space-y-4 screen-enter stage-3d">
+
+        <!-- بطاقة Hero ثلاثية الأبعاد التفاعلية -->
+        <div class="tilt-3d hero-card-3d p-4 select-none cursor-grab active:cursor-grabbing" data-tilt="12">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-extrabold text-white/95">إجمالي مبيعات اليوم</span>
+            <span class="inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-black/25 border border-white/20 text-white ltr-iso">
+              +12.5% ↗
+            </span>
+          </div>
+
+          <div class="flex items-baseline gap-1.5 mb-3">
+            <span id="heroSalesAmount" class="font-cairo text-3xl font-black tracking-tight ltr-iso drop-shadow">220,000</span>
+            <span class="text-xs font-extrabold text-white/90">ر.ي</span>
+          </div>
+
+          <!-- الشريط الداخلي الداكن لإجمالي الرصيد بالمحافظ + ملخص الشرائح -->
+          <div class="recessed-3d rounded-2xl p-3 mb-3.5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl flex items-center justify-center shadow-inner" style="background: linear-gradient(135deg, #2563EB, #1D4ED8); color: #FFFFFF;">
+                  <i data-lucide="wallet" class="w-4 h-4"></i>
+                </span>
+                <span class="text-xs font-bold text-slate-200">إجمالي الرصيد بالمحافظ</span>
+              </div>
+              <span id="heroWalletsBalance" class="font-cairo text-sm font-black text-white ltr-iso">49,200 ر.ي</span>
+            </div>
+
+            <div class="mt-2 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-300">
+              <span>توزيع الشرائح:</span>
+              <span id="heroSimSummaryText" class="font-bold text-amber-300 ltr-iso">SIM 1: 458 • SIM 2: 0</span>
+            </div>
+          </div>
+
+          <!-- زرا الإجراءات: بيع كرت (برتقالي-أحمر) وتحصيل سلفة (أزرق ملكي) -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="openSendModal(false)" class="py-2.5 px-3 rounded-2xl btn-3d-orange-red font-extrabold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition cursor-pointer">
+              <i data-lucide="send" class="w-3.5 h-3.5"></i>
+              <span>بيع كرت</span>
+            </button>
+            <button onclick="openSendModal(true)" class="py-2.5 px-3 rounded-2xl btn-3d-royal-blue font-extrabold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition cursor-pointer">
+              <i data-lucide="hand-coins" class="w-3.5 h-3.5"></i>
+              <span>تحصيل سلفة</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- شريط فلترة الشرائح (الكل / SIM 1 / SIM 2) -->
+        <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl surface-3d">
+          <button onclick="filterHomeSim('ALL', this)" class="home-sim-pill py-1.5 rounded-xl text-xs font-extrabold btn-3d-royal-blue transition cursor-pointer">الكل</button>
+          <button onclick="filterHomeSim('SIM 1', this)" class="home-sim-pill py-1.5 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer"><span class="ltr-iso">SIM 1</span></button>
+          <button onclick="filterHomeSim('SIM 2', this)" class="home-sim-pill py-1.5 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer"><span class="ltr-iso">SIM 2</span></button>
+        </div>
+
+        <!-- 4 بطاقات Bento طولية للوصول السريع -->
+        <div class="grid grid-cols-4 gap-2 stage-3d">
+          <!-- 1. مخزون الكروت -->
+          <button onclick="navigateTo('cards')" class="tilt-3d surface-3d rounded-2xl p-2.5 flex flex-col items-center text-center gap-1.5 cursor-pointer" data-tilt="14">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center shadow-inner" style="background-color: var(--crimson-soft); color: var(--crimson);">
+              <i data-lucide="layers" class="w-4 h-4"></i>
+            </div>
+            <span class="text-[10px] font-extrabold leading-tight">مخزون الكروت</span>
+            <span id="homeCardsBadge" class="text-[10px] font-black ltr-iso" style="color: var(--crimson);">458</span>
+          </button>
+
+          <!-- 2. المحافظ -->
+          <button onclick="navigateTo('wallets')" class="tilt-3d surface-3d rounded-2xl p-2.5 flex flex-col items-center text-center gap-1.5 cursor-pointer" data-tilt="14">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center shadow-inner" style="background-color: var(--orange-soft); color: var(--orange-bright);">
+              <i data-lucide="landmark" class="w-4 h-4"></i>
+            </div>
+            <span class="text-[10px] font-extrabold leading-tight">المحافظ</span>
+            <span id="homeWalletsBadge" class="text-[10px] font-black" style="color: var(--orange-bright);">2 نشطة</span>
+          </button>
+
+          <!-- 3. السلف -->
+          <button onclick="navigateTo('logs'); filterLedger('loan')" class="tilt-3d surface-3d rounded-2xl p-2.5 flex flex-col items-center text-center gap-1.5 cursor-pointer" data-tilt="14">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center shadow-inner" style="background-color: var(--royal-soft); color: var(--royal-bright);">
+              <i data-lucide="users" class="w-4 h-4"></i>
+            </div>
+            <span class="text-[10px] font-extrabold leading-tight">السلف</span>
+            <span class="text-[10px] font-black" style="color: var(--royal-bright);">42 مشترك</span>
+          </button>
+
+          <!-- 4. التقارير -->
+          <button onclick="showToast('تم تجهيز التقرير المالي اليومي بصيغة PDF')" class="tilt-3d surface-3d rounded-2xl p-2.5 flex flex-col items-center text-center gap-1.5 cursor-pointer" data-tilt="14">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center shadow-inner" style="background-color: var(--crimson-soft); color: var(--crimson);">
+              <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
+            </div>
+            <span class="text-[10px] font-extrabold leading-tight">التقارير</span>
+            <span class="text-[10px] font-black text-muted-ui ltr-iso">PDF</span>
+          </button>
+        </div>
+
+        <!-- مخطط حركة المبيعات المنحني SVG Cubic Bezier -->
+        <div class="surface-3d rounded-3xl p-4 space-y-2">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-xs font-black">حركة المبيعات</h3>
+              <p id="salesChartReadout" class="text-[10px] font-bold mt-0.5" style="color: var(--orange-bright);">اليوم: 220,000 ر.ي</p>
+            </div>
+            <span class="text-[10px] font-extrabold px-2.5 py-1 rounded-xl" style="background-color: var(--royal-soft); color: var(--royal-bright);">أسبوعي</span>
+          </div>
+
+          <div class="w-full h-24 pt-1">
+            <svg viewBox="0 0 320 90" class="w-full h-full overflow-visible">
+              <defs>
+                <linearGradient id="salesLineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#E11D48" />
+                  <stop offset="50%" stop-color="#F97316" />
+                  <stop offset="100%" stop-color="#2563EB" />
+                </linearGradient>
+                <linearGradient id="salesAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#F97316" stop-opacity="0.34" />
+                  <stop offset="100%" stop-color="#2563EB" stop-opacity="0.0" />
+                </linearGradient>
+              </defs>
+
+              <path d="M 10 68 C 42 64, 54 46, 86 48 C 118 50, 128 62, 160 36 C 192 12, 206 42, 238 26 C 270 12, 286 18, 310 10 L 310 84 L 10 84 Z" fill="url(#salesAreaGrad)" />
+              <path d="M 10 68 C 42 64, 54 46, 86 48 C 118 50, 128 62, 160 36 C 192 12, 206 42, 238 26 C 270 12, 286 18, 310 10" fill="none" stroke="url(#salesLineGrad)" stroke-width="3" stroke-linecap="round" />
+
+              <circle onclick="setSalesReadout('السبت: 145,000 ر.ي')" cx="10" cy="68" r="4.5" fill="#E11D48" stroke="#FFFFFF" stroke-width="1.5" class="cursor-pointer" />
+              <circle onclick="setSalesReadout('الأحد: 174,000 ر.ي')" cx="86" cy="48" r="4.5" fill="#F97316" stroke="#FFFFFF" stroke-width="1.5" class="cursor-pointer" />
+              <circle onclick="setSalesReadout('الإثنين: 162,000 ر.ي')" cx="160" cy="36" r="4.5" fill="#F97316" stroke="#FFFFFF" stroke-width="1.5" class="cursor-pointer" />
+              <circle onclick="setSalesReadout('الثلاثاء: 198,000 ر.ي')" cx="238" cy="26" r="4.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5" class="cursor-pointer" />
+              <circle onclick="setSalesReadout('اليوم: 220,000 ر.ي')" cx="310" cy="10" r="6" fill="#2563EB" stroke="#FFFFFF" stroke-width="2" class="cursor-pointer" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- قائمة أحدث العمليات -->
+        <div>
+          <div class="flex items-center justify-between px-0.5 mb-2">
+            <h3 class="text-xs font-black">أحدث العمليات</h3>
+            <button onclick="navigateTo('logs')" class="text-[11px] font-extrabold cursor-pointer" style="color: var(--royal-bright);">السجل الكامل</button>
+          </div>
+          <div id="homeRecentList" class="space-y-2">
+            <!-- تُرسم ديناميكياً -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== شاشة 2: مخزون الكروت ('الكروت') ==================== -->
+      <section id="screen-cards" class="hidden space-y-3.5 screen-enter stage-3d">
+        <!-- مبدل الشرائح SIM 1 / SIM 2 -->
+        <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl surface-3d">
+          <button onclick="switchSimTab('SIM 1', this)" class="sim-tab-btn py-2 rounded-xl text-xs font-extrabold btn-3d-royal-blue transition cursor-pointer">
+            <span class="ltr-iso">SIM 1</span>
+          </button>
+          <button onclick="switchSimTab('SIM 2', this)" class="sim-tab-btn py-2 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer">
+            <span class="ltr-iso">SIM 2</span>
+          </button>
+        </div>
+
+        <!-- حقل البحث + زر + إضافة كروت -->
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 text-muted-ui absolute right-3 top-1/2 -translate-y-1/2"></i>
+            <input type="text" id="cardsSearchInput" onkeyup="renderCardsScreen()" placeholder="ابحث برقم الكرت..." class="w-full surface-3d rounded-2xl py-2.5 pr-9 pl-3 text-xs focus:outline-none" />
+          </div>
+          <button onclick="addMoreCardsBatch()" class="px-3.5 py-2.5 rounded-2xl btn-3d-orange-red font-extrabold text-xs flex items-center gap-1 shrink-0 cursor-pointer">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>إضافة كروت</span>
+          </button>
+        </div>
+
+        <!-- بطاقة 3D لإجمالي الكروت المتاحة (458 كرت) مع حلقة التقدم SVG وزر نقل -->
+        <div class="tilt-3d surface-3d rounded-3xl p-4 flex items-center justify-between gap-3" data-tilt="10" style="border-right: 4px solid var(--royal-bright);">
+          <div class="flex items-center gap-3">
+            <!-- SVG Radial Metric Ring -->
+            <svg width="58" height="58" viewBox="0 0 58 58" class="shrink-0">
+              <defs>
+                <linearGradient id="cardsRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#E11D48" />
+                  <stop offset="50%" stop-color="#F97316" />
+                  <stop offset="100%" stop-color="#2563EB" />
+                </linearGradient>
+              </defs>
+              <circle cx="29" cy="29" r="23" fill="none" stroke="rgba(148,163,184,0.20)" stroke-width="5" />
+              <circle cx="29" cy="29" r="23" fill="none" stroke="url(#cardsRingGrad)" stroke-width="5" stroke-linecap="round"
+                stroke-dasharray="144.5" stroke-dashoffset="24" transform="rotate(-90 29 29)" />
+              <text x="29" y="33" text-anchor="middle" fill="currentColor" font-size="11" font-weight="900" class="ltr-iso">84%</text>
+            </svg>
+            <div>
+              <span class="text-[11px] font-bold text-muted-ui block">إجمالي الكروت المتاحة</span>
+              <span id="cardsTotalHeadline" class="font-cairo text-2xl font-black ltr-iso">458 <span class="text-xs font-bold text-muted-ui">كرت</span></span>
+              <span id="cardsSimSubtext" class="text-[10px] font-bold text-orange-500 block ltr-iso">SIM 1: 458 • SIM 2: 0</span>
+            </div>
+          </div>
+
+          <button onclick="transferCardsSim()" class="px-3 py-2 rounded-xl recessed-3d text-xs font-extrabold flex items-center gap-1 shrink-0 cursor-pointer">
+            <i data-lucide="arrow-left-right" class="w-3.5 h-3.5 text-orange-500"></i>
+            <span>نقل</span>
+          </button>
+        </div>
+
+        <!-- بطاقتا الفئات والبادئات -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div onclick="showToast('إدارة 9 فئات كروت مهيأة للإرسال التلقائي')" class="surface-3d rounded-2xl p-3 flex items-center justify-between cursor-pointer">
+            <div>
+              <span class="text-xs font-black block">الفئات</span>
+              <span class="text-[10px] font-bold" style="color: var(--orange-bright);">9 فئة</span>
+            </div>
+            <div class="w-8 h-8 rounded-xl flex items-center justify-center" style="background-color: var(--orange-soft); color: var(--orange-bright);">
+              <i data-lucide="grid-2x2" class="w-4 h-4"></i>
+            </div>
+          </div>
+
+          <div onclick="showToast('البادئات: التوجيه التلقائي نشط ويعمل')" class="surface-3d rounded-2xl p-3 flex items-center justify-between cursor-pointer">
+            <div>
+              <span class="text-xs font-black block">البادئات</span>
+              <span class="text-[10px] font-bold" style="color: var(--royal-bright);">توجيه تلقائي</span>
+            </div>
+            <div class="w-8 h-8 rounded-xl flex items-center justify-center" style="background-color: var(--royal-soft); color: var(--royal-bright);">
+              <i data-lucide="hash" class="w-4 h-4"></i>
+            </div>
+          </div>
+        </div>
+
+        <!-- بطاقة تنبيهات انخفاض المخزون الحمراء -->
+        <div class="surface-3d rounded-2xl p-3 flex items-center justify-between" style="border-right: 4px solid var(--crimson);">
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" style="background-color: var(--crimson-soft); color: var(--crimson);">
+              <i data-lucide="bell-ring" class="w-4 h-4"></i>
+            </span>
+            <div>
+              <span class="text-xs font-black block">تنبيهات انخفاض المخزون</span>
+              <span class="text-[10px] text-muted-ui">يوجد <span class="ltr-iso font-bold" style="color: var(--crimson);">2</span> فئة وصلت للحد الأدنى</span>
+            </div>
+          </div>
+          <span class="w-6 h-6 rounded-full text-white text-[11px] font-black flex items-center justify-center ltr-iso" style="background-color: var(--crimson);">2</span>
+        </div>
+
+        <!-- قائمة فئات الكروت التفاعلية (100، 200، 250، 500 ريال) -->
+        <div id="cardsCategoriesContainer" class="space-y-3 stage-3d">
+          <!-- تُرسم ديناميكياً -->
+        </div>
+      </section>
+
+      <!-- ==================== شاشة 3: المحافظ ('المحافظ') ==================== -->
+      <section id="screen-wallets" class="hidden space-y-3.5 screen-enter stage-3d">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-black">المحافظ الإلكترونية</h2>
+            <p class="text-[11px] text-muted-ui">ون كاش (برتقالي) • جوالي (أزرق) • جيب (أحمر)</p>
+          </div>
+          <span class="text-xs font-black px-2.5 py-1 rounded-xl ltr-iso" style="background-color: var(--royal-soft); color: var(--royal-bright);">49,200 ر.ي</span>
+        </div>
+
+        <!-- بطاقات 3D للمحافظ الثلاث بالألوان المعتمدة -->
+        <div id="walletsCardsList" class="space-y-3 stage-3d">
+          <!-- تُرسم ديناميكياً -->
+        </div>
+      </section>
+
+      <!-- ==================== شاشة 4: السجل ('السجل') ==================== -->
+      <section id="screen-logs" class="hidden space-y-3.5 screen-enter">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-black">سجل العمليات والسلف</h2>
+            <p class="text-[11px] text-muted-ui">تصفية فورية وتسديد السلف المستحقة</p>
+          </div>
+          <button onclick="openSendModal(true)" class="px-3 py-1.5 rounded-xl btn-3d-orange-red text-[11px] font-extrabold cursor-pointer">+ سلفة جديدة</button>
+        </div>
+
+        <!-- أزرار التصفية: الكل، مبيعات، تحويلات، سلف -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          <button onclick="filterLedger('all', this)" id="log-pill-all" class="log-filter-pill shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold btn-3d-royal-blue cursor-pointer">الكل</button>
+          <button onclick="filterLedger('sales', this)" id="log-pill-sales" class="log-filter-pill shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold surface-3d cursor-pointer">مبيعات</button>
+          <button onclick="filterLedger('transfer', this)" id="log-pill-transfer" class="log-filter-pill shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold surface-3d cursor-pointer">تحويلات</button>
+          <button onclick="filterLedger('loan', this)" id="log-pill-loan" class="log-filter-pill shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold surface-3d cursor-pointer">سلف</button>
+        </div>
+
+        <div id="fullLedgerContainer" class="space-y-2.5">
+          <!-- تُرسم ديناميكياً -->
+        </div>
+      </section>
+
+      <!-- ==================== شاشة 5: الخدمات ('الخدمات') ==================== -->
+      <section id="screen-services" class="hidden space-y-3.5 screen-enter stage-3d">
+        <div class="tilt-3d surface-3d rounded-2xl p-3.5 flex items-center justify-between" data-tilt="8">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl flex items-center justify-center font-black text-base text-white shadow" style="background: linear-gradient(135deg, #F97316, #2563EB);">
+              م
+            </div>
+            <div>
+              <h2 class="text-sm font-black">محمد كامل</h2>
+              <p class="text-[11px] text-muted-ui">مدير النظام • الإصدار الاحترافي <span class="ltr-iso">v2.6</span></p>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold" style="background-color: var(--orange-soft); color: var(--orange-bright);">مفعّل</span>
+        </div>
+
+        <!-- مبدل الوضع الداكن / النهاري داخل الخدمات -->
+        <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl surface-3d">
+          <button onclick="setTheme('dark')" id="innerDarkBtn" class="py-2 rounded-xl text-xs font-extrabold btn-3d-royal-blue transition cursor-pointer">الوضع الداكن</button>
+          <button onclick="setTheme('light')" id="innerLightBtn" class="py-2 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer">الوضع النهاري</button>
+        </div>
+
+        <div class="flex items-center justify-between px-0.5">
+          <h3 class="text-xs font-black">خدمات العملاء التلقائية</h3>
+          <span class="text-[10px] text-muted-ui">أتمتة SMS والمحافظ</span>
+        </div>
+
+        <div id="servicesCardsList" class="space-y-2.5 stage-3d">
+          <!-- تُرسم ديناميكياً -->
+        </div>
+      </section>
+
+    </main>
+
+    <!-- شريط التنقل السفلي العائم 3D من 5 تبويبات ('الرئيسية', 'الكروت', 'المحافظ', 'السجل', 'الخدمات') -->
+    <div class="absolute bottom-3.5 inset-x-3 z-20 flex justify-center">
+      <nav class="floating-pill-3d w-full rounded-full px-1.5 py-1.5 flex items-center justify-between">
+        <button onclick="navigateTo('home')" id="nav-btn-home" class="nav-pill-item flex items-center gap-1.5 px-3.5 py-2 rounded-full btn-3d-orange-red text-xs font-extrabold transition cursor-pointer">
+          <i data-lucide="home" class="w-4 h-4"></i>
+          <span class="nav-label">الرئيسية</span>
+        </button>
+
+        <button onclick="navigateTo('cards')" id="nav-btn-cards" class="nav-pill-item flex items-center gap-1.5 px-2.5 py-2 rounded-full text-muted-ui text-xs font-bold transition cursor-pointer">
+          <i data-lucide="layers" class="w-4 h-4"></i>
+          <span class="nav-label hidden">الكروت</span>
+        </button>
+
+        <button onclick="navigateTo('wallets')" id="nav-btn-wallets" class="nav-pill-item flex items-center gap-1.5 px-2.5 py-2 rounded-full text-muted-ui text-xs font-bold transition cursor-pointer">
+          <i data-lucide="wallet" class="w-4 h-4"></i>
+          <span class="nav-label hidden">المحافظ</span>
+        </button>
+
+        <button onclick="navigateTo('logs')" id="nav-btn-logs" class="nav-pill-item flex items-center gap-1.5 px-2.5 py-2 rounded-full text-muted-ui text-xs font-bold transition cursor-pointer">
+          <i data-lucide="receipt-text" class="w-4 h-4"></i>
+          <span class="nav-label hidden">السجل</span>
+        </button>
+
+        <button onclick="navigateTo('services')" id="nav-btn-services" class="nav-pill-item flex items-center gap-1.5 px-2.5 py-2 rounded-full text-muted-ui text-xs font-bold transition cursor-pointer">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+          <span class="nav-label hidden">الخدمات</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- ==================== 4. نافذة إرسال / بيع كرت سريع 3D (Bottom Sheet Modal) ==================== -->
+    <div id="sendCardSheet" class="hidden absolute inset-0 bg-black/75 backdrop-blur-xs z-30 flex items-end">
+      <div class="w-full surface-3d rounded-t-[32px] p-5 pb-8 space-y-4 screen-enter">
+        <div class="w-10 h-1 rounded-full bg-slate-600 mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <h3 id="modalSheetTitle" class="text-sm font-black">إرسال / بيع كرت سريع</h3>
+          <button onclick="closeSendModal()" class="w-8 h-8 rounded-full recessed-3d flex items-center justify-center cursor-pointer">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-muted-ui block mb-1">رقم هاتف المستلم</label>
+          <input type="tel" id="recipientPhoneInput" value="771234567" class="w-full recessed-3d rounded-2xl px-4 py-2.5 text-sm font-mono focus:outline-none" />
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-muted-ui block mb-1.5">اختر فئة الكرت (ر.ي)</label>
+          <div class="grid grid-cols-4 gap-2">
+            <button type="button" onclick="pickModalDenom(100, this)" class="modal-denom-pill py-2.5 rounded-xl btn-3d-orange-red font-black text-xs cursor-pointer ltr-iso">100</button>
+            <button type="button" onclick="pickModalDenom(200, this)" class="modal-denom-pill py-2.5 rounded-xl recessed-3d font-bold text-xs cursor-pointer ltr-iso">200</button>
+            <button type="button" onclick="pickModalDenom(250, this)" class="modal-denom-pill py-2.5 rounded-xl recessed-3d font-bold text-xs cursor-pointer ltr-iso">250</button>
+            <button type="button" onclick="pickModalDenom(500, this)" class="modal-denom-pill py-2.5 rounded-xl recessed-3d font-bold text-xs cursor-pointer ltr-iso">500</button>
+          </div>
+        </div>
+
+        <label class="flex items-center justify-between recessed-3d rounded-2xl p-3 cursor-pointer">
+          <span class="text-xs font-bold">تسجيل العملية كـ "سلفة" آجلة</span>
+          <input type="checkbox" id="recordAsLoanCheck" class="w-4 h-4 cursor-pointer" style="accent-color: var(--crimson);" />
+        </label>
+
+        <button onclick="submitQuickSale()" class="w-full py-3.5 rounded-2xl btn-3d-orange-red font-black text-xs cursor-pointer">
+          تأكيد الإرسال الفوري
+        </button>
+      </div>
+    </div>
+
+    <!-- شريط تنبيه داخلي Toast -->
+    <div id="liveToast" class="hidden absolute top-14 inset-x-4 z-40 surface-3d rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs font-bold screen-enter" style="border-color: var(--orange-bright);">
+      <i data-lucide="check-circle-2" class="w-4 h-4 text-orange-500 shrink-0"></i>
+      <span id="liveToastText">تمت العملية بنجاح</span>
+    </div>
+
+  </div>
+
+  <script>
+    // الحالة التفاعلية للتطبيق
+    let dailySales = 220000;
+    let activeSim = 'SIM 1';
+    let homeSimSelected = 'ALL';
+    let currentLedgerFilter = 'all';
+    let selectedModalDenom = 100;
+
+    let simStocks = {
+      'SIM 1': 458,
+      'SIM 2': 0
+    };
+
+    let cardCategories = [
+      { denom: 100, count: 185, max: 250, accent: '#E11D48', soft: 'rgba(225,29,72,0.16)', barColor: 'bg-rose-600' },
+      { denom: 200, count: 142, max: 200, accent: '#F97316', soft: 'rgba(249,115,22,0.16)', barColor: 'bg-orange-500' },
+      { denom: 250, count: 19,  max: 150, accent: '#2563EB', soft: 'rgba(37,99,235,0.16)', barColor: 'bg-blue-600' },
+      { denom: 500, count: 112, max: 150, accent: '#EA580C', soft: 'rgba(234,88,12,0.16)', barColor: 'bg-orange-600' }
+    ];
+
+    // توزيع ألوان المحافظ المعتمد:
+    // ون كاش -> برتقالي | جوالي -> أزرق ملكي | جيب -> أحمر قرمزي
+    let walletsData = [
+      {
+        id: 'onecash',
+        name: 'ون كاش',
+        phone: '771234567',
+        balance: '1,191.64 ر.ي',
+        active: true,
+        accent: '#F97316',
+        gradient: 'linear-gradient(135deg, #EA580C 0%, #F97316 100%)',
+        smsPreview: 'استلمت 100.00 من محمد كامل • رصيدك 1,191.64 ر.ي'
+      },
+      {
+        id: 'jawali',
+        name: 'جوالي',
+        phone: '778888999',
+        balance: '875.30 ر.ي',
+        active: true,
+        accent: '#2563EB',
+        gradient: 'linear-gradient(135deg, #1D4ED8 0%, #2563EB 100%)',
+        smsPreview: 'تم استلام حوالة بقيمة 500.00 ر.ي من 778888999'
+      },
+      {
+        id: 'jaib',
+        name: 'جيب',
+        phone: '700112233',
+        balance: '0.00 ر.ي',
+        active: false,
+        accent: '#E11D48',
+        gradient: 'linear-gradient(135deg, #9F1239 0%, #E11D48 100%)',
+        smsPreview: 'إيداع 250.00 ر.ي في محفظة جيب'
+      }
+    ];
+
+    let ledgerData = [
+      { id: 1, type: 'transfer', title: 'تحويل كرت 100 ريال', meta: '771234567 • ون كاش', walletTag: 'ون كاش', walletColor: '#F97316', amount: '100 ر.ي', time: '10:15 ص', settled: true, accent: '#F97316', icon: 'send' },
+      { id: 2, type: 'sales', title: 'تحصيل حوالة واردة', meta: '778888999 • جوالي', walletTag: 'جوالي', walletColor: '#2563EB', amount: '500 ر.ي', time: '09:48 ص', settled: true, accent: '#2563EB', icon: 'arrow-down-left' },
+      { id: 3, type: 'sales', title: 'مبيعات (3 كروت)', meta: 'نقدي مباشر', walletTag: 'مباشر', walletColor: '#F97316', amount: '1,000 ر.ي', time: '09:20 ص', settled: true, accent: '#F97316', icon: 'shopping-bag' },
+      { id: 4, type: 'loan', title: 'سلفة مشترك (ماجد علي)', meta: '770001122 • جيب • غير مسددة', walletTag: 'جيب', walletColor: '#E11D48', amount: '200 ر.ي', time: '08:55 ص', settled: false, accent: '#E11D48', icon: 'hand-coins' }
+    ];
+
+    let servicesData = [
+      { title: 'الربط التلقائي للرسائل (SMS)', desc: 'قراءة رسائل الحوالات وإرسال الكرت آلياً فور الوصول', active: true, badge: 'نشط', badgeColor: '#F97316', icon: 'message-square-code' },
+      { title: 'النسخ الاحتياطي السحابي', desc: 'آخر نسخة احتياطية: اليوم 09:00 ص', active: true, badge: 'مؤمّن', badgeColor: '#2563EB', icon: 'cloud-upload' },
+      { title: 'إدارة المحافظ والتحويلات التلقائية', desc: 'إضافة محافظ بتبويبات مستقلة واستخراج المشتركين وإرسال الكروت تلقائياً', active: true, badge: 'جديد', badgeColor: '#F97316', icon: 'wallet' },
+      { title: 'سلفتي والمتسلفون', desc: 'صرف السلف مفعل • التحصيل التلقائي نشط', active: true, badge: '1 نشطة', badgeColor: '#2563EB', icon: 'hand-coins' },
+      { title: 'برنامج اجمع واربح', desc: 'متوقف حالياً • 0 قاعدة محفوظة', active: false, badge: 'متوقف', badgeColor: '#EA580C', icon: 'gift' },
+      { title: 'الكروت غير المتوفرة', desc: 'إشعار الاعتذار التلقائي عند نفاد الفئة مفعل', active: true, badge: 'مفعل', badgeColor: '#E11D48', icon: 'alert-circle' },
+      { title: 'ربط الأرقام البديلة (جيب)', desc: 'تحويل أرقام المحفظة تلقائياً لأرقام العملاء مع الملاحظات ونسخ الروابط', active: true, badge: '60', badgeColor: '#2563EB', icon: 'link-2' }
+    ];
+
+    // تبديل الوضع الداكن والنهاري
+    function setTheme(mode) {
+      const darkBtn = document.getElementById('outerDarkBtn');
+      const lightBtn = document.getElementById('outerLightBtn');
+      const innerDark = document.getElementById('innerDarkBtn');
+      const innerLight = document.getElementById('innerLightBtn');
+
+      if (mode === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+        lightBtn.className = 'px-3 py-1 rounded-full text-[11px] font-extrabold btn-3d-orange-red transition cursor-pointer flex items-center gap-1';
+        darkBtn.className = 'px-3 py-1 rounded-full text-[11px] font-bold text-muted-ui transition cursor-pointer flex items-center gap-1';
+        if (innerLight && innerDark) {
+          innerLight.className = 'py-2 rounded-xl text-xs font-extrabold btn-3d-orange-red transition cursor-pointer';
+          innerDark.className = 'py-2 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer';
+        }
+      } else {
+        document.documentElement.removeAttribute('data-theme');
+        darkBtn.className = 'px-3 py-1 rounded-full text-[11px] font-extrabold btn-3d-royal-blue transition cursor-pointer flex items-center gap-1';
+        lightBtn.className = 'px-3 py-1 rounded-full text-[11px] font-bold text-muted-ui transition cursor-pointer flex items-center gap-1';
+        if (innerDark && innerLight) {
+          innerDark.className = 'py-2 rounded-xl text-xs font-extrabold btn-3d-royal-blue transition cursor-pointer';
+          innerLight.className = 'py-2 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer';
+        }
+      }
+    }
+
+    // فلتر الشرائح في الشاشة الرئيسية
+    function filterHomeSim(sim, btn) {
+      homeSimSelected = sim;
+      document.querySelectorAll('.home-sim-pill').forEach(b => {
+        b.className = 'home-sim-pill py-1.5 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer';
+      });
+      if (btn) {
+        btn.className = 'home-sim-pill py-1.5 rounded-xl text-xs font-extrabold btn-3d-royal-blue transition cursor-pointer';
+      }
+      document.getElementById('homeCardsBadge').innerText = sim === 'SIM 2' ? simStocks['SIM 2'] : simStocks['SIM 1'];
+    }
+
+    // التنقل بين التبويبات الخمسة في الكبسولة العائمة
+    function navigateTo(screenName) {
+      ['home', 'cards', 'wallets', 'logs', 'services'].forEach(s => {
+        document.getElementById(`screen-${s}`).classList.add('hidden');
+      });
+      document.getElementById(`screen-${screenName}`).classList.remove('hidden');
+
+      document.querySelectorAll('.nav-pill-item').forEach(btn => {
+        btn.className = 'nav-pill-item flex items-center gap-1.5 px-2.5 py-2 rounded-full text-muted-ui text-xs font-bold transition cursor-pointer';
+        btn.querySelector('.nav-label').classList.add('hidden');
+      });
+
+      const activeBtn = document.getElementById(`nav-btn-${screenName}`);
+      activeBtn.className = 'nav-pill-item flex items-center gap-1.5 px-3.5 py-2 rounded-full btn-3d-orange-red text-xs font-extrabold transition cursor-pointer';
+      activeBtn.querySelector('.nav-label').classList.remove('hidden');
+
+      init3DTiltCards();
+    }
+
+    // 5. محرك الإمالة 3D التفاعلي مع بريق الإضاءة الديناميكي
+    function init3DTiltCards() {
+      document.querySelectorAll('.tilt-3d').forEach(el => {
+        if (el.dataset.bound3d === '1') return;
+        el.dataset.bound3d = '1';
+
+        const maxAngle = parseFloat(el.dataset.tilt || '12');
+
+        const handleMove = (clientX, clientY) => {
+          const rect = el.getBoundingClientRect();
+          const x = clientX - rect.left;
+          const y = clientY - rect.top;
+          const normX = (x / rect.width) - 0.5;
+          const normY = (y / rect.height) - 0.5;
+
+          const rotY = (normX * maxAngle * 2).toFixed(2);
+          const rotX = (-normY * maxAngle * 2).toFixed(2);
+
+          el.classList.add('tilting-active');
+          el.style.transform = `rotateX(${rotX}deg) rotateY(${rotY}deg) scale3d(1.02, 1.02, 1.02)`;
+          el.style.setProperty('--glare-x', `${(x / rect.width) * 100}%`);
+          el.style.setProperty('--glare-y', `${(y / rect.height) * 100}%`);
+          el.style.setProperty('--glare-op', '1');
+        };
+
+        const handleReset = () => {
+          el.classList.remove('tilting-active');
+          el.style.transform = 'rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)';
+          el.style.setProperty('--glare-op', '0');
+        };
+
+        el.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
+        el.addEventListener('mouseleave', handleReset);
+        el.addEventListener('touchmove', e => {
+          if (e.touches && e.touches[0]) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        el.addEventListener('touchend', handleReset);
+        el.addEventListener('touchcancel', handleReset);
+      });
+    }
+
+    function setSalesReadout(text) {
+      document.getElementById('salesChartReadout').innerText = text;
+    }
+
+    // شاشة الكروت
+    function switchSimTab(sim, btn) {
+      activeSim = sim;
+      document.querySelectorAll('.sim-tab-btn').forEach(b => {
+        b.className = 'sim-tab-btn py-2 rounded-xl text-xs font-bold text-muted-ui transition cursor-pointer';
+      });
+      btn.className = 'sim-tab-btn py-2 rounded-xl text-xs font-extrabold btn-3d-royal-blue transition cursor-pointer';
+      renderCardsScreen();
+    }
+
+    function renderCardsScreen() {
+      const search = (document.getElementById('cardsSearchInput')?.value || '').trim();
+      const currentSimCount = simStocks[activeSim];
+
+      document.getElementById('homeCardsBadge').innerText = homeSimSelected === 'SIM 2' ? simStocks['SIM 2'] : simStocks['SIM 1'];
+      document.getElementById('cardsTotalHeadline').innerHTML = `${currentSimCount.toLocaleString()} <span class="text-xs font-bold text-muted-ui">كرت</span>`;
+      document.getElementById('cardsSimSubtext').innerText = `SIM 1: ${simStocks['SIM 1']} • SIM 2: ${simStocks['SIM 2']}`;
+      document.getElementById('heroSimSummaryText').innerText = `SIM 1: ${simStocks['SIM 1']} • SIM 2: ${simStocks['SIM 2']}`;
+
+      const filtered = cardCategories.filter(c => String(c.denom).includes(search));
+      const container = document.getElementById('cardsCategoriesContainer');
+
+      container.innerHTML = filtered.map(c => {
+        const pct = Math.min(100, Math.round((c.count / c.max) * 100));
+        return `
+          <div class="tilt-3d surface-3d rounded-2xl p-4 space-y-2.5" data-tilt="10" style="border-right: 4px solid ${c.accent};">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <span class="px-3 py-1 rounded-xl font-black text-xs ltr-iso" style="background-color: ${c.soft}; color: ${c.accent};">${c.denom} ريال</span>
+                <span class="text-sm font-black ltr-iso">${c.count.toLocaleString()} <span class="text-[11px] font-semibold text-muted-ui">كرت</span></span>
+              </div>
+              <button onclick="sendSingleCard(${c.denom})" class="px-3 py-1.5 rounded-xl btn-3d-royal-blue text-[11px] font-extrabold flex items-center gap-1 hover:brightness-110 active:scale-95 transition cursor-pointer">
+                <i data-lucide="send" class="w-3 h-3"></i>
+                <span>إرسال كرت</span>
+              </button>
+            </div>
+            <div class="w-full h-1.5 rounded-full recessed-3d overflow-hidden">
+              <div class="h-full ${c.barColor} rounded-full transition-all duration-300" style="width: ${pct}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+      init3DTiltCards();
+    }
+
+    function sendSingleCard(denom) {
+      const cat = cardCategories.find(c => c.denom === denom);
+      if (!cat || cat.count <= 0) {
+        showToast(`لا توجد كروت متوفرة من فئة ${denom} ريال`);
+        return;
+      }
+      cat.count -= 1;
+      if (simStocks[activeSim] > 0) simStocks[activeSim] -= 1;
+      dailySales += denom;
+      document.getElementById('heroSalesAmount').innerText = dailySales.toLocaleString();
+
+      ledgerData.unshift({
+        id: Date.now(),
+        type: 'transfer',
+        title: `إرسال كرت ${denom} ريال`,
+        meta: `${activeSim} • ون كاش`,
+        walletTag: 'ون كاش',
+        walletColor: '#F97316',
+        amount: `${denom} ر.ي`,
+        time: 'الآن',
+        settled: true,
+        accent: '#F97316',
+        icon: 'send'
+      });
+
+      renderCardsScreen();
+      renderLogsLists();
+      showToast(`تم إرسال كرت فئة ${denom} ريال وتحديث المخزون`);
+    }
+
+    function addMoreCardsBatch() {
+      cardCategories[0].count += 25;
+      simStocks[activeSim] += 25;
+      renderCardsScreen();
+      showToast(`تمت إضافة 25 كرت فئة 100 ريال إلى ${activeSim}`);
+    }
+
+    function transferCardsSim() {
+      const from = activeSim;
+      const to = from === 'SIM 1' ? 'SIM 2' : 'SIM 1';
+      const qty = Math.min(20, simStocks[from]);
+      if (qty <= 0) {
+        showToast(`لا توجد كروت كافية في ${from} للنقل`);
+        return;
+      }
+      simStocks[from] -= qty;
+      simStocks[to] += qty;
+      renderCardsScreen();
+      showToast(`تم نقل ${qty} كرت من ${from} إلى ${to}`);
+    }
+
+    // شاشة المحافظ بالألوان المعتمدة (ون كاش برتقالي، جوالي أزرق، جيب أحمر)
+    function renderWalletsScreen() {
+      const activeCount = walletsData.filter(w => w.active).length;
+      document.getElementById('homeWalletsBadge').innerText = `${activeCount} نشطة`;
+
+      const container = document.getElementById('walletsCardsList');
+      container.innerHTML = walletsData.map((w, idx) => `
+        <div class="tilt-3d rounded-3xl p-4 text-white shadow-xl space-y-3 ${w.active ? '' : 'opacity-80'}" data-tilt="11" style="background: ${w.gradient}; border: 1px solid rgba(255,255,255,0.22);">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-black">${w.name}</span>
+              <span class="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-black/25 border border-white/15">
+                ${w.active ? 'نشطة' : 'متوقفة'}
+              </span>
+            </div>
+
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" ${w.active ? 'checked' : ''} onchange="toggleWallet(${idx})" class="sr-only peer">
+              <div class="w-10 h-5 bg-black/35 rounded-full peer peer-checked:after:-translate-x-full after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-white/40"></div>
+            </label>
+          </div>
+
+          <div class="flex items-baseline justify-between">
+            <span class="font-cairo text-xl font-black ltr-iso">${w.balance}</span>
+            <span class="text-xs font-mono opacity-90 ltr-iso">${w.phone}</span>
+          </div>
+
+          <div class="rounded-xl px-3 py-2 text-[10px] bg-black/25 border border-white/10 truncate">
+            صيغة قراءة SMS: <span class="ltr-iso">${w.smsPreview}</span>
+          </div>
+        </div>
+      `).join('');
+
+      init3DTiltCards();
+    }
+
+    function toggleWallet(idx) {
+      walletsData[idx].active = !walletsData[idx].active;
+      renderWalletsScreen();
+      showToast(`تم ${walletsData[idx].active ? 'تفعيل' : 'إيقاف'} محفظة ${walletsData[idx].name}`);
+    }
+
+    // شاشة السجل وقائمة الرئيسية
+    function renderLogsLists() {
+      const makeRow = (item, allowSettle) => `
+        <div class="surface-3d rounded-2xl p-3 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style="background-color: rgba(37,99,235,0.12); color: ${item.accent};">
+              <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <h4 class="text-xs font-extrabold truncate">${item.title}</h4>
+                <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black text-white shrink-0" style="background-color: ${item.walletColor};">${item.walletTag}</span>
+              </div>
+              <p class="text-[10px] text-muted-ui truncate mt-0.5">${item.meta}</p>
+            </div>
+          </div>
+
+          <div class="text-left shrink-0 flex flex-col items-end gap-1">
+            <span class="font-cairo text-xs font-black ltr-iso">${item.amount}</span>
+            ${item.type === 'loan' && !item.settled && allowSettle ? `
+              <button onclick="settleLoan(${item.id})" class="px-2.5 py-0.5 rounded-lg text-white text-[10px] font-extrabold cursor-pointer" style="background-color: var(--crimson);">تسديد السلفة</button>
+            ` : `
+              <span class="text-[10px] text-muted-ui">${item.time}</span>
+            `}
+          </div>
+        </div>
+      `;
+
+      document.getElementById('homeRecentList').innerHTML =
+        ledgerData.slice(0, 3).map(i => makeRow(i, false)).join('');
+
+      const filtered = currentLedgerFilter === 'all'
+        ? ledgerData
+        : ledgerData.filter(i => i.type === currentLedgerFilter);
+
+      document.getElementById('fullLedgerContainer').innerHTML =
+        filtered.map(i => makeRow(i, true)).join('');
+
+      lucide.createIcons();
+    }
+
+    function filterLedger(type, btn) {
+      currentLedgerFilter = type;
+      document.querySelectorAll('.log-filter-pill').forEach(p => {
+        p.className = 'log-filter-pill shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold surface-3d cursor-pointer';
+      });
+      const target = btn || document.getElementById(`log-pill-${type}`);
+      if (target) {
+        const cls = type === 'loan' ? 'btn-3d-orange-red' : 'btn-3d-royal-blue';
+        target.className = `log-filter-pill shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold ${cls} cursor-pointer`;
+      }
+      renderLogsLists();
+    }
+
+    function settleLoan(id) {
+      const entry = ledgerData.find(l => l.id === id);
+      if (entry) {
+        entry.settled = true;
+        entry.meta = entry.meta.replace('غير مسددة', 'تم التسديد ✓');
+        entry.accent = '#2563EB';
+        renderLogsLists();
+        showToast('تم تسديد السلفة وتحديث السجل بنجاح');
+      }
+    }
+
+    // شاشة الخدمات
+    function renderServicesScreen() {
+      const container = document.getElementById('servicesCardsList');
+      container.innerHTML = servicesData.map((srv, idx) => `
+        <div class="tilt-3d surface-3d rounded-2xl p-3.5 flex items-center justify-between gap-2.5" data-tilt="8">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style="background-color: rgba(37,99,235,0.12); color: ${srv.badgeColor};">
+              <i data-lucide="${srv.icon}" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-xs font-black truncate">${srv.title}</h4>
+              <p class="text-[10px] text-muted-ui leading-relaxed mt-0.5 line-clamp-2">${srv.desc}</p>
+            </div>
+          </div>
+
+          <div class="flex flex-col items-end gap-1.5 shrink-0">
+            <span class="px-2 py-0.5 rounded-lg text-white text-[10px] font-extrabold ltr-iso" style="background-color: ${srv.badgeColor};">${srv.badge}</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" ${srv.active ? 'checked' : ''} onchange="toggleService(${idx})" class="sr-only peer">
+              <div class="w-9 h-4.5 bg-slate-600 rounded-full peer peer-checked:after:-translate-x-full after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-orange-500"></div>
+            </label>
+          </div>
+        </div>
+      `).join('');
+
+      lucide.createIcons();
+      init3DTiltCards();
+    }
+
+    function toggleService(idx) {
+      servicesData[idx].active = !servicesData[idx].active;
+      showToast(`تم ${servicesData[idx].active ? 'تفعيل' : 'إيقاف'}: ${servicesData[idx].title}`);
+    }
+
+    // 4. نافذة إرسال / بيع كرت سريع 3D
+    function openSendModal(asLoan = false) {
+      document.getElementById('recordAsLoanCheck').checked = asLoan;
+      document.getElementById('modalSheetTitle').innerText = asLoan ? 'تسجيل سلفة كرت جديدة' : 'إرسال / بيع كرت سريع';
+      document.getElementById('sendCardSheet').classList.remove('hidden');
+    }
+
+    function closeSendModal() {
+      document.getElementById('sendCardSheet').classList.add('hidden');
+    }
+
+    function pickModalDenom(val, btn) {
+      selectedModalDenom = val;
+      document.querySelectorAll('.modal-denom-pill').forEach(b => {
+        b.className = 'modal-denom-pill py-2.5 rounded-xl recessed-3d font-bold text-xs cursor-pointer ltr-iso';
+      });
+      btn.className = 'modal-denom-pill py-2.5 rounded-xl btn-3d-orange-red font-black text-xs cursor-pointer ltr-iso';
+    }
+
+    function submitQuickSale() {
+      const phone = document.getElementById('recipientPhoneInput').value.trim() || '770000000';
+      const isLoan = document.getElementById('recordAsLoanCheck').checked;
+
+      const cat = cardCategories.find(c => c.denom === selectedModalDenom);
+      if (cat && cat.count > 0) cat.count -= 1;
+      if (simStocks[activeSim] > 0) simStocks[activeSim] -= 1;
+
+      dailySales += selectedModalDenom;
+      document.getElementById('heroSalesAmount').innerText = dailySales.toLocaleString();
+
+      ledgerData.unshift({
+        id: Date.now(),
+        type: isLoan ? 'loan' : 'transfer',
+        title: isLoan ? `سلفة كرت ${selectedModalDenom} ريال` : `تحويل كرت ${selectedModalDenom} ريال`,
+        meta: isLoan ? `${phone} • جيب • غير مسددة` : `${phone} • ون كاش`,
+        walletTag: isLoan ? 'جيب' : 'ون كاش',
+        walletColor: isLoan ? '#E11D48' : '#F97316',
+        amount: `${selectedModalDenom} ر.ي`,
+        time: 'الآن',
+        settled: !isLoan,
+        accent: isLoan ? '#E11D48' : '#F97316',
+        icon: isLoan ? 'hand-coins' : 'send'
+      });
+
+      renderCardsScreen();
+      renderLogsLists();
+      closeSendModal();
+      showToast(isLoan ? `تم تسجيل سلفة ${selectedModalDenom} ر.ي على ${phone}` : `تم إرسال كرت ${selectedModalDenom} ر.ي إلى ${phone}`);
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('liveToast');
+      document.getElementById('liveToastText').innerText = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => toast.classList.add('hidden'), 2800);
+    }
+
+    window.onload = () => {
+      renderCardsScreen();
+      renderWalletsScreen();
+      renderLogsLists();
+      renderServicesScreen();
+      init3DTiltCards();
+      lucide.createIcons();
+    };
+  </script>
+</body>
+</html>

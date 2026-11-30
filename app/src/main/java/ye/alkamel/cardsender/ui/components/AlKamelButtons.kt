@@ -2,6 +2,7 @@ package ye.alkamel.cardsender.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,13 +26,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,7 +51,7 @@ import ye.alkamel.cardsender.ui.theme.LocalThemeModeController
 import ye.alkamel.cardsender.ui.theme.pressScale
 
 /**
- * Primary Bento Gradient CTA Button (Vibrant Orange by default, or Royal Blue via [accentBrush]).
+ * Primary 3D Gradient CTA Button matching `.btn-3d-orange-red` (or Royal Blue via [accentBrush]).
  */
 @Composable
 fun AlKamelPrimaryButton(
@@ -58,7 +61,7 @@ fun AlKamelPrimaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     loading: Boolean = false,
-    accentBrush: Brush = AlkamelColors.OrangeWalletGradient,
+    accentBrush: Brush = AlkamelColors.OrangeRed3DGradient,
     tag: String = ""
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -96,8 +99,36 @@ fun AlKamelPrimaryButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = AlKamelSizes.buttonHeight)
+                .shadow(
+                    elevation = if (active) 9.dp else 0.dp,
+                    shape = shape,
+                    ambientColor = AlkamelColors.BrandRed.copy(alpha = 0.45f),
+                    spotColor = AlkamelColors.BrandRed.copy(alpha = 0.45f)
+                )
                 .clip(shape)
                 .background(gradient)
+                .border(
+                    width = 1.dp,
+                    color = if (active) Color.White.copy(alpha = 0.24f) else AlKamelTheme.colors.cardBorder,
+                    shape = shape
+                )
+                .drawWithContent {
+                    drawContent()
+                    if (active) {
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.36f),
+                            start = Offset(12.dp.toPx(), 1.dp.toPx()),
+                            end = Offset(size.width - 12.dp.toPx(), 1.dp.toPx()),
+                            strokeWidth = 1.4.dp.toPx()
+                        )
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.26f),
+                            start = Offset(12.dp.toPx(), size.height - 1.dp.toPx()),
+                            end = Offset(size.width - 12.dp.toPx(), size.height - 1.dp.toPx()),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+                }
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -123,7 +154,7 @@ fun AlKamelPrimaryButton(
                 Text(
                     text = text,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -149,7 +180,7 @@ fun AlKamelSecondaryButton(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium),
         colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = ext.surfaceElevated,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
         border = BorderStroke(1.dp, ext.cardBorder),
@@ -171,6 +202,7 @@ fun AlKamelSecondaryButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -214,6 +246,7 @@ fun AlKamelOutlinedButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -256,6 +289,7 @@ fun AlKamelDangerButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -294,7 +328,8 @@ fun AlKamelIconActionButton(
 }
 
 /**
- * Compact segmented Dark / Light mode pill toggle matching the Tri-Color Bento design reference.
+ * 3D Segmented Dark / Light mode pill toggle matching the HTML reference:
+ * Active Dark -> `btn-3d-royal-blue`, Active Light -> `btn-3d-orange-red`.
  */
 @Composable
 fun ThemeModeSegmentedToggle(
@@ -302,34 +337,34 @@ fun ThemeModeSegmentedToggle(
     tag: String = "theme_mode_toggle"
 ) {
     val controller = LocalThemeModeController.current
-    val ext = AlKamelTheme.colors
     val isDark = controller.isDark
 
-    Surface(
-        modifier = modifier.testTag(tag),
-        shape = RoundedCornerShape(AlkamelDimens.PillCorner),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, ext.cardBorder)
+    Surface3D(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        elevation = 6.dp,
+        contentPadding = PaddingValues(4.dp),
+        tag = tag
     ) {
         Row(
-            modifier = Modifier.padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ThemeModeOptionPill(
-                label = "الداكن",
+            ThemeModeOptionPill3D(
+                label = "الوضع الداكن",
                 icon = AlKamelIcons.DarkMode,
                 selected = isDark,
-                activeColor = AlkamelColors.BrandBlueBright,
+                variant = Button3DVariant.ROYAL_BLUE,
                 tag = "${tag}_dark",
                 onClick = { if (!isDark) controller.onToggle(true) },
                 modifier = Modifier.weight(1f)
             )
-            ThemeModeOptionPill(
-                label = "النهاري",
+            ThemeModeOptionPill3D(
+                label = "الوضع النهاري",
                 icon = AlKamelIcons.LightMode,
                 selected = !isDark,
-                activeColor = AlkamelColors.BrandOrangeBright,
+                variant = Button3DVariant.ORANGE_RED,
                 tag = "${tag}_light",
                 onClick = { if (isDark) controller.onToggle(false) },
                 modifier = Modifier.weight(1f)
@@ -339,44 +374,57 @@ fun ThemeModeSegmentedToggle(
 }
 
 @Composable
-private fun ThemeModeOptionPill(
+private fun ThemeModeOptionPill3D(
     label: String,
     icon: ImageVector,
     selected: Boolean,
-    activeColor: Color,
+    variant: Button3DVariant,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(AlkamelDimens.PillCorner))
-            .testTag(tag)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(AlkamelDimens.PillCorner),
-        color = if (selected) activeColor else Color.Transparent
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+    if (selected) {
+        GradientButton3D(
+            text = label,
+            icon = icon,
+            variant = variant,
+            cornerRadius = 14.dp,
+            minHeight = 42.dp,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            tag = tag,
+            onClick = onClick,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .testTag(tag)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = AlKamelTheme.colors.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = AlKamelTheme.colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

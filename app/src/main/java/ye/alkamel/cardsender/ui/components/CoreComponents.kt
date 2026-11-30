@@ -1,12 +1,12 @@
 package ye.alkamel.cardsender.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
@@ -41,6 +42,7 @@ import ye.alkamel.cardsender.ui.theme.AlKamelRadius
 import ye.alkamel.cardsender.ui.theme.AlKamelSizes
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
+import ye.alkamel.cardsender.ui.theme.AlkamelDimens
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
 import ye.alkamel.cardsender.ui.theme.pressScale
 
@@ -67,6 +69,7 @@ fun AlKamelTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -121,13 +124,16 @@ fun SectionHeader(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Black,
             color = MaterialTheme.colorScheme.onBackground
         )
         if (!actionLabel.isNullOrBlank() && onAction != null) {
             TextButton(onClick = onAction) {
                 Text(
                     text = actionLabel,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AlKamelTheme.colors.brandBlue
                 )
             }
         }
@@ -158,30 +164,14 @@ fun KpiStatCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(AlKamelRadius.lg))
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .pressScale(interactionSource)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(),
-                            onClick = onClick
-                        )
-                } else Modifier
-            ),
-        shape = RoundedCornerShape(AlKamelRadius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(AlKamelSizes.cardStroke, AlKamelTheme.colors.cardBorder),
-        tonalElevation = 1.dp
+    Surface3D(
+        modifier = modifier,
+        cornerRadius = AlkamelDimens.CardCornerMedium,
+        elevation = 8.dp,
+        contentPadding = PaddingValues(AlKamelSpacing.cardPadding),
+        onClick = onClick
     ) {
-        Column(
-            modifier = Modifier.padding(AlKamelSpacing.cardPadding),
-            verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -199,7 +189,7 @@ fun KpiStatCard(
                     modifier = Modifier
                         .size(AlKamelSizes.iconBoxSmall)
                         .clip(RoundedCornerShape(AlKamelRadius.xs))
-                        .background(accentColor.copy(alpha = 0.14f)),
+                        .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -213,6 +203,7 @@ fun KpiStatCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
@@ -227,6 +218,10 @@ fun KpiStatCard(
     }
 }
 
+/**
+ * 3D SIM Selector Bar matching the HTML reference:
+ * `surface-3d` rounded pill container with active `btn-3d-royal-blue` button.
+ */
 @Composable
 fun SimSelectorBar(
     selectedSim: Int,
@@ -234,52 +229,55 @@ fun SimSelectorBar(
     includeAll: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val ext = AlKamelTheme.colors
     val options = buildList {
         if (includeAll) add(0 to "الكل")
         add(1 to ArabicTextFormat.simLabel(1))
         add(2 to ArabicTextFormat.simLabel(2))
     }
-    Surface(
+    Surface3D(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(AlKamelRadius.md),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(AlKamelSizes.cardStroke, ext.cardBorder)
+        cornerRadius = 18.dp,
+        elevation = 6.dp,
+        contentPadding = PaddingValues(4.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(AlKamelSpacing.xxs),
-            horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xxs)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             options.forEach { (value, label) ->
                 val active = selectedSim == value
-                val activeBg = when (value) {
-                    1 -> ext.sim1
-                    2 -> ext.sim2
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                val interactionSource = remember { MutableInteractionSource() }
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = AlKamelSizes.minTouchTarget)
-                        .clip(RoundedCornerShape(AlKamelRadius.sm))
-                        .pressScale(interactionSource, pressedScale = 0.96f)
-                        .testTag("sim_selector_$value")
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(),
-                            onClick = { onSelect(value) }
-                        ),
-                    shape = RoundedCornerShape(AlKamelRadius.sm),
-                    color = if (active) activeBg else Color.Transparent
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                if (active) {
+                    GradientButton3D(
+                        text = label,
+                        variant = Button3DVariant.ROYAL_BLUE,
+                        cornerRadius = 14.dp,
+                        minHeight = 44.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        tag = "sim_selector_$value",
+                        onClick = { onSelect(value) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .pressScale(interactionSource, pressedScale = 0.96f)
+                            .testTag("sim_selector_$value")
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = ripple(),
+                                onClick = { onSelect(value) }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.Bold,
+                            color = AlKamelTheme.colors.textMuted
                         )
                     }
                 }
@@ -297,36 +295,33 @@ fun FeatureActionCard(
     modifier: Modifier = Modifier,
     badgeText: String? = null,
     accentColor: Color = MaterialTheme.colorScheme.primary,
+    accentRightBarColor: Color? = null,
+    enableTilt: Boolean = false,
     tag: String = ""
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(AlKamelRadius.md))
-            .pressScale(interactionSource)
-            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(),
-                onClick = onClick
-            ),
-        shape = RoundedCornerShape(AlKamelRadius.md),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(AlKamelSizes.cardStroke, AlKamelTheme.colors.cardBorder)
+    val ext = AlKamelTheme.colors
+    Surface3D(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 18.dp,
+        accentRightBarColor = accentRightBarColor,
+        enableTilt = enableTilt,
+        maxTiltAngle = 8f,
+        elevation = 7.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        onClick = onClick,
+        tag = tag
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .padding(horizontal = AlKamelSpacing.md, vertical = AlKamelSpacing.sm),
+                .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(AlKamelSizes.iconBoxMedium)
-                    .clip(RoundedCornerShape(AlKamelRadius.sm))
-                    .background(accentColor.copy(alpha = 0.12f)),
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = if (ext.isDark) 0.16f else 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -341,6 +336,7 @@ fun FeatureActionCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -357,14 +353,15 @@ fun FeatureActionCard(
             if (!badgeText.isNullOrBlank()) {
                 Spacer(modifier = Modifier.width(AlKamelSpacing.xs))
                 Surface(
-                    shape = RoundedCornerShape(AlKamelRadius.pill),
-                    color = accentColor.copy(alpha = 0.14f)
+                    shape = RoundedCornerShape(10.dp),
+                    color = accentColor
                 ) {
                     Text(
                         text = badgeText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -372,7 +369,7 @@ fun FeatureActionCard(
             Icon(
                 imageVector = AlKamelIcons.Chevron,
                 contentDescription = null,
-                tint = AlKamelTheme.colors.textMuted,
+                tint = ext.textMuted,
                 modifier = Modifier.size(AlKamelSizes.iconMedium)
             )
         }

@@ -284,23 +284,59 @@ class PremiumRedesignAnalyticsRobolectricTest {
     }
 
     @Test
-    fun `tri-color wallet accent maps OneCash Red, Jawali Orange, and PayU Blue`() {
+    fun `tri-color 3D wallet accent maps OneCash Orange, Jawali Blue, and Jaib Crimson`() {
         assertEquals(
-            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
             ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("ون كاش")
         )
         assertEquals(
-            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
             ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("جوالي")
         )
         assertEquals(
-            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
-            ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("بيي يو")
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("جيب")
         )
     }
 
     @Test
-    fun `dashboard renders real Bento wallet cards and switches dark and light modes cleanly`() {
+    fun `quick card dispatcher prevents duplicates and never deletes card before SMS confirmation`() {
+        // Seed 2 real cards in SIM 1 category 100
+        CardStore.addCategory(context, 100, 1)
+        CardStore.addCards(context, 100, "1009990001\n1009990002", 1)
+        val initialCount = CardStore.count(context, 100, 1)
+        assertTrue(initialCount >= 2)
+
+        val fixedNow = 1_760_000_000_000L
+        val first = ye.alkamel.cardsender.ui.components.QuickCardDispatcher.enqueueSafeCardSale(
+            context = context,
+            rawPhone = "771234567",
+            amount = 100,
+            sim = 1,
+            nowMillis = fixedNow,
+            autoProcess = false
+        )
+        assertTrue(first.success)
+
+        // Stock must remain completely untouched until SmsSentReceiver confirms RESULT_OK
+        assertEquals(initialCount, CardStore.count(context, 100, 1))
+
+        // Second tap within dedup window must be rejected as duplicate
+        val second = ye.alkamel.cardsender.ui.components.QuickCardDispatcher.enqueueSafeCardSale(
+            context = context,
+            rawPhone = "771234567",
+            amount = 100,
+            sim = 1,
+            nowMillis = fixedNow + 2_000L,
+            autoProcess = false
+        )
+        assertEquals(false, second.success)
+        assertTrue(second.duplicateBlocked)
+        assertEquals(initialCount, CardStore.count(context, 100, 1))
+    }
+
+    @Test
+    fun `dashboard renders real 3D Bento wallet cards and switches dark and light modes cleanly`() {
         var darkState = true
         val state = DashboardUiState(
             isLoading = false,
@@ -329,8 +365,8 @@ class PremiumRedesignAnalyticsRobolectricTest {
                 ),
                 ye.alkamel.cardsender.ui.viewmodel.DashboardWalletSummary(
                     id = 3L,
-                    name = "بيي يو",
-                    senderAddress = "PayU",
+                    name = "جيب",
+                    senderAddress = "Jaib",
                     enabled = false,
                     balance = 0.0,
                     subscribersCount = 1
@@ -363,13 +399,16 @@ class PremiumRedesignAnalyticsRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Toggle Dark -> Light directly via top-bar button
+        // Toggle Dark -> Light directly via branded 3D header button
         composeRule.onNodeWithTag("dashboard_theme_toggle_button").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_theme_toggle_button").performClick()
         composeRule.waitForIdle()
         assertEquals(false, darkState)
 
-        // Scroll vertical dashboard list to the horizontal Bento wallets row and confirm wallet card visible
+        // Quick Send button present in branded 3D header
+        composeRule.onNodeWithTag("header_quick_send_button").assertIsDisplayed()
+
+        // Scroll vertical dashboard list to the horizontal 3D Bento wallets row and confirm wallet card visible
         composeRule.onNodeWithTag("dashboard_lazy_column").performScrollToNode(hasTestTag("dashboard_wallets_row"))
         composeRule.onNodeWithTag("dashboard_wallet_card_1").assertIsDisplayed()
     }

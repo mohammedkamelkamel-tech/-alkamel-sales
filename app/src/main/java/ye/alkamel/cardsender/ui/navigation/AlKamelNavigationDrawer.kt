@@ -74,11 +74,11 @@ fun AlKamelNavigationDrawerContent(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
         ) {
-            // Tri-Color Royal Blue Executive Header
+            // Tri-Color 3D Executive Header
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AlkamelColors.BlueHeroGradient)
+                    .background(AlkamelColors.ExecutiveHeroGradient)
                     .statusBarsPadding()
                     .padding(horizontal = AlKamelSpacing.lg, vertical = AlKamelSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
@@ -111,13 +111,13 @@ fun AlKamelNavigationDrawerContent(
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.Black,
                                 color = Color.White
                             )
                             Text(
-                                text = "AlKamel Sales • Bento Pro",
+                                text = "AlKamel Sales • 3D Pro",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.84f)
+                                color = Color.White.copy(alpha = 0.88f)
                             )
                         }
                     }

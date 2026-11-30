@@ -1,0 +1,601 @@
+package ye.alkamel.cardsender.ui.components
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import ye.alkamel.cardsender.CardQueueProcessor
+import ye.alkamel.cardsender.CardStore
+import ye.alkamel.cardsender.LoanManager
+import ye.alkamel.cardsender.LoanSmsSentReceiver
+import ye.alkamel.cardsender.PendingQueue
+import ye.alkamel.cardsender.SmsDedup
+import ye.alkamel.cardsender.StorageConstants
+import ye.alkamel.cardsender.ui.theme.AlKamelIcons
+import ye.alkamel.cardsender.ui.theme.AlKamelTheme
+import ye.alkamel.cardsender.ui.theme.AlkamelColors
+import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
+
+/**
+ * Safe manual dispatch helper for «إرسال / بيع كرت سريع».
+ *
+ * Strictly preserves all business invariants:
+ * - Normal card sales go through [PendingQueue] -> [CardQueueProcessor] -> [SmsSentReceiver];
+ *   cards are NEVER deleted from [CardStore] until Android confirms RESULT_OK.
+ * - Duplicate clicks within the dedup window are rejected via [SmsDedup] and [PendingQueue] fingerprint check.
+ * - Loan issuance validates eligibility & prevents concurrent/duplicate loans via [LoanManager],
+ *   and returns the card to inventory immediately on SMS submission failure or non-OK callback.
+ */
+object QuickCardDispatcher {
+    data class DispatchOutcome(
+        val success: Boolean,
+        val message: String,
+        val duplicateBlocked: Boolean = false
+    )
+
+    fun normalizePhone(raw: String): String {
+        val digits = raw.filter(Char::isDigit)
+        return if (digits.startsWith("967") && digits.length >= 12) digits.takeLast(9) else digits
+    }
+
+    fun resolveSubscriptionId(context: Context, sim: Int): Int {
+        val targetSlot = if (sim == 2) 1 else 0
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+            runCatching {
+                val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                val match = subMgr?.activeSubscriptionInfoList?.firstOrNull { it.simSlotIndex == targetSlot }
+                if (match != null) return match.subscriptionId
+            }
+        }
+        val fallback = SubscriptionManager.getDefaultSmsSubscriptionId()
+        return if (fallback != SubscriptionManager.INVALID_SUBSCRIPTION_ID) fallback else targetSlot
+    }
+
+    fun enqueueSafeCardSale(
+        context: Context,
+        rawPhone: String,
+        amount: Int,
+        sim: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+        autoProcess: Boolean = true
+    ): DispatchOutcome {
+        val phone = normalizePhone(rawPhone)
+        if (phone.length < 7) {
+            return DispatchOutcome(false, "أدخل رقم جوال صحيحاً (7 أرقام على الأقل)")
+        }
+        val safeSim = if (sim == 2) 2 else 1
+        val available = CardStore.count(context, amount, safeSim)
+        if (available <= 0) {
+            return DispatchOutcome(
+                false,
+                "لا توجد كروت متاحة لفئة ${ArabicTextFormat.riyal(amount)} على ${ArabicTextFormat.simLabel(safeSim)}"
+            )
+        }
+        val bucket = nowMillis / 10_000L
+        val fingerprint = "manual_${safeSim}_${amount}_${phone}_$bucket"
+        if (SmsDedup.wasProcessed(context, fingerprint)) {
+            return DispatchOutcome(
+                success = false,
+                message = "تمت معالجة هذا الإرسال مسبقاً؛ مُنع التكرار تلقائياً",
+                duplicateBlocked = true
+            )
+        }
+        val subId = resolveSubscriptionId(context, safeSim)
+        val queued = PendingQueue.enqueue(
+            context = context,
+            fingerprint = fingerprint,
+            amount = amount,
+            phone = phone,
+            sim = safeSim,
+            subscriptionId = subId
+        )
+        if (!queued) {
+            return DispatchOutcome(
+                success = false,
+                message = "هذه العملية موجودة بالفعل في طابور الإرسال؛ مُنع التكرار",
+                duplicateBlocked = true
+            )
+        }
+        if (autoProcess) {
+            CardQueueProcessor.process(context)
+        }
+        return DispatchOutcome(
+            success = true,
+            message = "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} للرقم $phone بأمان (لن يُحذف الكرت إلا بعد تأكيد SMS)"
+        )
+    }
+
+    fun dispatchSafeLoan(
+        context: Context,
+        rawPhone: String,
+        sim: Int
+    ): DispatchOutcome {
+        if (!LoanManager.isServiceEnabled(context)) {
+            return DispatchOutcome(false, "خدمة صرف السلف الجديدة متوقفة حالياً من إعدادات سلفني")
+        }
+        val phone = LoanManager.normalizePhone(rawPhone)
+        val eligibility = LoanManager.eligibility(context, phone)
+        if (!eligibility.eligible) {
+            return DispatchOutcome(false, eligibility.reason.ifBlank { "العميل غير مؤهل للسلفة حالياً" })
+        }
+        val safeSim = if (sim == 2) 2 else 1
+        val loanId = LoanManager.createPending(context, phone, safeSim)
+            ?: return DispatchOutcome(false, "لدى العميل سلفة نشطة أو طلب قيد المعالجة بالفعل", duplicateBlocked = true)
+
+        val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, safeSim)
+        if (card.isNullOrBlank()) {
+            LoanManager.finishRequest(context, loanId, false)
+            return DispatchOutcome(
+                false,
+                "لا يتوفر كرت فئة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} في ${ArabicTextFormat.simLabel(safeSim)}"
+            )
+        }
+        LoanManager.attachCard(context, loanId, card)
+        return try {
+            val subId = resolveSubscriptionId(context, safeSim)
+            val message = "شبكة الكامل - سلفة ${LoanManager.LOAN_AMOUNT} ريال - رقم الكرت👇\n$card"
+            val manager = SmsManager.getSmsManagerForSubscriptionId(subId)
+            val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
+                action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId"
+                putExtra("loan_id", loanId)
+                putExtra("loan_phone", phone)
+                putExtra("loan_card", card)
+                putExtra("loan_sim", safeSim)
+            }
+            val pending = PendingIntent.getBroadcast(
+                context,
+                loanId.hashCode(),
+                callback,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            manager.sendTextMessage(phone, null, message, pending, null)
+            DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} للرقم $phone")
+        } catch (e: Exception) {
+            CardStore.returnCard(context, LoanManager.LOAN_AMOUNT, card, safeSim)
+            LoanManager.finishRequest(context, loanId, false)
+            DispatchOutcome(false, "تعذر إرسال رسالة السلفة وأُعيد الكرت للمخزون: ${e.message.orEmpty()}")
+        }
+    }
+}
+
+/**
+ * 3D Quick Send / Sell Card Bottom Sheet matching `#sendCardSheet` from the interactive 3D reference.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickSendCardBottomSheet(
+    initialSim: Int = 1,
+    initialCategory: Int? = null,
+    initialAsLoan: Boolean = false,
+    onDismiss: () -> Unit,
+    onDispatched: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val ext = AlKamelTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var selectedSim by remember(initialSim) { mutableIntStateOf(if (initialSim == 2) 2 else 1) }
+    var phoneText by remember { mutableStateOf("") }
+    var asLoan by remember(initialAsLoan) { mutableStateOf(initialAsLoan) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+
+    val categories = remember(selectedSim) {
+        val loaded = CardStore.categories(context, selectedSim)
+        if (loaded.isNotEmpty()) loaded else listOf(100, 200, 250, 500)
+    }
+    val categoryCounts = remember(categories, selectedSim) {
+        categories.associateWith { CardStore.count(context, it, selectedSim) }
+    }
+    var selectedCategory by remember(categories, initialCategory, asLoan) {
+        val preferred = when {
+            asLoan && LoanManager.LOAN_AMOUNT in categories -> LoanManager.LOAN_AMOUNT
+            initialCategory != null && initialCategory in categories -> initialCategory
+            else -> categories.firstOrNull() ?: 100
+        }
+        mutableIntStateOf(preferred)
+    }
+
+    fun executeDispatch() {
+        val outcome = if (asLoan) {
+            QuickCardDispatcher.dispatchSafeLoan(context, phoneText, selectedSim)
+        } else {
+            QuickCardDispatcher.enqueueSafeCardSale(
+                context = context,
+                rawPhone = phoneText,
+                amount = selectedCategory,
+                sim = selectedSim
+            )
+        }
+        statusMessage = outcome.message
+        statusIsError = !outcome.success
+        Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
+        if (outcome.success) {
+            onDispatched()
+            onDismiss()
+        }
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            executeDispatch()
+        } else {
+            statusIsError = true
+            statusMessage = "يلزم منح صلاحية إرسال الرسائل SMS لتنفيذ الإرسال الفوري"
+        }
+    }
+
+    val sheetBg = Brush.linearGradient(
+        colors = listOf(ext.surfaceElevated, MaterialTheme.colorScheme.surface)
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_send_sheet")
+                .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+                .background(sheetBg)
+                .border(
+                    width = 1.dp,
+                    color = ext.cardBorder,
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Centered Drag Handle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(48.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(ext.textMuted.copy(alpha = 0.45f))
+            )
+
+            // Header Row: Title + Circular Recessed Close Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "إرسال / بيع كرت سريع",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Recessed3D(
+                    modifier = Modifier.size(38.dp),
+                    cornerRadius = 19.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    tag = "quick_send_close_btn",
+                    onClick = onDismiss
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "إغلاق",
+                        tint = ext.textMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.Center)
+                    )
+                }
+            }
+
+            // SIM 1 / SIM 2 Toggle
+            SimSelectorBar(
+                selectedSim = selectedSim,
+                onSelect = { selectedSim = it },
+                includeAll = false
+            )
+
+            // Recessed Recipient Phone Input (LTR Monospace Digits)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "رقم هاتف المستلم",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = ext.textMuted
+                )
+                Recessed3D(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        BasicTextField(
+                            value = phoneText,
+                            onValueChange = { input ->
+                                phoneText = input.filter { it.isDigit() || it == '+' }.take(14)
+                                statusMessage = null
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Start
+                            ),
+                            cursorBrush = SolidColor(AlkamelColors.BrandOrangeBright),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_send_phone_input"),
+                            decorationBox = { innerTextField ->
+                                if (phoneText.isEmpty()) {
+                                    Text(
+                                        text = "771234567",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = ext.textMuted.copy(alpha = 0.65f)
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 4-Column Denomination Pills (from real CardStore categories)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "اختر فئة الكرت",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = ext.textMuted
+                    )
+                    val selCount = categoryCounts[selectedCategory] ?: 0
+                    Text(
+                        text = "المتاح: ${ArabicTextFormat.number(selCount)} كرت",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selCount > 0) ext.brandOrange else AlkamelColors.BrandRed
+                    )
+                }
+
+                val rows = categories.take(8).chunked(4)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { rowCats ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowCats.forEach { amount ->
+                                val active = (if (asLoan) LoanManager.LOAN_AMOUNT else selectedCategory) == amount
+                                val stock = categoryCounts[amount] ?: 0
+                                val shape = RoundedCornerShape(14.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_send_cat_$amount")
+                                        .then(
+                                            if (active) {
+                                                Modifier
+                                                    .shadow(
+                                                        elevation = 8.dp,
+                                                        shape = shape,
+                                                        ambientColor = AlkamelColors.BrandRed.copy(alpha = 0.45f),
+                                                        spotColor = AlkamelColors.BrandOrangeBright.copy(alpha = 0.45f)
+                                                    )
+                                                    .clip(shape)
+                                                    .background(AlkamelColors.OrangeRed3DGradient)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
+                                            } else {
+                                                Modifier
+                                                    .clip(shape)
+                                                    .background(
+                                                        Brush.linearGradient(
+                                                            listOf(ext.surfaceElevated, MaterialTheme.colorScheme.surface)
+                                                        )
+                                                    )
+                                                    .border(1.dp, ext.cardBorder, shape)
+                                            }
+                                        )
+                                        .clickable(enabled = !asLoan || amount == LoanManager.LOAN_AMOUNT) {
+                                            selectedCategory = amount
+                                            statusMessage = null
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = ArabicTextFormat.number(amount),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Black,
+                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "${ArabicTextFormat.number(stock)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = if (active) Color.White.copy(alpha = 0.85f) else ext.textMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(4 - rowCats.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recessed Loan Toggle Row matching HTML
+            Recessed3D(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                tag = "quick_send_loan_row",
+                onClick = {
+                    asLoan = !asLoan
+                    if (asLoan) selectedCategory = LoanManager.LOAN_AMOUNT
+                    statusMessage = null
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Checkbox(
+                        checked = asLoan,
+                        onCheckedChange = { checked ->
+                            asLoan = checked
+                            if (checked) selectedCategory = LoanManager.LOAN_AMOUNT
+                            statusMessage = null
+                        },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = AlkamelColors.BrandRed,
+                            uncheckedColor = ext.textMuted,
+                            checkmarkColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("quick_send_loan_checkbox")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "تسجيل العملية كـ \"سلفة\" آجلة",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (asLoan) {
+                            Text(
+                                text = "فئة السلفة المعتمدة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} • تخضع لقواعد سلفني",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AlkamelColors.BrandOrangeBright,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Optional Validation / Feedback Strip
+            statusMessage?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (statusIsError) ext.dangerContainer else ext.successContainer,
+                    border = BorderStroke(1.dp, if (statusIsError) ext.dangerStroke else ext.successStroke),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (statusIsError) ext.danger else ext.success,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // Primary 3D Orange-Red Submit CTA
+            GradientButton3D(
+                text = if (asLoan) "تأكيد صرف السلفة الفوري" else "تأكيد الإرسال الفوري",
+                icon = AlKamelIcons.Bolt,
+                variant = Button3DVariant.ORANGE_RED,
+                cornerRadius = 18.dp,
+                minHeight = 52.dp,
+                modifier = Modifier.fillMaxWidth(),
+                tag = "quick_send_confirm_btn",
+                onClick = {
+                    val hasSmsPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.SEND_SMS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!hasSmsPermission) {
+                        smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                    } else {
+                        executeDispatch()
+                    }
+                }
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}

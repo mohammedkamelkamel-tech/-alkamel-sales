@@ -366,6 +366,9 @@ class Phase8UiBindingRobolectricTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("sales_mode_sales").performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("sales_search_bar"))
         composeRule.onNodeWithTag("sales_search_bar").performTextReplacement("8877665544")
         composeRule.waitForIdle()

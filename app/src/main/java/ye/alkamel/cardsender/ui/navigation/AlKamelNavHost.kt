@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -39,12 +40,16 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +76,7 @@ import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.SmsArchiveActivity
 import ye.alkamel.cardsender.ui.components.PremiumScreenBackground
+import ye.alkamel.cardsender.ui.components.QuickSendCardBottomSheet
 import ye.alkamel.cardsender.ui.screens.AddCardsScreen
 import ye.alkamel.cardsender.ui.screens.AlternateNumbersScreen
 import ye.alkamel.cardsender.ui.screens.AutoWalletsScreen
@@ -107,6 +113,12 @@ private data class PrimaryNavTab(
     val tag: String
 )
 
+private data class QuickSendSheetRequest(
+    val sim: Int = 1,
+    val preselectedCategory: Int? = null,
+    val asLoan: Boolean = false
+)
+
 private val primaryTabs = listOf(
     PrimaryNavTab(
         AppRoute.Dashboard,
@@ -125,8 +137,8 @@ private val primaryTabs = listOf(
     PrimaryNavTab(
         AppRoute.Sales,
         R.string.nav_sales,
-        AlKamelIcons.NavSalesActive,
-        AlKamelIcons.NavSalesInactive,
+        AlKamelIcons.Loans,
+        AlKamelIcons.Loans,
         "nav_tab_sales"
     ),
     PrimaryNavTab(
@@ -154,6 +166,7 @@ fun AlKamelNavHost(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val dashboardListState = rememberLazyListState()
+    var quickSendRequest by remember { mutableStateOf<QuickSendSheetRequest?>(null) }
 
     val dashboardState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -212,6 +225,14 @@ fun AlKamelNavHost(
         dashboardViewModel.refresh(force = true)
     }
 
+    fun openQuickSend(asLoan: Boolean = false, category: Int? = null, sim: Int = 1) {
+        quickSendRequest = QuickSendSheetRequest(
+            sim = if (sim == 2) 2 else 1,
+            preselectedCategory = category,
+            asLoan = asLoan
+        )
+    }
+
     fun badgeCountFor(route: AppRoute): Int = when (route) {
         AppRoute.Inventory -> dashboardState.lowStockAlerts.size
         AppRoute.Operations -> dashboardState.pendingQueueCount
@@ -242,7 +263,7 @@ fun AlKamelNavHost(
                     containerColor = Color.Transparent,
                     bottomBar = {
                         if (isPrimaryTab && !useNavigationRail) {
-                            FloatingPillBottomNavBar(
+                            FloatingPillBottomNavBar3D(
                                 tabs = primaryTabs,
                                 isSelected = { tab -> currentDestination?.hasRoute(tab.route::class) == true },
                                 badgeCountFor = ::badgeCountFor,
@@ -304,7 +325,7 @@ fun AlKamelNavHost(
                                 popEnterTransition = { AlKamelMotion.tabEnter() },
                                 popExitTransition = { AlKamelMotion.tabExit() }
                             ) {
-                                // Group 1: 5 Primary Operational Tabs
+                                // Group 1: 5 Primary Operational Tabs (3D HTML Parity)
                                 composable<AppRoute.Dashboard> {
                                     DashboardScreen(
                                         state = dashboardState,
@@ -316,7 +337,11 @@ fun AlKamelNavHost(
                                         onOpenTab = ::switchToTab,
                                         onNavigateSubRoute = ::navigateSubRoute,
                                         onOpenSmsArchive = ::openSmsArchive,
-                                        onOpenBatterySettings = ::openBatterySettings
+                                        onOpenBatterySettings = ::openBatterySettings,
+                                        onOpenQuickSend = { asLoan ->
+                                            val sim = if (dashboardState.selectedSim == 2) 2 else 1
+                                            openQuickSend(asLoan = asLoan, sim = sim)
+                                        }
                                     )
                                 }
                                 composable<AppRoute.Inventory> {
@@ -324,14 +349,21 @@ fun AlKamelNavHost(
                                         onOpenDrawer = ::openDrawer,
                                         onNavigateSubRoute = ::navigateSubRoute,
                                         onDataChanged = ::notifyDashboardDataChanged,
-                                        dataVersion = dashboardState.dataVersion
+                                        dataVersion = dashboardState.dataVersion,
+                                        alertBadgeCount = dashboardState.totalAlertBadgeCount,
+                                        onOpenQuickSend = { category, sim ->
+                                            openQuickSend(asLoan = false, category = category, sim = sim)
+                                        }
                                     )
                                 }
                                 composable<AppRoute.Sales> {
                                     SalesScreen(
                                         onOpenDrawer = ::openDrawer,
                                         onNavigateSubRoute = ::navigateSubRoute,
-                                        dataVersion = dashboardState.dataVersion
+                                        onDataChanged = ::notifyDashboardDataChanged,
+                                        dataVersion = dashboardState.dataVersion,
+                                        alertBadgeCount = dashboardState.totalAlertBadgeCount,
+                                        onOpenQuickSend = { openQuickSend() }
                                     )
                                 }
                                 composable<AppRoute.Operations> {
@@ -339,14 +371,19 @@ fun AlKamelNavHost(
                                         onOpenDrawer = ::openDrawer,
                                         onNavigateSubRoute = ::navigateSubRoute,
                                         onDataChanged = ::notifyDashboardDataChanged,
-                                        dataVersion = dashboardState.dataVersion
+                                        dataVersion = dashboardState.dataVersion,
+                                        alertBadgeCount = dashboardState.totalAlertBadgeCount,
+                                        onOpenQuickSend = { asLoan -> openQuickSend(asLoan = asLoan) }
                                     )
                                 }
                                 composable<AppRoute.Services> {
                                     ServicesHubScreen(
                                         onOpenDrawer = ::openDrawer,
                                         onNavigateSubRoute = ::navigateSubRoute,
-                                        dataVersion = dashboardState.dataVersion
+                                        onDataChanged = ::notifyDashboardDataChanged,
+                                        dataVersion = dashboardState.dataVersion,
+                                        alertBadgeCount = dashboardState.totalAlertBadgeCount,
+                                        onOpenQuickSend = { openQuickSend() }
                                     )
                                 }
 
@@ -526,28 +563,38 @@ fun AlKamelNavHost(
                         }
                     }
                 }
+
+                // Shared 3D Quick Send / Sell Card Bottom Sheet accessible from every primary screen
+                quickSendRequest?.let { req ->
+                    QuickSendCardBottomSheet(
+                        initialSim = req.sim,
+                        initialCategory = req.preselectedCategory,
+                        initialAsLoan = req.asLoan,
+                        onDismiss = { quickSendRequest = null },
+                        onDispatched = { notifyDashboardDataChanged() }
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Floating Pill Bottom Navigation Bar (50.dp pill dock) with Vibrant Orange-to-Red active pill
- * that expands to show icon + Arabic label, while inactive tabs remain clean icons with badges.
+ * 3D Floating Pill Bottom Navigation Dock matching `.floating-pill-3d`:
+ * Translucent elevated pill with crisp top specular bevel, deep drop shadow, and
+ * tactile Orange-to-Crimson 3D glowing active pill displaying icon + Arabic label.
  */
 @Composable
-private fun FloatingPillBottomNavBar(
+private fun FloatingPillBottomNavBar3D(
     tabs: List<PrimaryNavTab>,
     isSelected: (PrimaryNavTab) -> Boolean,
     badgeCountFor: (AppRoute) -> Int,
     onSelectTab: (AppRoute) -> Unit
 ) {
     val ext = AlKamelTheme.colors
-    val activePillBrush = remember {
-        Brush.horizontalGradient(
-            listOf(AlkamelColors.BrandOrangeBright, AlkamelColors.BrandRed)
-        )
-    }
+    val dockShape = RoundedCornerShape(AlkamelDimens.PillCorner)
+    val pillShape = RoundedCornerShape(AlkamelDimens.PillCorner)
+    val bevelTop = ext.bevelTop
 
     Box(
         modifier = Modifier
@@ -559,11 +606,25 @@ private fun FloatingPillBottomNavBar(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("floating_pill_nav_bar"),
-            shape = RoundedCornerShape(AlkamelDimens.PillCorner),
+                .testTag("floating_pill_nav_bar")
+                .shadow(
+                    elevation = if (ext.isDark) 18.dp else 14.dp,
+                    shape = dockShape,
+                    ambientColor = ext.bevelBottom,
+                    spotColor = ext.bevelBottom
+                )
+                .drawWithContent {
+                    drawContent()
+                    drawLine(
+                        color = bevelTop,
+                        start = Offset(24.dp.toPx(), 1.dp.toPx()),
+                        end = Offset(size.width - 24.dp.toPx(), 1.dp.toPx()),
+                        strokeWidth = 1.2.dp.toPx()
+                    )
+                },
+            shape = dockShape,
             color = ext.dockSurface,
-            border = BorderStroke(1.dp, ext.cardBorder),
-            shadowElevation = if (ext.isDark) 8.dp else 10.dp
+            border = BorderStroke(1.dp, ext.cardBorder)
         ) {
             Row(
                 modifier = Modifier
@@ -585,10 +646,30 @@ private fun FloatingPillBottomNavBar(
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(AlkamelDimens.PillCorner))
                             .then(
-                                if (selected) Modifier.background(activePillBrush)
-                                else Modifier
+                                if (selected) {
+                                    Modifier
+                                        .shadow(
+                                            elevation = 10.dp,
+                                            shape = pillShape,
+                                            ambientColor = AlkamelColors.BrandRed.copy(alpha = 0.50f),
+                                            spotColor = AlkamelColors.BrandOrangeBright.copy(alpha = 0.55f)
+                                        )
+                                        .clip(pillShape)
+                                        .background(AlkamelColors.OrangeRed3DGradient)
+                                        .border(1.dp, Color.White.copy(alpha = 0.28f), pillShape)
+                                        .drawWithContent {
+                                            drawContent()
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.42f),
+                                                start = Offset(14.dp.toPx(), 1.dp.toPx()),
+                                                end = Offset(size.width - 14.dp.toPx(), 1.dp.toPx()),
+                                                strokeWidth = 1.2.dp.toPx()
+                                            )
+                                        }
+                                } else {
+                                    Modifier.clip(pillShape)
+                                }
                             )
                             .semantics { this.selected = selected }
                             .testTag(tab.tag)
@@ -599,7 +680,7 @@ private fun FloatingPillBottomNavBar(
                                 onClick = { onSelectTab(tab.route) }
                             )
                             .padding(
-                                horizontal = if (selected) 16.dp else 12.dp,
+                                horizontal = if (selected) 15.dp else 11.dp,
                                 vertical = 10.dp
                             ),
                         contentAlignment = Alignment.Center
@@ -620,7 +701,7 @@ private fun FloatingPillBottomNavBar(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis

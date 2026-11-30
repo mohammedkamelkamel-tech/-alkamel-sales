@@ -5,9 +5,9 @@
 
     <!-- Navigation Tabs -->
     <string name="nav_dashboard">الرئيسية</string>
-    <string name="nav_inventory">المخزون</string>
-    <string name="nav_sales">المبيعات</string>
-    <string name="nav_operations">العمليات</string>
+    <string name="nav_inventory">الكروت</string>
+    <string name="nav_sales">المحافظ</string>
+    <string name="nav_operations">السجل</string>
     <string name="nav_services">الخدمات</string>
 
     <!-- Activation -->
