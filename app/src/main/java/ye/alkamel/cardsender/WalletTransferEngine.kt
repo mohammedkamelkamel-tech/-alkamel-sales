@@ -298,15 +298,20 @@ object WalletTransferEngine {
 
         // Phase 2: Dispatch card SMS OUTSIDE AutoWalletGate.lock so SmsManager IPC never blocks other receivers.
         val sendResult = try {
-            WalletSmsSender.sendCard(
-                context = app,
-                phone = dispatch.subscriberPhone,
-                card = dispatch.cardNumber,
-                amount = dispatch.cardCategory,
-                sim = dispatch.cardSim,
-                subscriptionId = subscriptionId,
-                operationUid = dispatch.operationUid
-            )
+            val sendRoute = SimRouting.resolveForSending(app, dispatch.cardSim, subscriptionId)
+            if (!sendRoute.isValid) {
+                CardSendResult(false, sendRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال؛ بقي الكرت في المخزون")
+            } else {
+                WalletSmsSender.sendCard(
+                    context = app,
+                    phone = dispatch.subscriberPhone,
+                    card = dispatch.cardNumber,
+                    amount = dispatch.cardCategory,
+                    sim = dispatch.cardSim,
+                    subscriptionId = sendRoute.subscriptionId,
+                    operationUid = dispatch.operationUid
+                )
+            }
         } catch (e: Exception) {
             CardSendResult(false, e.localizedMessage ?: "تعذر إرسال رسالة الكرت؛ بقي الكرت في المخزون")
         }

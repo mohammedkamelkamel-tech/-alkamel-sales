@@ -8,8 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
-import android.telephony.SmsManager
-import android.telephony.SubscriptionManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,6 +74,7 @@ import ye.alkamel.cardsender.CardStore
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.LoanSmsSentReceiver
 import ye.alkamel.cardsender.PendingQueue
+import ye.alkamel.cardsender.SimRouting
 import ye.alkamel.cardsender.SmsDedup
 import ye.alkamel.cardsender.StorageConstants
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
@@ -174,16 +173,7 @@ object QuickCardDispatcher {
     }
 
     fun resolveSubscriptionId(context: Context, sim: Int): Int {
-        val targetSlot = if (sim == 2) 1 else 0
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
-            runCatching {
-                val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-                val match = subMgr?.activeSubscriptionInfoList?.firstOrNull { it.simSlotIndex == targetSlot }
-                if (match != null) return match.subscriptionId
-            }
-        }
-        val fallback = SubscriptionManager.getDefaultSmsSubscriptionId()
-        return if (fallback != SubscriptionManager.INVALID_SUBSCRIPTION_ID) fallback else targetSlot
+        return SimRouting.resolveSubscriptionForSim(context, sim).subscriptionId
     }
 
     fun enqueueSafeCardSale(
@@ -198,12 +188,19 @@ object QuickCardDispatcher {
         if (phone.length < 7) {
             return DispatchOutcome(false, "أدخل رقم جوال صحيحاً (7 أرقام على الأقل)")
         }
-        val safeSim = if (sim == 2) 2 else 1
+        val safeSim = SimRouting.normalizeSim(sim)
         val available = CardStore.count(context, amount, safeSim)
         if (available <= 0) {
             return DispatchOutcome(
                 false,
                 "لا توجد كروت متاحة لفئة ${ArabicTextFormat.riyal(amount)} على ${ArabicTextFormat.simLabel(safeSim)}"
+            )
+        }
+        val simResolution = SimRouting.resolveSubscriptionForSim(context, safeSim)
+        if (!simResolution.isValid) {
+            return DispatchOutcome(
+                false,
+                simResolution.errorMessage ?: "تعذر تحديد ${ArabicTextFormat.simLabel(safeSim)} بدقة"
             )
         }
         val bucket = nowMillis / 10_000L
@@ -215,14 +212,13 @@ object QuickCardDispatcher {
                 duplicateBlocked = true
             )
         }
-        val subId = resolveSubscriptionId(context, safeSim)
         val queued = PendingQueue.enqueue(
             context = context,
             fingerprint = fingerprint,
             amount = amount,
             phone = phone,
             sim = safeSim,
-            subscriptionId = subId
+            subscriptionId = simResolution.subscriptionId
         )
         if (!queued) {
             return DispatchOutcome(
@@ -236,7 +232,7 @@ object QuickCardDispatcher {
         }
         return DispatchOutcome(
             success = true,
-            message = "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} للرقم $phone بأمان (لن يُحذف الكرت إلا بعد تأكيد SMS)"
+            message = "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone بأمان"
         )
     }
 
@@ -253,7 +249,14 @@ object QuickCardDispatcher {
         if (!eligibility.eligible) {
             return DispatchOutcome(false, eligibility.reason.ifBlank { "العميل غير مؤهل للسلفة حالياً" })
         }
-        val safeSim = if (sim == 2) 2 else 1
+        val safeSim = SimRouting.normalizeSim(sim)
+        val simResolution = SimRouting.resolveSubscriptionForSim(context, safeSim)
+        if (!simResolution.isValid) {
+            return DispatchOutcome(
+                false,
+                simResolution.errorMessage ?: "تعذر تحديد ${ArabicTextFormat.simLabel(safeSim)} بدقة"
+            )
+        }
         val loanId = LoanManager.createPending(context, phone, safeSim)
             ?: return DispatchOutcome(false, "لدى العميل سلفة نشطة أو طلب قيد المعالجة بالفعل", duplicateBlocked = true)
 
@@ -267,9 +270,8 @@ object QuickCardDispatcher {
         }
         LoanManager.attachCard(context, loanId, card)
         return try {
-            val subId = resolveSubscriptionId(context, safeSim)
             val message = "شبكة الكامل - سلفة ${LoanManager.LOAN_AMOUNT} ريال - رقم الكرت👇\n$card"
-            val manager = SmsManager.getSmsManagerForSubscriptionId(subId)
+            val manager = SimRouting.smsManagerForSubscription(context, simResolution.subscriptionId)
             val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
                 action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId"
                 putExtra("loan_id", loanId)
@@ -284,7 +286,7 @@ object QuickCardDispatcher {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             manager.sendTextMessage(phone, null, message, pending, null)
-            DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} للرقم $phone")
+            DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone")
         } catch (e: Exception) {
             CardStore.returnCard(context, LoanManager.LOAN_AMOUNT, card, safeSim)
             LoanManager.finishRequest(context, loanId, false)
@@ -351,10 +353,12 @@ fun QuickSendCardBottomSheet(
         }
     }
 
-    val smsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    val dispatchPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val smsGranted = grants[Manifest.permission.SEND_SMS] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        if (smsGranted) {
             executeDispatch()
         } else {
             statusIsError = true
@@ -786,12 +790,16 @@ fun QuickSendCardBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 tag = "quick_send_confirm_btn",
                 onClick = {
-                    val hasSmsPermission = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.SEND_SMS
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (!hasSmsPermission) {
-                        smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                    val missing = buildList {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                            add(Manifest.permission.SEND_SMS)
+                        }
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                            add(Manifest.permission.READ_PHONE_STATE)
+                        }
+                    }
+                    if (missing.isNotEmpty()) {
+                        dispatchPermissionsLauncher.launch(missing.toTypedArray())
                     } else {
                         executeDispatch()
                     }

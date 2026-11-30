@@ -57,16 +57,8 @@ internal object DefaultWalletSmsTransport : WalletSmsTransport {
         CardSendResult(false, e.message ?: "تعذر إرسال رسالة الكرت")
     }
 
-    @Suppress("DEPRECATION")
     private fun resolveSmsManager(context: Context, subscriptionId: Int): SmsManager {
-        if (subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-            return SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
-        }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
-        } else {
-            SmsManager.getDefault()
-        }
+        return SimRouting.smsManagerForSubscription(context, subscriptionId)
     }
 }
 

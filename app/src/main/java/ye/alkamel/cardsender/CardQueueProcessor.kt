@@ -80,25 +80,35 @@ object CardQueueProcessor {
                 }
             }
 
+            val simRoute = SimRouting.resolveForSending(context, pending.sim, pending.subscriptionId)
+            if (!simRoute.isValid) {
+                val reason = simRoute.errorMessage ?: "تعذر تحديد ${SimRouting.label(pending.sim)} بدقة؛ لم يتم الإرسال"
+                PendingQueue.markForReview(context, pending.id, reason)
+                OperationLog.markQueueReview(context, pending.id, reason)
+                continue
+            }
+            val effectiveSim = simRoute.sim
+            val effectiveSubId = simRoute.subscriptionId
+
             if (deliveryAmount > 0) {
-                card = CardStore.takeFirstCard(context,deliveryAmount,pending.sim)
+                card = CardStore.takeFirstCard(context, deliveryAmount, effectiveSim)
                 if (card == null) {
                     if (pending.originalAmount < 500 && UnavailableCardManager.isEnabled(context)) {
-                        UnavailableCardManager.sendOnce(context, pending.phone, deliveryAmount, pending.sim, pending.subscriptionId, pending.originalAmount)
+                        UnavailableCardManager.sendOnce(context, pending.phone, deliveryAmount, effectiveSim, effectiveSubId, pending.originalAmount)
                     }
                     val reason = if (repaymentApplied)
-                        "تم خصم السلفة 100 ريال وتسجيل سدادها، لكن لا يوجد كرت متوفر لفئة $deliveryAmount ريال في مخزون الشريحة ${pending.sim}"
+                        "تم خصم السلفة 100 ريال وتسجيل سدادها، لكن لا يوجد كرت متوفر لفئة $deliveryAmount ريال في مخزون الشريحة $effectiveSim"
                     else "لا يوجد كرت متوفر في مخزون فئة $deliveryAmount ريال"
-                    PendingQueue.markForReview(context,pending.id,reason)
-                    OperationLog.markQueueReview(context,pending.id,reason)
+                    PendingQueue.markForReview(context, pending.id, reason)
+                    OperationLog.markQueueReview(context, pending.id, reason)
                     continue
                 }
             }
-            val operationId=OperationLog.start(context,deliveryAmount,pending.phone,card.orEmpty(),pending.id,pending.sim)
+            val operationId = OperationLog.start(context, deliveryAmount, pending.phone, card.orEmpty(), pending.id, effectiveSim)
             val result = if (deliveryAmount == 0 && repaymentApplied) {
-                CardSmsSender.sendNotice(context,pending.phone,"تم خصم السلفة التي عليك 100 ريال. شكراً لاستخدامك شبكة الكامل.",pending.subscriptionId,pending.id)
+                CardSmsSender.sendNotice(context, pending.phone, "تم خصم السلفة التي عليك 100 ريال. شكراً لاستخدامك شبكة الكامل.", effectiveSubId, pending.id, effectiveSim)
             } else {
-                CardSmsSender.send(context,pending.phone,card.orEmpty(),deliveryAmount,pending.subscriptionId,pending.id,suffix)
+                CardSmsSender.send(context, pending.phone, card.orEmpty(), deliveryAmount, effectiveSubId, pending.id, suffix, effectiveSim)
             }
             if(result.success){
                 // SmsManager returning normally only means the request was accepted.

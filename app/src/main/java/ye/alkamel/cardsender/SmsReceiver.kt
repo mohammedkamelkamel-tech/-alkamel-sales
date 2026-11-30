@@ -48,8 +48,14 @@ class SmsReceiver : BroadcastReceiver() {
         // Normalize Arabic-Indic and Eastern Arabic-Indic numerals before parsing.
         val body = normalizeSmsText(normalizeDigits(rawBody))
 
-        val resolvedSim = SimRouting.simFromIntent(intent)
-        val resolvedSubId = SimRouting.subscriptionIdFromIntent(intent)
+        val rawSubId = SimRouting.subscriptionIdFromIntent(intent)
+        val resolvedSim = SimRouting.simFromIntent(context, intent)
+            ?: rawSubId?.let { SimRouting.simFromSubscriptionId(context, it) }
+        val resolvedSubId = rawSubId ?: resolvedSim?.let { sim ->
+            SimRouting.resolveSubscriptionForSim(context, sim)
+                .takeIf { it.isValid && it.subscriptionId != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?.subscriptionId
+        }
 
         // Customer-initiated loan request. This branch is deliberately handled before
         // wallet sender validation because the SMS originates from the subscriber.
@@ -217,21 +223,26 @@ class SmsReceiver : BroadcastReceiver() {
             sendPlainReply(context, sender, subscriptionId, message)
             return
         }
+        val sendRoute = SimRouting.resolveForSending(context, sim, subscriptionId)
+        val effectiveSubId = if (sendRoute.isValid) sendRoute.subscriptionId else subscriptionId
         val loanId = LoanManager.createPending(context, phone, sim)
         if (loanId == null) {
-            sendPlainReply(context, sender, subscriptionId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
+            sendPlainReply(context, sender, effectiveSubId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
             return
         }
         val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, sim)
         if (card.isNullOrBlank()) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, subscriptionId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
+            sendPlainReply(context, sender, effectiveSubId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
             return
         }
         LoanManager.attachCard(context, loanId, card)
         try {
+            if (!sendRoute.isValid) {
+                throw IllegalStateException(sendRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة لإرسال السلفة")
+            }
             val message = "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n$card"
-            val manager = SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            val manager = SimRouting.smsManagerForSubscription(context, effectiveSubId)
             val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
                 action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId"
                 putExtra("loan_id", loanId)
@@ -247,13 +258,13 @@ class SmsReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             CardStore.returnCard(context, LoanManager.LOAN_AMOUNT, card, sim)
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, subscriptionId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
+            sendPlainReply(context, sender, effectiveSubId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
             Log.e(TAG, "Loan send submission failed", e)
         }
     }
 
     private fun sendPlainReply(context: Context, phone: String, subscriptionId: Int, message: String) {
-        try { SmsManager.getSmsManagerForSubscriptionId(subscriptionId).sendTextMessage(phone, null, message, null, null) }
+        try { SimRouting.smsManagerForSubscription(context, subscriptionId).sendTextMessage(phone, null, message, null, null) }
         catch (e: Exception) { Log.e(TAG, "Unable to send loan reply", e) }
     }
 
@@ -359,7 +370,7 @@ class SmsReceiver : BroadcastReceiver() {
             val safeTemplate = template.take(availableForTemplate)
             val message = safeTemplate + card
 
-            val smsManager = SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
             val parts = smsManager.divideMessage(message)
             if (parts.size == 1) smsManager.sendTextMessage(phone, null, message, null, null)
             else smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), null, null)

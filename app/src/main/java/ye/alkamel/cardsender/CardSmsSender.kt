@@ -3,7 +3,6 @@ package ye.alkamel.cardsender
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.telephony.SmsManager
 import android.util.Log
 
 /** Submits a card SMS and reports the device/network send result asynchronously. */
@@ -17,30 +16,59 @@ object CardSmsSender {
         amount: Int,
         subscriptionId: Int,
         queueId: String,
-        messageSuffix: String = ""
+        messageSuffix: String = "",
+        sim: Int? = null
     ): CardSendResult = try {
-        val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
-        val defaultTemplate = "شبكة الكامل - كرت {السعر} ريال - رقم الكرت👇\n"
-        val slot = try { android.telephony.SubscriptionManager.getSlotIndex(subscriptionId) } catch (_: Exception) { -1 }
-        val simKey = if (slot == 1) "template_sim2" else "template_sim1"
-        val savedTemplate = prefs.getString(simKey, null) ?: prefs.getString("template", defaultTemplate).orEmpty()
-        val template = savedTemplate
-            .replace("\\r\\n", "\n")
-            .replace("\\n", "\n")
-            .replace("{السعر}", amount.toString())
-        // Preserve the card itself and cap the message to one short SMS.
-        val message = template.take((54 - card.length).coerceAtLeast(0)) + card + messageSuffix
-        sendTracked(context, phone, message, subscriptionId, queueId)
+        val effectiveSim = sim?.let { SimRouting.normalizeSim(it) }
+            ?: SimRouting.simFromSubscriptionId(context, subscriptionId)
+            ?: SimRouting.SIM1
+        val resolvedRoute = SimRouting.resolveForSending(context, effectiveSim, subscriptionId)
+        if (!resolvedRoute.isValid) {
+            CardSendResult(false, resolvedRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال")
+        } else {
+            val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
+            val defaultTemplate = "شبكة الكامل - كرت {السعر} ريال - رقم الكرت👇\n"
+            val simKey = if (effectiveSim == SimRouting.SIM2) "template_sim2" else "template_sim1"
+            val savedTemplate = prefs.getString(simKey, null) ?: prefs.getString("template", defaultTemplate).orEmpty()
+            val template = savedTemplate
+                .replace("\\r\\n", "\n")
+                .replace("\\n", "\n")
+                .replace("{السعر}", amount.toString())
+            // Preserve the card itself and cap the message to one short SMS.
+            val message = template.take((54 - card.length).coerceAtLeast(0)) + card + messageSuffix
+            sendTracked(context, phone, message, resolvedRoute.subscriptionId, queueId)
+        }
     } catch (e: Exception) {
         Log.e("AlKamelCardSender", "SMS submission failed", e)
         CardSendResult(false, e.message ?: "تعذر إرسال الرسالة")
     }
 
-    fun sendNotice(context: Context, phone: String, message: String, subscriptionId: Int, queueId: String): CardSendResult =
-        sendTracked(context, phone, message, subscriptionId, queueId)
+    fun sendNotice(
+        context: Context,
+        phone: String,
+        message: String,
+        subscriptionId: Int,
+        queueId: String,
+        sim: Int? = null
+    ): CardSendResult {
+        val effectiveSim = sim?.let { SimRouting.normalizeSim(it) }
+            ?: SimRouting.simFromSubscriptionId(context, subscriptionId)
+            ?: SimRouting.SIM1
+        val resolvedRoute = SimRouting.resolveForSending(context, effectiveSim, subscriptionId)
+        if (!resolvedRoute.isValid) {
+            return CardSendResult(false, resolvedRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال")
+        }
+        return sendTracked(context, phone, message, resolvedRoute.subscriptionId, queueId)
+    }
 
-    private fun sendTracked(context: Context, phone: String, message: String, subscriptionId: Int, queueId: String): CardSendResult = try {
-        val smsManager = SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+    private fun sendTracked(
+        context: Context,
+        phone: String,
+        message: String,
+        subscriptionId: Int,
+        queueId: String
+    ): CardSendResult = try {
+        val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
         val parts = smsManager.divideMessage(message)
         val sentIntents = ArrayList<PendingIntent>(parts.size)
         parts.indices.forEach { partIndex ->
