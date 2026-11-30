@@ -110,7 +110,7 @@ fun ServicesHubScreen(
             quickSendTag = "services_quick_send_button",
             onOpenDrawer = onOpenDrawer,
             onQuickSend = onOpenQuickSend,
-            onOpenNotifications = { onNavigateSubRoute(AppRoute.StockAlerts) }
+            onOpenNotifications = { onNavigateSubRoute(AppRoute.Notifications) }
         )
 
         LazyColumn(

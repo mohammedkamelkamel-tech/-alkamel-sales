@@ -1,10 +1,13 @@
 package ye.alkamel.cardsender.ui.components
 
 import android.Manifest
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.widget.Toast
@@ -32,6 +35,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,8 +101,76 @@ object QuickCardDispatcher {
     )
 
     fun normalizePhone(raw: String): String {
-        val digits = raw.filter(Char::isDigit)
-        return if (digits.startsWith("967") && digits.length >= 12) digits.takeLast(9) else digits
+        val asciiDigits = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    in '0'..'9' -> append(ch)
+                    in '\u0660'..'\u0669' -> append(('0'.code + (ch.code - '\u0660'.code)).toChar())
+                    in '\u06F0'..'\u06F9' -> append(('0'.code + (ch.code - '\u06F0'.code)).toChar())
+                }
+            }
+        }
+        return when {
+            asciiDigits.startsWith("00967") && asciiDigits.length >= 14 -> asciiDigits.removePrefix("00967").takeLast(9)
+            asciiDigits.startsWith("967") && asciiDigits.length >= 12 -> asciiDigits.removePrefix("967").takeLast(9)
+            asciiDigits.startsWith("0") && asciiDigits.length == 10 && asciiDigits[1] == '7' -> asciiDigits.drop(1)
+            else -> asciiDigits
+        }
+    }
+
+    /**
+     * Extracts and cleans a mobile number from either a Phone data URI (ACTION_PICK Phone.CONTENT_URI)
+     * or a Contacts URI (fallback). Preserves LTR ASCII digits and strips country prefixes/symbols.
+     */
+    fun extractPhoneFromContactUri(context: Context, uri: Uri): String? {
+        val resolver = context.contentResolver
+        // 1) Direct Phone URI (standard result from ACTION_PICK Phone.CONTENT_URI)
+        resolver.query(
+            uri,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                if (numberIndex >= 0) {
+                    val raw = cursor.getString(numberIndex).orEmpty()
+                    val cleaned = normalizePhone(raw)
+                    if (cleaned.isNotEmpty()) return cleaned
+                }
+            }
+        }
+
+        // 2) Fallback: Contacts URI -> resolve contact ID -> query Phone table
+        var contactId: String? = null
+        resolver.query(
+            uri,
+            arrayOf(ContactsContract.Contacts._ID),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+                if (idIdx >= 0) contactId = cursor.getString(idIdx)
+            }
+        }
+        val resolvedId = contactId ?: return null
+        resolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+            arrayOf(resolvedId),
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val raw = cursor.getString(0).orEmpty()
+                val cleaned = normalizePhone(raw)
+                if (cleaned.isNotEmpty()) return cleaned
+            }
+        }
+        return null
     }
 
     fun resolveSubscriptionId(context: Context, sim: Int): Int {
@@ -290,6 +362,89 @@ fun QuickSendCardBottomSheet(
         }
     }
 
+    var pendingContactUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun applyPickedContactUri(uri: Uri) {
+        try {
+            val picked = QuickCardDispatcher.extractPhoneFromContactUri(context, uri)
+            if (!picked.isNullOrBlank()) {
+                phoneText = picked.take(14)
+                statusMessage = null
+                statusIsError = false
+            } else {
+                statusIsError = true
+                statusMessage = "تعذر العثور على رقم جوال صالح في جهة الاتصال المختارة"
+            }
+        } catch (_: SecurityException) {
+            pendingContactUri = uri
+            statusIsError = true
+            statusMessage = "يرجى منح صلاحية قراءة جهات الاتصال لاستخراج الرقم"
+        } catch (_: Exception) {
+            statusIsError = true
+            statusMessage = "تعذر قراءة الرقم من جهة الاتصال"
+        }
+    }
+
+    lateinit var launchContactPicker: () -> Unit
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val deferred = pendingContactUri
+            pendingContactUri = null
+            if (deferred != null) {
+                applyPickedContactUri(deferred)
+            } else {
+                launchContactPicker()
+            }
+        } else {
+            pendingContactUri = null
+            statusIsError = true
+            statusMessage = "تم رفض صلاحية جهات الاتصال؛ يمكنك إدخال الرقم يدوياً"
+        }
+    }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+            try {
+                val picked = QuickCardDispatcher.extractPhoneFromContactUri(context, uri)
+                if (!picked.isNullOrBlank()) {
+                    phoneText = picked.take(14)
+                    statusMessage = null
+                    statusIsError = false
+                } else {
+                    statusIsError = true
+                    statusMessage = "تعذر العثور على رقم جوال صالح في جهة الاتصال المختارة"
+                }
+            } catch (_: SecurityException) {
+                pendingContactUri = uri
+                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            } catch (_: Exception) {
+                statusIsError = true
+                statusMessage = "تعذر قراءة الرقم من جهة الاتصال"
+            }
+        }
+    }
+
+    launchContactPicker = {
+        val phonePicker = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+        try {
+            contactPickerLauncher.launch(phonePicker)
+        } catch (_: Exception) {
+            val fallbackPicker = Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI)
+            try {
+                contactPickerLauncher.launch(fallbackPicker)
+            } catch (_: Exception) {
+                statusIsError = true
+                statusMessage = "لا يوجد تطبيق جهات اتصال متاح على الجهاز"
+            }
+        }
+    }
+
     val sheetBg = Brush.linearGradient(
         colors = listOf(ext.surfaceElevated, MaterialTheme.colorScheme.surface)
     )
@@ -363,51 +518,98 @@ fun QuickSendCardBottomSheet(
                 includeAll = false
             )
 
-            // Recessed Recipient Phone Input (LTR Monospace Digits)
+            // Recessed Recipient Phone Input (LTR Monospace Digits) + Contacts Picker Button
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "رقم هاتف المستلم",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = ext.textMuted
-                )
-                Recessed3D(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        BasicTextField(
-                            value = phoneText,
-                            onValueChange = { input ->
-                                phoneText = input.filter { it.isDigit() || it == '+' }.take(14)
-                                statusMessage = null
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Start
-                            ),
-                            cursorBrush = SolidColor(AlkamelColors.BrandOrangeBright),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quick_send_phone_input"),
-                            decorationBox = { innerTextField ->
-                                if (phoneText.isEmpty()) {
-                                    Text(
-                                        text = "771234567",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = ext.textMuted.copy(alpha = 0.65f)
-                                    )
+                    Text(
+                        text = "رقم هاتف المستلم",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = ext.textMuted
+                    )
+                    Text(
+                        text = "أو اختر من جهات الاتصال",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ext.brandBlue
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Recessed3D(
+                        modifier = Modifier.weight(1f),
+                        cornerRadius = 18.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            BasicTextField(
+                                value = phoneText,
+                                onValueChange = { input ->
+                                    phoneText = input.filter { it.isDigit() || it == '+' }.take(14)
+                                    statusMessage = null
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Start
+                                ),
+                                cursorBrush = SolidColor(AlkamelColors.BrandOrangeBright),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_send_phone_input"),
+                                decorationBox = { innerTextField ->
+                                    if (phoneText.isEmpty()) {
+                                        Text(
+                                            text = "772072056",
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = ext.textMuted.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                    innerTextField()
                                 }
-                                innerTextField()
-                            }
+                            )
+                        }
+                    }
+
+                    val pickerShape = RoundedCornerShape(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("quick_send_pick_contact_btn")
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = pickerShape,
+                                ambientColor = AlkamelColors.BrandBlue.copy(alpha = 0.40f),
+                                spotColor = AlkamelColors.BrandBlueBright.copy(alpha = 0.45f)
+                            )
+                            .clip(pickerShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(AlkamelColors.BrandBlueBright, AlkamelColors.BrandBlue)
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.30f), pickerShape)
+                            .clickable(onClick = { launchContactPicker() }),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Contacts,
+                            contentDescription = "اختيار رقم من جهات الاتصال",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }

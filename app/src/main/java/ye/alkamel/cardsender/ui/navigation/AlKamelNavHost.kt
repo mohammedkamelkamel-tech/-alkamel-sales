@@ -91,6 +91,7 @@ import ye.alkamel.cardsender.ui.screens.InventoryScreen
 import ye.alkamel.cardsender.ui.screens.LoansScreen
 import ye.alkamel.cardsender.ui.screens.MessageSettingsScreen
 import ye.alkamel.cardsender.ui.screens.MoveCardsScreen
+import ye.alkamel.cardsender.ui.screens.NotificationsCenterScreen
 import ye.alkamel.cardsender.ui.screens.OperationsScreen
 import ye.alkamel.cardsender.ui.screens.SalesReportScreen
 import ye.alkamel.cardsender.ui.screens.SalesScreen
@@ -559,6 +560,25 @@ fun AlKamelNavHost(
                                 ) {
                                     BackupScreen(
                                         onBack = { navController.popBackStack() },
+                                        onDataChanged = ::notifyDashboardDataChanged
+                                    )
+                                }
+
+                                composable<AppRoute.Notifications>(
+                                    enterTransition = { AlKamelMotion.pageEnter() },
+                                    exitTransition = { AlKamelMotion.pageExit() },
+                                    popEnterTransition = { AlKamelMotion.pagePopEnter() },
+                                    popExitTransition = { AlKamelMotion.pagePopExit() }
+                                ) {
+                                    NotificationsCenterScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onNavigateTarget = { targetRoute ->
+                                            if (targetRoute == AppRoute.Operations) {
+                                                switchToTab(targetRoute)
+                                            } else {
+                                                navigateSubRoute(targetRoute)
+                                            }
+                                        },
                                         onDataChanged = ::notifyDashboardDataChanged
                                     )
                                 }

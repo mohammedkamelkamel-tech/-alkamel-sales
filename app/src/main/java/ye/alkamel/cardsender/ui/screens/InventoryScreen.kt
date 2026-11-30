@@ -163,7 +163,7 @@ fun InventoryScreen(
                 val targetCat = if (activeCategory > 0) activeCategory else categories.firstOrNull() ?: 100
                 onOpenQuickSend(targetCat, selectedSim)
             },
-            onOpenNotifications = { onNavigateSubRoute(AppRoute.StockAlerts) }
+            onOpenNotifications = { onNavigateSubRoute(AppRoute.Notifications) }
         )
 
         LazyColumn(

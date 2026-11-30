@@ -181,7 +181,7 @@ fun SalesScreen(
             quickSendTag = "sales_quick_send_button",
             onOpenDrawer = onOpenDrawer,
             onQuickSend = onOpenQuickSend,
-            onOpenNotifications = { onNavigateSubRoute(AppRoute.AutoWallets) }
+            onOpenNotifications = { onNavigateSubRoute(AppRoute.Notifications) }
         )
 
         LazyColumn(

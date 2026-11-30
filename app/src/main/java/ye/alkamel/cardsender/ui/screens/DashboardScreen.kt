@@ -106,13 +106,7 @@ fun DashboardScreen(
             quickSendTag = "header_quick_send_button",
             onOpenDrawer = onOpenDrawer,
             onQuickSend = { onOpenQuickSend(false) },
-            onOpenNotifications = {
-                if (state.lowStockAlerts.isNotEmpty()) {
-                    onNavigateSubRoute(AppRoute.StockAlerts)
-                } else {
-                    onOpenTab(AppRoute.Operations)
-                }
-            }
+            onOpenNotifications = { onNavigateSubRoute(AppRoute.Notifications) }
         )
 
         Box(

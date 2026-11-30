@@ -35,5 +35,6 @@ sealed interface AppRoute {
     @Serializable data object MessageSettings : AppRoute
     @Serializable data object CustomWalletFormats : AppRoute
     @Serializable data object Backup : AppRoute
+    @Serializable data object Notifications : AppRoute
     @Serializable data object DesignSystemPreview : AppRoute
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ye.alkamel.cardsender.AppNotificationCenter
 import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.CardQueueProcessor
@@ -82,6 +83,7 @@ data class DashboardUiState(
     val totalWalletBalance: Double = 0.0,
     val wallets: List<DashboardWalletSummary> = emptyList(),
     val lowStockAlerts: List<LowStockAlertItem> = emptyList(),
+    val unreadNotificationsCount: Int = 0,
     val recentOperations: List<Operation> = emptyList(),
     val lastUpdatedLabel: String = "",
     val dataVersion: Int = 0
@@ -135,7 +137,7 @@ data class DashboardUiState(
         get() = walletSubscribersCount + mappedContactsCount
 
     val totalAlertBadgeCount: Int
-        get() = lowStockAlerts.size + reviewQueueCount
+        get() = unreadNotificationsCount
 }
 
 /**
@@ -289,6 +291,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
+        val unreadNotifs = runCatching { AppNotificationCenter.unreadCount(ctx) }.getOrDefault(lowAlerts.size + reviewCount)
+
         return DashboardUiState(
             isLoading = false,
             servicesEnabled = ServiceControl.isEnabled(ctx),
@@ -323,6 +327,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             totalWalletBalance = walletBalanceSum,
             wallets = walletSummaries,
             lowStockAlerts = lowAlerts,
+            unreadNotificationsCount = unreadNotifs,
             recentOperations = recentOps,
             lastUpdatedLabel = timeLabel
         )

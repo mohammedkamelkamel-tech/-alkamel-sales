@@ -142,7 +142,7 @@ fun OperationsScreen(
             quickSendTag = "operations_quick_send_button",
             onOpenDrawer = onOpenDrawer,
             onQuickSend = { onOpenQuickSend(false) },
-            onOpenNotifications = { onNavigateSubRoute(AppRoute.SmsReview) }
+            onOpenNotifications = { onNavigateSubRoute(AppRoute.Notifications) }
         )
 
         LazyColumn(

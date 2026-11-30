@@ -294,7 +294,7 @@ fun SubscriberEditorSheet(
             value = phone,
             onValueChange = { phone = it },
             label = "رقم جوال المشترك (لإرسال رقم الكرت)",
-            placeholder = "مثال: 771234567",
+            placeholder = "مثال: 772072056",
             leadingIcon = AlKamelIcons.SmsTemplate,
             forceLtrContent = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
