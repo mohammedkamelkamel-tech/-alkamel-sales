@@ -267,9 +267,9 @@ fun SalesReportScreen(onBack: () -> Unit) {
                 )
             }
 
-            // Hero Analytics Chart Card matching the Reports screen in reference image
+            // Hero Analytics Chart Card in Royal Blue Bento Identity
             item {
-                AlKamelHeroCard {
+                AlKamelHeroCard(brush = ye.alkamel.cardsender.ui.theme.AlkamelColors.BlueHeroGradient) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -279,7 +279,7 @@ fun SalesReportScreen(onBack: () -> Unit) {
                             Text(
                                 text = "إجمالي المبيعات",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.78f)
+                                color = Color.White.copy(alpha = 0.82f)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -314,12 +314,13 @@ fun SalesReportScreen(onBack: () -> Unit) {
                     ReportMetricRow(
                         label = "إجمالي المبيعات",
                         value = ArabicTextFormat.riyal(totalValue),
-                        valueColor = ext.amberGlow
+                        valueColor = ext.brandOrange
                     )
                     HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
                     ReportMetricRow(
                         label = "إجمالي تحويلات المحافظ الناجحة",
-                        value = String.format(Locale.US, "%,.0f ر.ي", extraMetrics.first)
+                        value = String.format(Locale.US, "%,.0f ر.ي", extraMetrics.first),
+                        valueColor = ext.brandBlue
                     )
                     HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
                     ReportMetricRow(

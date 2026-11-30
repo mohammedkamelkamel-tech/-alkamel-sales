@@ -38,6 +38,15 @@ data class LowStockAlertItem(
     val threshold: Int
 )
 
+data class DashboardWalletSummary(
+    val id: Long,
+    val name: String,
+    val senderAddress: String,
+    val enabled: Boolean,
+    val balance: Double,
+    val subscribersCount: Int
+)
+
 data class DashboardUiState(
     val isLoading: Boolean = true,
     val selectedSim: Int = 0, // 0 = All, 1 = SIM 1, 2 = SIM 2
@@ -71,6 +80,7 @@ data class DashboardUiState(
     val activeWalletsCount: Int = 0,
     val totalWalletsCount: Int = 0,
     val totalWalletBalance: Double = 0.0,
+    val wallets: List<DashboardWalletSummary> = emptyList(),
     val lowStockAlerts: List<LowStockAlertItem> = emptyList(),
     val recentOperations: List<Operation> = emptyList(),
     val lastUpdatedLabel: String = "",
@@ -255,13 +265,27 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         var activeWallets = 0
         var totalWallets = 0
         var walletBalanceSum = 0.0
+        val walletSummaries = mutableListOf<DashboardWalletSummary>()
         runCatching {
             AutoWalletDb(ctx).use { db ->
                 val wallets = db.getAllWallets()
+                val balances = db.getLatestBalancesByWallet()
                 totalWallets = wallets.size
                 activeWallets = wallets.count { it.enabled }
                 walletSubscribers = db.getTotalSubscribersCount()
-                walletBalanceSum = db.getLatestBalancesByWallet().values.sum()
+                walletBalanceSum = balances.values.sum()
+                wallets.forEach { w ->
+                    walletSummaries.add(
+                        DashboardWalletSummary(
+                            id = w.id,
+                            name = w.name,
+                            senderAddress = w.senderAddress,
+                            enabled = w.enabled,
+                            balance = balances[w.id] ?: 0.0,
+                            subscribersCount = db.getSubscribers(w.id).size
+                        )
+                    )
+                }
             }
         }
 
@@ -297,6 +321,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             activeWalletsCount = activeWallets,
             totalWalletsCount = totalWallets,
             totalWalletBalance = walletBalanceSum,
+            wallets = walletSummaries,
             lowStockAlerts = lowAlerts,
             recentOperations = recentOps,
             lastUpdatedLabel = timeLabel

@@ -134,7 +134,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                 ) {
                     // 1. Hero & Visual Identity
                     item {
-                        AlKamelHeroCard {
+                        AlKamelHeroCard(brush = ye.alkamel.cardsender.ui.theme.AlkamelColors.ExecutiveHeroGradient) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -147,13 +147,13 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "هوية ملكية عصرية • أزرق كحلي + سماوي + ذهبي",
+                                        text = "الهوية الثلاثية • أحمر قرمزي + أزرق ملكي + برتقالي حيوي • Bento Grid",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.85f)
+                                        color = Color.White.copy(alpha = 0.88f)
                                     )
                                 }
                                 AlKamelBadge(
-                                    label = "المرحلة 5",
+                                    label = "Bento Pro",
                                     tone = BadgeTone.GOLD,
                                     showDot = true
                                 )
@@ -168,13 +168,13 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                     }
 
                     // 2. Color System
-                    item { SectionHeader(title = "1. نظام الألوان الدلالي") }
+                    item { SectionHeader(title = "1. نظام الألوان الثلاثي المعتمد") }
                     item {
                         AlKamelCard {
                             val swatches = listOf(
-                                "الرئيسي" to colors.primary,
-                                "الثانوي" to colors.secondary,
-                                "الذهبي" to ext.gold,
+                                "الأزرق الملكي (بيي يو)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+                                "البرتقالي الحيوي (جوالي)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
+                                "الأحمر القرمزي (ون كاش)" to ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
                                 "النجاح" to ext.success,
                                 "التحذير" to ext.warning,
                                 "الخطر" to ext.danger,

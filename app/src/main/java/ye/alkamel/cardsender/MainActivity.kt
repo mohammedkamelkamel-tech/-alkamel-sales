@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
 
     private var isActivatedState by mutableStateOf(false)
     private var showBatteryDialog by mutableStateOf(false)
+    private var darkThemeState by mutableStateOf(true)
     private var initializedAfterActivation = false
 
     private val permissionLauncher = registerForActivityResult(
@@ -52,11 +53,18 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(newBase.createConfigurationContext(config))
     }
 
+    private fun applySystemBarStyle(dark: Boolean) {
+        val style = if (dark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
+        darkThemeState = ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(this)
+        applySystemBarStyle(darkThemeState)
         super.onCreate(savedInstanceState)
 
         isActivatedState = LicenseManager.isActivated(this)
@@ -65,7 +73,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            AlKamelSalesTheme {
+            AlKamelSalesTheme(
+                darkTheme = darkThemeState,
+                onToggleTheme = { dark ->
+                    darkThemeState = dark
+                    ye.alkamel.cardsender.ui.theme.ThemePreference.setDarkMode(this@MainActivity, dark)
+                    applySystemBarStyle(dark)
+                }
+            ) {
                 if (!isActivatedState) {
                     ActivationScreen(
                         onActivated = { type ->
@@ -105,6 +120,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isActivatedState = LicenseManager.isActivated(this)
+        val savedDark = ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(this)
+        if (savedDark != darkThemeState) {
+            darkThemeState = savedDark
+            applySystemBarStyle(savedDark)
+        }
     }
 
     private fun initializeOperationalEngine() {

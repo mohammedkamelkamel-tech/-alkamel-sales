@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -254,15 +255,122 @@ class PremiumRedesignAnalyticsRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("kpi_sales_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("kpi_collection_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("kpi_wallets_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("kpi_loans_card").assertIsDisplayed()
-
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("kpi_inventory_card"))
         composeRule.onNodeWithTag("kpi_inventory_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("kpi_wallets_card").assertIsDisplayed()
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("kpi_collection_card"))
+        composeRule.onNodeWithTag("kpi_loans_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("kpi_collection_card").assertIsDisplayed()
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("kpi_queue_card"))
         composeRule.onNodeWithTag("kpi_queue_card").assertIsDisplayed()
 
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("dashboard_sales_chart"))
         composeRule.onNodeWithTag("dashboard_sales_chart").assertIsDisplayed()
+    }
+
+    @Test
+    fun `theme preference defaults to dark mode and persists dark to light switching`() {
+        context.getSharedPreferences(StorageConstants.PREF_SETTINGS, Context.MODE_PRIVATE)
+            .edit().remove("ui_dark_mode_enabled").commit()
+
+        assertTrue(ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(context))
+
+        ye.alkamel.cardsender.ui.theme.ThemePreference.setDarkMode(context, false)
+        assertEquals(false, ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(context))
+
+        ye.alkamel.cardsender.ui.theme.ThemePreference.setDarkMode(context, true)
+        assertEquals(true, ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(context))
+    }
+
+    @Test
+    fun `tri-color wallet accent maps OneCash Red, Jawali Orange, and PayU Blue`() {
+        assertEquals(
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("ون كاش")
+        )
+        assertEquals(
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("جوالي")
+        )
+        assertEquals(
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+            ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent("بيي يو")
+        )
+    }
+
+    @Test
+    fun `dashboard renders real Bento wallet cards and switches dark and light modes cleanly`() {
+        var darkState = true
+        val state = DashboardUiState(
+            isLoading = false,
+            servicesEnabled = true,
+            todayDateArabic = "الأحد، 29 نوفمبر 2026",
+            stockSim1 = 15,
+            totalWalletsCount = 3,
+            activeWalletsCount = 2,
+            totalWalletBalance = 2442.14,
+            wallets = listOf(
+                ye.alkamel.cardsender.ui.viewmodel.DashboardWalletSummary(
+                    id = 1L,
+                    name = "ون كاش",
+                    senderAddress = "OneCash",
+                    enabled = true,
+                    balance = 1191.64,
+                    subscribersCount = 3
+                ),
+                ye.alkamel.cardsender.ui.viewmodel.DashboardWalletSummary(
+                    id = 2L,
+                    name = "جوالي",
+                    senderAddress = "Jawali",
+                    enabled = true,
+                    balance = 1250.50,
+                    subscribersCount = 4
+                ),
+                ye.alkamel.cardsender.ui.viewmodel.DashboardWalletSummary(
+                    id = 3L,
+                    name = "بيي يو",
+                    senderAddress = "PayU",
+                    enabled = false,
+                    balance = 0.0,
+                    subscribersCount = 1
+                )
+            )
+        )
+
+        composeRule.setContent {
+            val isDark = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+            ye.alkamel.cardsender.ui.theme.AlKamelSalesTheme(
+                darkTheme = isDark.value,
+                onToggleTheme = {
+                    isDark.value = it
+                    darkState = it
+                }
+            ) {
+                DashboardScreen(
+                    state = state,
+                    listState = rememberLazyListState(),
+                    onOpenDrawer = {},
+                    onRefresh = {},
+                    onSelectSim = {},
+                    onToggleServices = {},
+                    onOpenTab = {},
+                    onNavigateSubRoute = {},
+                    onOpenSmsArchive = {},
+                    onOpenBatterySettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Toggle Dark -> Light directly via top-bar button
+        composeRule.onNodeWithTag("dashboard_theme_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_theme_toggle_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(false, darkState)
+
+        // Scroll vertical dashboard list to the horizontal Bento wallets row and confirm wallet card visible
+        composeRule.onNodeWithTag("dashboard_lazy_column").performScrollToNode(hasTestTag("dashboard_wallets_row"))
+        composeRule.onNodeWithTag("dashboard_wallet_card_1").assertIsDisplayed()
     }
 }

@@ -143,26 +143,22 @@ fun LoansScreen(
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(ye.alkamel.cardsender.ui.theme.AlkamelDimens.GridSpacing)
                 ) {
-                    JewelledKpiCard(
+                    ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "السلف القائمة",
                         value = ArabicTextFormat.number(activeLoans.size),
                         subtitle = ArabicTextFormat.riyal(activeLoans.size * LoanManager.LOAN_AMOUNT),
                         icon = AlKamelIcons.Collection,
-                        startColor = KpiAmberStart,
-                        endColor = KpiAmberEnd,
-                        accentGlow = KpiAmberAccent,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
                         modifier = Modifier.weight(1f)
                     )
-                    JewelledKpiCard(
+                    ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "المؤهلون للسلفة",
                         value = ArabicTextFormat.number(eligibleCount),
                         subtitle = "من أصل ${ArabicTextFormat.number(customers.size)} عميل",
                         icon = AlKamelIcons.License,
-                        startColor = KpiEmeraldStart,
-                        endColor = KpiEmeraldEnd,
-                        accentGlow = KpiEmeraldAccent,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                         modifier = Modifier.weight(1f)
                     )
                 }

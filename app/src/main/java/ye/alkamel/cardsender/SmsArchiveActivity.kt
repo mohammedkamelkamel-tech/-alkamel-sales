@@ -94,14 +94,24 @@ class SmsArchiveActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
+        val initialDark = ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(this)
+        val barStyle = if (initialDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         super.onCreate(savedInstanceState)
         db = SmsArchiveDb(this)
         setContent {
-            AlKamelSalesTheme {
+            var isDark by remember { mutableStateOf(initialDark) }
+            AlKamelSalesTheme(
+                darkTheme = isDark,
+                onToggleTheme = { dark ->
+                    isDark = dark
+                    ye.alkamel.cardsender.ui.theme.ThemePreference.setDarkMode(this@SmsArchiveActivity, dark)
+                }
+            ) {
                 SmsArchiveComposeApp()
             }
         }

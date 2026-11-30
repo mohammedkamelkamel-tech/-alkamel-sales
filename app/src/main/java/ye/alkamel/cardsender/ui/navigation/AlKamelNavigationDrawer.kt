@@ -1,5 +1,6 @@
 package ye.alkamel.cardsender.ui.navigation
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,12 +24,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -40,11 +41,13 @@ import ye.alkamel.cardsender.BuildConfig
 import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.BadgeTone
+import ye.alkamel.cardsender.ui.components.ThemeModeSegmentedToggle
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
-import ye.alkamel.cardsender.ui.theme.AlKamelRadius
 import ye.alkamel.cardsender.ui.theme.AlKamelSizes
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
+import ye.alkamel.cardsender.ui.theme.AlkamelColors
+import ye.alkamel.cardsender.ui.theme.AlkamelDimens
 import ye.alkamel.cardsender.ui.viewmodel.DashboardUiState
 
 @Composable
@@ -61,18 +64,21 @@ fun AlKamelNavigationDrawerContent(
     ModalDrawerSheet(
         modifier = Modifier.widthIn(min = 285.dp, max = 324.dp),
         drawerContainerColor = ext.dockSurface,
-        drawerShape = RoundedCornerShape(topEnd = AlKamelRadius.xl, bottomEnd = AlKamelRadius.xl)
+        drawerShape = RoundedCornerShape(
+            topEnd = AlkamelDimens.CardCornerLarge,
+            bottomEnd = AlkamelDimens.CardCornerLarge
+        )
     ) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
         ) {
-            // Luxury Professional Edition Header
+            // Tri-Color Royal Blue Executive Header
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.linearGradient(listOf(ext.heroStart, ext.heroEnd)))
+                    .background(AlkamelColors.BlueHeroGradient)
                     .statusBarsPadding()
                     .padding(horizontal = AlKamelSpacing.lg, vertical = AlKamelSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
@@ -86,21 +92,20 @@ fun AlKamelNavigationDrawerContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(listOf(ext.amberStart, ext.amberEnd))
-                                ),
-                            contentAlignment = Alignment.Center
+                        Surface(
+                            shape = CircleShape,
+                            color = AlkamelColors.DarkBackground.copy(alpha = 0.55f),
+                            border = BorderStroke(2.dp, AlkamelColors.TriColorGradient),
+                            modifier = Modifier.size(44.dp)
                         ) {
-                            Icon(
-                                imageVector = AlKamelIcons.Sales,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AlKamelIcons.Sales,
+                                    contentDescription = null,
+                                    tint = AlkamelColors.BrandOrangeBright,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         Column {
                             Text(
@@ -110,9 +115,9 @@ fun AlKamelNavigationDrawerContent(
                                 color = Color.White
                             )
                             Text(
-                                text = "AlKamel Sales • Professional",
+                                text = "AlKamel Sales • Bento Pro",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ext.amberGlow
+                                color = Color.White.copy(alpha = 0.84f)
                             )
                         }
                     }
@@ -126,7 +131,7 @@ fun AlKamelNavigationDrawerContent(
                 Text(
                     text = dashboardState.licenseText.ifBlank { stringResource(R.string.app_subtitle) },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.84f),
+                    color = Color.White.copy(alpha = 0.86f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -136,7 +141,29 @@ fun AlKamelNavigationDrawerContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+            // Quick Dark / Light Theme Switcher inside Drawer
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AlKamelSpacing.md, vertical = AlKamelSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "مظهر التطبيق",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ext.textMuted
+                )
+                ThemeModeSegmentedToggle(
+                    modifier = Modifier.fillMaxWidth(),
+                    tag = "drawer_theme_toggle"
+                )
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = AlKamelSpacing.md),
+                color = ext.cardBorder
+            )
+            Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
             DrawerGroupLabel("الأقسام الرئيسية")
 
             DrawerItem(
@@ -328,11 +355,11 @@ private fun DrawerItem(
                 AlKamelBadge(label = it, tone = badgeTone, showDot = false)
             }
         },
-        shape = RoundedCornerShape(AlKamelRadius.md),
+        shape = RoundedCornerShape(AlkamelDimens.CardCornerSmall),
         colors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = ext.amberStart.copy(alpha = 0.20f),
-            selectedIconColor = ext.amberStart,
-            selectedTextColor = ext.amberGlow,
+            selectedContainerColor = ext.brandOrange.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
+            selectedIconColor = ext.brandOrange,
+            selectedTextColor = ext.brandOrange,
             unselectedContainerColor = Color.Transparent,
             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             unselectedTextColor = MaterialTheme.colorScheme.onSurface

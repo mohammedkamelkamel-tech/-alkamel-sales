@@ -36,30 +36,42 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
-import ye.alkamel.cardsender.ui.theme.AlKamelRadius
 import ye.alkamel.cardsender.ui.theme.AlKamelSizes
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
-import ye.alkamel.cardsender.ui.theme.AmberGoldGlow
-import ye.alkamel.cardsender.ui.theme.AmberGoldStart
-import ye.alkamel.cardsender.ui.theme.BrandCyanBright
+import ye.alkamel.cardsender.ui.theme.AlkamelColors
+import ye.alkamel.cardsender.ui.theme.AlkamelDimens
 import ye.alkamel.cardsender.ui.theme.pressScale
 
+/**
+ * Standard Bento Grid Card (18.dp corners, 1.dp subtle border, Dark/Light adaptive surface).
+ */
 @Composable
 fun AlKamelCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     tag: String = "",
+    accentColor: Color? = null,
+    cornerRadius: Dp = AlkamelDimens.CardCornerMedium,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val ext = AlKamelTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(cornerRadius)
+    val containerColor = when {
+        accentColor != null && ext.isDark -> accentColor.copy(alpha = 0.12f)
+        accentColor != null && !ext.isDark -> accentColor.copy(alpha = 0.06f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val borderColor = accentColor?.copy(alpha = if (ext.isDark) 0.42f else 0.28f) ?: ext.cardBorder
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(AlKamelRadius.lg))
+            .clip(shape)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -72,18 +84,10 @@ fun AlKamelCard(
                 } else Modifier
             )
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
-        shape = RoundedCornerShape(AlKamelRadius.lg),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (ext.isDark) 0.92f else 1f),
-        border = BorderStroke(
-            width = AlKamelSizes.cardStroke,
-            brush = Brush.linearGradient(
-                listOf(
-                    ext.cardBorderStrong.copy(alpha = 0.85f),
-                    ext.cardBorder.copy(alpha = 0.55f)
-                )
-            )
-        ),
-        tonalElevation = 1.dp
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(width = 1.dp, color = borderColor),
+        tonalElevation = if (ext.isDark) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -95,26 +99,27 @@ fun AlKamelCard(
 }
 
 /**
- * Executive Hero Surface with deep midnight royal gradient + warm amber-gold silk wave curves.
+ * Large Bento Hero Surface (24.dp corners) supporting Royal Blue or Tri-Color Executive gradients.
  */
 @Composable
 fun AlKamelHeroCard(
     modifier: Modifier = Modifier,
+    brush: Brush = AlkamelColors.BlueHeroGradient,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val ext = AlKamelTheme.colors
+    val shape = RoundedCornerShape(AlkamelDimens.CardCornerLarge)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(AlKamelRadius.xl)),
-        shape = RoundedCornerShape(AlKamelRadius.xl),
+            .clip(shape),
+        shape = shape,
         color = Color.Transparent,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.linearGradient(
                 listOf(
-                    AmberGoldStart.copy(alpha = 0.45f),
-                    ext.cardBorderStrong.copy(alpha = 0.70f)
+                    Color.White.copy(alpha = 0.28f),
+                    Color.White.copy(alpha = 0.08f)
                 )
             )
         )
@@ -122,65 +127,50 @@ fun AlKamelHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(ext.heroStart, ext.heroEnd)))
+                .background(brush)
                 .drawBehind {
-                    // Ambient royal & warm golden glows
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                AmberGoldStart.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.16f),
                                 Color.Transparent
                             ),
-                            center = Offset(size.width * 0.14f, size.height * 0.82f),
-                            radius = size.maxDimension * 0.65f
+                            center = Offset(size.width * 0.12f, size.height * 0.16f),
+                            radius = size.maxDimension * 0.55f
                         ),
-                        radius = size.maxDimension * 0.65f,
-                        center = Offset(size.width * 0.14f, size.height * 0.82f)
+                        radius = size.maxDimension * 0.55f,
+                        center = Offset(size.width * 0.12f, size.height * 0.16f)
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                BrandCyanBright.copy(alpha = 0.16f),
+                                AlkamelColors.BrandOrangeBright.copy(alpha = 0.16f),
                                 Color.Transparent
                             ),
-                            center = Offset(size.width * 0.88f, size.height * 0.12f),
-                            radius = size.maxDimension * 0.52f
+                            center = Offset(size.width * 0.90f, size.height * 0.88f),
+                            radius = size.maxDimension * 0.50f
                         ),
-                        radius = size.maxDimension * 0.52f,
-                        center = Offset(size.width * 0.88f, size.height * 0.12f)
+                        radius = size.maxDimension * 0.50f,
+                        center = Offset(size.width * 0.90f, size.height * 0.88f)
                     )
-                    // Subtle golden silk light-wave curve
-                    val wave1 = Path().apply {
-                        moveTo(0f, size.height * 0.82f)
+                    val wave = Path().apply {
+                        moveTo(0f, size.height * 0.86f)
                         cubicTo(
-                            size.width * 0.28f, size.height * 0.48f,
-                            size.width * 0.62f, size.height * 0.96f,
-                            size.width, size.height * 0.58f
+                            size.width * 0.30f, size.height * 0.56f,
+                            size.width * 0.68f, size.height * 1.00f,
+                            size.width, size.height * 0.64f
                         )
                     }
                     drawPath(
-                        path = wave1,
+                        path = wave,
                         brush = Brush.horizontalGradient(
                             listOf(
-                                AmberGoldStart.copy(alpha = 0.42f),
-                                AmberGoldGlow.copy(alpha = 0.20f),
+                                Color.White.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.08f),
                                 Color.Transparent
                             )
                         ),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                    val wave2 = Path().apply {
-                        moveTo(0f, size.height * 0.92f)
-                        cubicTo(
-                            size.width * 0.35f, size.height * 0.60f,
-                            size.width * 0.72f, size.height * 1.02f,
-                            size.width, size.height * 0.72f
-                        )
-                    }
-                    drawPath(
-                        path = wave2,
-                        color = AmberGoldStart.copy(alpha = 0.18f),
-                        style = Stroke(width = 1.2.dp.toPx())
+                        style = Stroke(width = 1.6.dp.toPx())
                     )
                 }
                 .padding(AlKamelSpacing.lg),
@@ -205,10 +195,11 @@ fun AlKamelListItem(
 ) {
     val ext = AlKamelTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(AlKamelRadius.md))
+            .clip(shape)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -221,9 +212,9 @@ fun AlKamelListItem(
                 } else Modifier
             )
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
-        shape = RoundedCornerShape(AlKamelRadius.md),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (ext.isDark) 0.90f else 1f),
-        border = BorderStroke(AlKamelSizes.cardStroke, ext.cardBorder)
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, ext.cardBorder)
     ) {
         Row(
             modifier = Modifier
@@ -236,8 +227,8 @@ fun AlKamelListItem(
                 Box(
                     modifier = Modifier
                         .size(AlKamelSizes.iconBoxMedium)
-                        .clip(RoundedCornerShape(AlKamelRadius.sm))
-                        .background(accentColor.copy(alpha = 0.16f)),
+                        .clip(RoundedCornerShape(AlkamelDimens.CardCornerSmall))
+                        .background(accentColor.copy(alpha = if (ext.isDark) 0.18f else 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -272,7 +263,7 @@ fun AlKamelListItem(
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.labelSmall,
-                        color = AlKamelTheme.colors.textMuted,
+                        color = ext.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -287,7 +278,7 @@ fun AlKamelListItem(
                 Icon(
                     imageVector = AlKamelIcons.Chevron,
                     contentDescription = null,
-                    tint = AlKamelTheme.colors.textMuted,
+                    tint = ext.textMuted,
                     modifier = Modifier.size(AlKamelSizes.iconMedium)
                 )
             }

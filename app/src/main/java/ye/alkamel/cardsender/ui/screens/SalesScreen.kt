@@ -166,26 +166,22 @@ fun SalesScreen(
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(ye.alkamel.cardsender.ui.theme.AlkamelDimens.GridSpacing)
                 ) {
-                    JewelledKpiCard(
+                    ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "مبيعات اليوم",
                         value = ArabicTextFormat.number(todaySales.size),
                         subtitle = ArabicTextFormat.riyal(todaySales.sumOf { it.amount }),
                         icon = AlKamelIcons.Sales,
-                        startColor = KpiEmeraldStart,
-                        endColor = KpiEmeraldEnd,
-                        accentGlow = KpiEmeraldAccent,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
                         modifier = Modifier.weight(1f)
                     )
-                    JewelledKpiCard(
+                    ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "الإجمالي الكلي",
                         value = ArabicTextFormat.riyal(allSimSales.sumOf { it.amount }),
                         subtitle = "${ArabicTextFormat.number(allSimSales.size)} كرت مؤكد",
                         icon = AlKamelIcons.Trend,
-                        startColor = KpiVioletStart,
-                        endColor = KpiVioletEnd,
-                        accentGlow = KpiVioletAccent,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -197,7 +193,7 @@ fun SalesScreen(
                     subtitle = "الرسوم البيانية، تصفية الفترات، تفصيل الفئات، والنسخ والمشاركة",
                     icon = AlKamelIcons.SalesReport,
                     badgeText = "عرض",
-                    accentColor = ext.amberStart,
+                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.SalesReport) },
                     tag = "sales_open_report_btn"
                 )

@@ -478,19 +478,20 @@ private fun WalletTabsRow(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
     ) {
-        wallets.forEach { wallet ->
+        wallets.forEachIndexed { index, wallet ->
             val selected = selectedTabId == wallet.id
             val count = subscriberCounts[wallet.id] ?: 0
+            val walletColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(wallet.name, index)
             Surface(
                 onClick = { onSelectTab(wallet.id) },
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("wallet_tab_${wallet.id}"),
                 shape = RoundedCornerShape(AlKamelRadius.pill),
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                color = if (selected) walletColor else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (selected) MaterialTheme.colorScheme.primary else ext.cardBorder
+                    if (selected) walletColor else walletColor.copy(alpha = 0.35f)
                 )
             ) {
                 Row(
@@ -514,7 +515,7 @@ private fun WalletTabsRow(
                     Text(
                         text = "${wallet.name} (${ArabicTextFormat.number(count)})",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -570,21 +571,17 @@ private fun WalletDetailHeaderCard(
     val parsedSample = remember(wallet.sampleMessage) {
         WalletMessageParser.analyzeTemplate(wallet.sampleMessage)
     }
-    val avatarColor = remember(wallet.id) {
-        val palette = listOf(
-            Color(0xFFF97316),
-            Color(0xFF0EA5E9),
-            Color(0xFF8B5CF6),
-            Color(0xFF10B981),
-            Color(0xFFEC4899)
-        )
-        palette[((wallet.id % palette.size) + palette.size).toInt() % palette.size]
+    val avatarColor = remember(wallet.name, wallet.id) {
+        ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(wallet.name, wallet.id.toInt())
+    }
+    val avatarGradient = remember(wallet.name, wallet.id) {
+        ye.alkamel.cardsender.ui.theme.AlkamelColors.walletGradient(wallet.name, wallet.id.toInt())
     }
     val monogram = remember(wallet.name) {
         wallet.name.trim().take(2).ifBlank { "م" }
     }
 
-    AlKamelCard {
+    AlKamelCard(accentColor = avatarColor) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -599,14 +596,14 @@ private fun WalletDetailHeaderCard(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(avatarColor.copy(alpha = 0.22f)),
+                        .background(avatarGradient),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = monogram,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = avatarColor
+                        color = Color.White
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {

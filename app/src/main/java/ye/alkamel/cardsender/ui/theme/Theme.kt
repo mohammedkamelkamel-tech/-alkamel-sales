@@ -1,5 +1,11 @@
 package ye.alkamel.cardsender.ui.theme
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -10,6 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 
 @Immutable
 data class AlKamelExtendedColors(
@@ -37,7 +44,7 @@ data class AlKamelExtendedColors(
     val textMuted: Color,
     val heroStart: Color,
     val heroEnd: Color,
-    // Premium Midnight + Amber-Gold Tokens
+    // Tri-Color Bento & Surface Tokens
     val canvasTop: Color,
     val canvasMid: Color,
     val canvasBottom: Color,
@@ -45,6 +52,9 @@ data class AlKamelExtendedColors(
     val amberStart: Color,
     val amberEnd: Color,
     val amberGlow: Color,
+    val brandBlue: Color,
+    val brandOrange: Color,
+    val brandRed: Color,
     val isDark: Boolean
 )
 
@@ -61,25 +71,28 @@ private val LightExtendedColors = AlKamelExtendedColors(
     info = StatusInfoLight,
     infoContainer = StatusInfoBgLight,
     infoStroke = StatusInfoStrokeLight,
-    gold = BrandGold,
-    goldContainer = BrandGoldContainer,
+    gold = AlkamelColors.BrandOrange,
+    goldContainer = AlkamelColors.BrandOrangeSoft,
     sim1 = Sim1AccentLight,
     sim1Container = Sim1BgLight,
     sim2 = Sim2AccentLight,
     sim2Container = Sim2BgLight,
-    surfaceSubtle = LightSurfaceSubtle,
-    cardBorder = LightOutline,
+    surfaceSubtle = AlkamelColors.LightSurfaceElevated,
+    cardBorder = AlkamelColors.LightBorder,
     cardBorderStrong = LightOutlineStrong,
     textMuted = LightOnSurfaceMuted,
-    heroStart = BrandNavyDeep,
-    heroEnd = BrandNavyMid,
-    canvasTop = LightBackground,
-    canvasMid = LightBackground,
-    canvasBottom = LightSurfaceVariant,
-    dockSurface = LightSurface,
-    amberStart = AmberGoldStart,
-    amberEnd = AmberGoldEnd,
-    amberGlow = AmberGoldGlow,
+    heroStart = Color(0xFF172554),
+    heroEnd = AlkamelColors.BrandBlue,
+    canvasTop = AlkamelColors.LightBackground,
+    canvasMid = AlkamelColors.LightBackground,
+    canvasBottom = Color(0xFFEDF1F7),
+    dockSurface = AlkamelColors.LightSurface,
+    amberStart = AlkamelColors.BrandOrangeBright,
+    amberEnd = AlkamelColors.BrandOrange,
+    amberGlow = AlkamelColors.BrandOrange,
+    brandBlue = AlkamelColors.BrandBlue,
+    brandOrange = AlkamelColors.BrandOrange,
+    brandRed = AlkamelColors.BrandRed,
     isDark = false
 )
 
@@ -96,99 +109,150 @@ private val DarkExtendedColors = AlKamelExtendedColors(
     info = StatusInfoDark,
     infoContainer = StatusInfoBgDark,
     infoStroke = StatusInfoStrokeDark,
-    gold = BrandGoldBright,
+    gold = AlkamelColors.BrandOrangeBright,
     goldContainer = BrandGoldContainerDark,
     sim1 = Sim1AccentDark,
     sim1Container = Sim1BgDark,
     sim2 = Sim2AccentDark,
     sim2Container = Sim2BgDark,
     surfaceSubtle = DarkSurfaceSubtle,
-    cardBorder = DarkOutline,
+    cardBorder = AlkamelColors.DarkBorder,
     cardBorderStrong = DarkOutlineStrong,
     textMuted = DarkOnSurfaceMuted,
-    heroStart = Color(0xFF0A1836),
-    heroEnd = Color(0xFF172F5E),
-    canvasTop = MidnightCanvasTop,
+    heroStart = Color(0xFF172554),
+    heroEnd = AlkamelColors.BrandBlue,
+    canvasTop = AlkamelColors.DarkBackground,
     canvasMid = MidnightCanvasMid,
     canvasBottom = MidnightCanvasBottom,
-    dockSurface = DarkDockSurface,
-    amberStart = AmberGoldStart,
-    amberEnd = AmberGoldEnd,
+    dockSurface = AlkamelColors.DarkSurface,
+    amberStart = AlkamelColors.BrandOrangeBright,
+    amberEnd = AlkamelColors.BrandOrange,
     amberGlow = AmberGoldGlow,
+    brandBlue = AlkamelColors.BrandBlueBright,
+    brandOrange = AlkamelColors.BrandOrangeBright,
+    brandRed = AlkamelColors.BrandRed,
     isDark = true
 )
 
 val LocalAlKamelColors = staticCompositionLocalOf { DarkExtendedColors }
 
-private val LightColorScheme = lightColorScheme(
-    primary = BrandNavy,
+private val AlkamelDarkColorScheme: ColorScheme = darkColorScheme(
+    primary = AlkamelColors.BrandBlueBright,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCEBFF),
-    onPrimaryContainer = BrandNavyDeep,
-    secondary = AmberGoldEnd,
+    primaryContainer = AlkamelColors.BrandBlue,
+    onPrimaryContainer = Color.White,
+    secondary = AlkamelColors.BrandOrangeBright,
     onSecondary = Color.White,
-    secondaryContainer = BrandGoldContainer,
-    onSecondaryContainer = Color(0xFF451A03),
-    tertiary = StatusSuccessLight,
+    secondaryContainer = AlkamelColors.BrandOrange,
+    onSecondaryContainer = Color.White,
+    tertiary = AlkamelColors.BrandRed,
     onTertiary = Color.White,
-    tertiaryContainer = StatusSuccessBgLight,
-    onTertiaryContainer = Color(0xFF064E3B),
-    background = LightBackground,
-    onBackground = LightOnSurface,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceSecondary,
-    outline = LightOutline,
-    outlineVariant = LightOutlineStrong,
-    error = StatusDangerLight,
+    tertiaryContainer = AlkamelColors.BrandRedDark,
+    onTertiaryContainer = Color.White,
+    background = AlkamelColors.DarkBackground,
+    onBackground = AlkamelColors.DarkTextPrimary,
+    surface = AlkamelColors.DarkSurface,
+    onSurface = AlkamelColors.DarkTextPrimary,
+    surfaceVariant = AlkamelColors.DarkSurfaceElevated,
+    onSurfaceVariant = AlkamelColors.DarkTextSecondary,
+    outline = AlkamelColors.DarkBorder,
+    outlineVariant = AlkamelColors.DarkBorder,
+    error = AlkamelColors.BrandRed,
     onError = Color.White,
-    errorContainer = StatusDangerBgLight,
-    onErrorContainer = Color(0xFF7F1D1D)
+    errorContainer = StatusDangerBgDark,
+    onErrorContainer = AlkamelColors.BrandRedSoft
 )
 
-private val DarkColorScheme = darkColorScheme(
-    primary = AmberGoldStart,
+private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
+    primary = AlkamelColors.BrandBlue,
     onPrimary = Color.White,
-    primaryContainer = AmberGoldContainerDark,
-    onPrimaryContainer = Color(0xFFFFDFB0),
-    secondary = BrandCyanBright,
-    onSecondary = Color(0xFF04223B),
-    secondaryContainer = Color(0xFF12325A),
-    onSecondaryContainer = Color(0xFFD9EEFF),
-    tertiary = StatusSuccessDark,
-    onTertiary = Color(0xFF032E1F),
-    tertiaryContainer = StatusSuccessBgDark,
-    onTertiaryContainer = Color(0xFFA7F3D0),
-    background = DarkBackground,
-    onBackground = DarkOnSurface,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceSecondary,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineStrong,
-    error = StatusDangerDark,
-    onError = Color(0xFF3E0A0D),
-    errorContainer = StatusDangerBgDark,
-    onErrorContainer = Color(0xFFFECACA)
+    primaryContainer = AlkamelColors.BrandBlueSoft,
+    onPrimaryContainer = AlkamelColors.BrandBlue,
+    secondary = AlkamelColors.BrandOrange,
+    onSecondary = Color.White,
+    secondaryContainer = AlkamelColors.BrandOrangeSoft,
+    onSecondaryContainer = AlkamelColors.BrandOrange,
+    tertiary = AlkamelColors.BrandRed,
+    onTertiary = Color.White,
+    tertiaryContainer = AlkamelColors.BrandRedSoft,
+    onTertiaryContainer = AlkamelColors.BrandRedDark,
+    background = AlkamelColors.LightBackground,
+    onBackground = AlkamelColors.LightTextPrimary,
+    surface = AlkamelColors.LightSurface,
+    onSurface = AlkamelColors.LightTextPrimary,
+    surfaceVariant = AlkamelColors.LightSurfaceElevated,
+    onSurfaceVariant = AlkamelColors.LightTextSecondary,
+    outline = AlkamelColors.LightBorder,
+    outlineVariant = AlkamelColors.LightBorder,
+    error = AlkamelColors.BrandRed,
+    onError = Color.White,
+    errorContainer = AlkamelColors.BrandRedSoft,
+    onErrorContainer = AlkamelColors.BrandRedDark
 )
+
+// ============================================================================
+// Reference Bento Card & Action Helpers
+// ============================================================================
+
+@Composable
+fun bentoCardColors(
+    darkTheme: Boolean = AlKamelTheme.colors.isDark,
+    accentColor: Color? = null
+): CardColors {
+    val container = when {
+        accentColor != null && darkTheme -> accentColor.copy(alpha = 0.14f)
+        accentColor != null && !darkTheme -> accentColor.copy(alpha = 0.08f)
+        darkTheme -> AlkamelColors.DarkSurface
+        else -> AlkamelColors.LightSurface
+    }
+    val content = if (darkTheme) AlkamelColors.DarkTextPrimary else AlkamelColors.LightTextPrimary
+    return CardDefaults.cardColors(
+        containerColor = container,
+        contentColor = content
+    )
+}
+
+@Composable
+fun bentoCardBorder(
+    darkTheme: Boolean = AlKamelTheme.colors.isDark,
+    accentColor: Color? = null
+): BorderStroke {
+    val borderColor = accentColor?.copy(alpha = if (darkTheme) 0.45f else 0.30f)
+        ?: if (darkTheme) AlkamelColors.DarkBorder else AlkamelColors.LightBorder
+    return BorderStroke(width = 1.dp, color = borderColor)
+}
+
+@Composable
+fun primaryActionButtonColors(accentColor: Color = AlkamelColors.BrandBlue): ButtonColors {
+    return ButtonDefaults.buttonColors(
+        containerColor = accentColor,
+        contentColor = Color.White
+    )
+}
 
 /**
- * «الكامل-مبيعات» Professional Edition Theme.
- * Defaults to Luxury Midnight Royal Navy + Luminous Amber-Gold across all devices.
+ * «الكامل-مبيعات» Tri-Color (Red / Blue / Orange) + Bento Grid Theme.
+ * Defaults to Dark Mode (#090D16) with complete Light Mode (#F4F6FA) support and RTL enforcement.
  */
 @Composable
 fun AlKamelSalesTheme(
     darkTheme: Boolean = true,
+    onToggleTheme: ((Boolean) -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = if (darkTheme) AlkamelDarkColorScheme else AlkamelLightColorScheme
     val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val existingController = LocalThemeModeController.current
+    val controller = if (onToggleTheme != null) {
+        ThemeModeController(isDark = darkTheme, onToggle = onToggleTheme)
+    } else {
+        existingController.copy(isDark = darkTheme)
+    }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,
-        LocalAlKamelColors provides extendedColors
+        LocalAlKamelColors provides extendedColors,
+        LocalThemeModeController provides controller
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -198,6 +262,13 @@ fun AlKamelSalesTheme(
         )
     }
 }
+
+/** Reference alias matching `AlkamelSalesTheme`. */
+@Composable
+fun AlkamelSalesTheme(
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit
+) = AlKamelSalesTheme(darkTheme = darkTheme, content = content)
 
 object AlKamelTheme {
     val colors: AlKamelExtendedColors

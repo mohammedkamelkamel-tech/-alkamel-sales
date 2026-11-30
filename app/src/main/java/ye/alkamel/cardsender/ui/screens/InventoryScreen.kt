@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,7 +67,6 @@ import ye.alkamel.cardsender.ui.components.AlKamelIconActionButton
 import ye.alkamel.cardsender.ui.components.AlKamelOutlinedButton
 import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
-import ye.alkamel.cardsender.ui.components.AlKamelSecondaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelTextField
 import ye.alkamel.cardsender.ui.components.BadgeTone
 import ye.alkamel.cardsender.ui.components.FeatureActionCard
@@ -73,25 +74,11 @@ import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.components.SimSelectorBar
 import ye.alkamel.cardsender.ui.navigation.AppRoute
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
-import ye.alkamel.cardsender.ui.theme.AlKamelRadius
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
+import ye.alkamel.cardsender.ui.theme.AlkamelColors
+import ye.alkamel.cardsender.ui.theme.AlkamelDimens
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
-import ye.alkamel.cardsender.ui.theme.KpiAmberAccent
-import ye.alkamel.cardsender.ui.theme.KpiAmberEnd
-import ye.alkamel.cardsender.ui.theme.KpiAmberStart
-import ye.alkamel.cardsender.ui.theme.KpiEmeraldAccent
-import ye.alkamel.cardsender.ui.theme.KpiEmeraldEnd
-import ye.alkamel.cardsender.ui.theme.KpiEmeraldStart
-import ye.alkamel.cardsender.ui.theme.KpiRoseAccent
-import ye.alkamel.cardsender.ui.theme.KpiRoseEnd
-import ye.alkamel.cardsender.ui.theme.KpiRoseStart
-import ye.alkamel.cardsender.ui.theme.KpiSapphireAccent
-import ye.alkamel.cardsender.ui.theme.KpiSapphireEnd
-import ye.alkamel.cardsender.ui.theme.KpiSapphireStart
-import ye.alkamel.cardsender.ui.theme.KpiVioletAccent
-import ye.alkamel.cardsender.ui.theme.KpiVioletEnd
-import ye.alkamel.cardsender.ui.theme.KpiVioletStart
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,6 +111,9 @@ fun InventoryScreen(
     }
     val totalSimStock = remember(categoryCounts) {
         categoryCounts.values.sum()
+    }
+    val maxCategoryCount = remember(categoryCounts) {
+        (categoryCounts.values.maxOrNull() ?: 1).coerceAtLeast(1)
     }
     val lowCount = remember(categories, categoryCounts, selectedSim, reloadToken) {
         categories.count { amount ->
@@ -164,7 +154,7 @@ fun InventoryScreen(
                     Text(
                         text = "${ArabicTextFormat.simLabel(selectedSim)} • ${ArabicTextFormat.number(totalSimStock)} كرت متاح",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ext.amberGlow
+                        color = ext.brandOrange
                     )
                 }
             },
@@ -189,10 +179,10 @@ fun InventoryScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(
-                horizontal = AlKamelSpacing.screenHorizontal,
+                horizontal = AlkamelDimens.ScreenPadding,
                 vertical = AlKamelSpacing.xs
             ),
-            verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+            verticalArrangement = Arrangement.spacedBy(AlkamelDimens.GridSpacing)
         ) {
             item {
                 SimSelectorBar(
@@ -204,87 +194,118 @@ fun InventoryScreen(
                 )
             }
 
-            // Hero Total Inventory Card matching the Sapphire Hero in the reference image
+            // Primary Orange Add CTA + Quick Search Row (matching Bento Inventory reference)
             item {
-                AlKamelHeroCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlKamelPrimaryButton(
+                        text = "إضافة كروت",
+                        icon = AlKamelIcons.AddCard,
+                        onClick = { onNavigateSubRoute(AppRoute.AddCards) },
+                        modifier = Modifier.weight(0.95f),
+                        tag = "inv_add_cards_btn"
+                    )
+                    AlKamelSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = "ابحث برقم الكرت…",
+                        modifier = Modifier.weight(1.05f),
+                        tag = "inv_search_cards"
+                    )
+                }
+            }
+
+            // 24.dp Bento Total Inventory Hero Card with Royal Blue Gradient & Move CTA
+            item {
+                AlKamelHeroCard(brush = AlkamelColors.BlueHeroGradient) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "إجمالي الكروت المتاحة (${ArabicTextFormat.simLabel(selectedSim)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.80f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = ArabicTextFormat.number(totalSimStock),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "${ArabicTextFormat.number(categories.size)} فئة مهيأة • ${
-                                    if (lowCount > 0) "${ArabicTextFormat.number(lowCount)} فئة منخفضة" else "جميع الفئات آمنة"
-                                }",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (lowCount > 0) ext.amberGlow else ext.success
-                            )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(AlkamelDimens.CardCornerSmall))
+                                    .background(Color.White.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = AlKamelIcons.NavInventoryActive,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "إجمالي الكروت المتاحة",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.82f)
+                                )
+                                Text(
+                                    text = "${ArabicTextFormat.number(totalSimStock)} كرت",
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "${ArabicTextFormat.number(categories.size)} فئة • ${
+                                        if (lowCount > 0) "${ArabicTextFormat.number(lowCount)} منخفضة" else "المخزون مستقر"
+                                    }",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (lowCount > 0) AlkamelColors.BrandOrangeSoft else Color.White.copy(alpha = 0.80f)
+                                )
+                            }
                         }
-                        Box(
+                        Button(
+                            onClick = { onNavigateSubRoute(AppRoute.MoveCards) },
+                            shape = RoundedCornerShape(AlkamelDimens.CardCornerSmall),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                contentColor = Color.White
+                            ),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(AlKamelRadius.md))
-                                .background(KpiSapphireAccent.copy(alpha = 0.22f)),
-                            contentAlignment = Alignment.Center
+                                .heightIn(min = 48.dp)
+                                .testTag("inv_move_cards_btn")
                         ) {
                             Icon(
-                                imageVector = AlKamelIcons.NavInventoryActive,
+                                imageVector = AlKamelIcons.MoveCards,
                                 contentDescription = null,
-                                tint = KpiSapphireAccent,
-                                modifier = Modifier.size(30.dp)
+                                tint = AlkamelColors.BrandOrangeBright,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "نقل",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
             }
 
-            // Primary Inventory Actions (Amber-Gold Add + Frosted Move)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
-                ) {
-                    AlKamelPrimaryButton(
-                        text = "إضافة كروت",
-                        icon = AlKamelIcons.AddCard,
-                        onClick = { onNavigateSubRoute(AppRoute.AddCards) },
-                        modifier = Modifier.weight(1f),
-                        tag = "inv_add_cards_btn"
-                    )
-                    AlKamelSecondaryButton(
-                        text = "نقل كروت",
-                        icon = AlKamelIcons.MoveCards,
-                        onClick = { onNavigateSubRoute(AppRoute.MoveCards) },
-                        modifier = Modifier.weight(1f),
-                        tag = "inv_move_cards_btn"
-                    )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
+                    horizontalArrangement = Arrangement.spacedBy(AlkamelDimens.GridSpacing)
                 ) {
                     FeatureActionCard(
                         title = "الفئات",
                         subtitle = "${ArabicTextFormat.number(categories.size)} فئة",
                         icon = AlKamelIcons.Categories,
-                        accentColor = ext.amberStart,
+                        accentColor = AlkamelColors.BrandOrangeBright,
                         onClick = { onNavigateSubRoute(AppRoute.Categories) },
                         modifier = Modifier.weight(1f),
                         tag = "inv_categories_btn"
@@ -293,7 +314,7 @@ fun InventoryScreen(
                         title = "البادئات",
                         subtitle = "توجيه تلقائي",
                         icon = AlKamelIcons.Prefixes,
-                        accentColor = ext.info,
+                        accentColor = AlkamelColors.BrandBlueBright,
                         onClick = { onNavigateSubRoute(AppRoute.CategoryPrefixes) },
                         modifier = Modifier.weight(1f),
                         tag = "inv_prefixes_btn"
@@ -308,7 +329,7 @@ fun InventoryScreen(
                         subtitle = "يوجد ${ArabicTextFormat.number(lowCount)} فئة وصلت للحد الأدنى",
                         icon = AlKamelIcons.StockAlert,
                         badgeText = ArabicTextFormat.number(lowCount),
-                        accentColor = ext.warning,
+                        accentColor = AlkamelColors.BrandRed,
                         onClick = { onNavigateSubRoute(AppRoute.StockAlerts) },
                         tag = "inv_stock_alerts_btn"
                     )
@@ -326,10 +347,9 @@ fun InventoryScreen(
                     )
                 }
             } else {
-                // Color-Coded Denomination Cards (matching the 100 / 200 / 250 / 500 gradient strips!)
                 item {
                     SectionHeader(
-                        title = "الفئات المتوفرة (${ArabicTextFormat.number(categories.size)})",
+                        title = "فئات الكروت (${ArabicTextFormat.number(categories.size)})",
                         actionLabel = if (cardsInCategory.isNotEmpty()) "سحب كمية" else null,
                         onAction = { showRemoveFirstSheet = true }
                     )
@@ -340,9 +360,11 @@ fun InventoryScreen(
                     val isSelected = amount == activeCategory
                     val threshold = StockNotification.getThreshold(context, amount, selectedSim)
                     val isLow = threshold > 0 && count <= threshold
-                    DenominationStripCard(
+                    val ratio = (count.toFloat() / maxCategoryCount.toFloat()).coerceIn(0.06f, 1f)
+                    BentoDenominationCard(
                         amount = amount,
                         count = count,
+                        fillRatio = if (count > 0) ratio else 0f,
                         isSelected = isSelected,
                         isLow = isLow,
                         onClick = {
@@ -353,19 +375,13 @@ fun InventoryScreen(
                 }
 
                 item {
-                    SectionHeader(title = "كروت فئة ${ArabicTextFormat.riyal(activeCategory)}")
-                    AlKamelSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        placeholder = "ابحث برقم الكرت داخل فئة ${ArabicTextFormat.riyal(activeCategory)}…",
-                        tag = "inv_search_cards"
-                    )
+                    SectionHeader(title = "كروت فئة ${ArabicTextFormat.riyal(activeCategory)} (${ArabicTextFormat.number(filteredCards.size)})")
                 }
 
                 if (selectedCards.isNotEmpty()) {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(AlKamelRadius.md),
+                            shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium),
                             color = ext.dangerContainer,
                             border = BorderStroke(1.dp, ext.dangerStroke),
                             modifier = Modifier.fillMaxWidth()
@@ -416,11 +432,12 @@ fun InventoryScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(AlkamelDimens.CardCornerMedium))
                                 .clickable {
                                     selectedCards = if (isChecked) selectedCards - card else selectedCards + card
                                 },
-                            shape = RoundedCornerShape(AlKamelRadius.md),
-                            color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium),
+                            color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                             else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
@@ -463,7 +480,7 @@ fun InventoryScreen(
                                 AlKamelIconActionButton(
                                     icon = AlKamelIcons.Delete,
                                     contentDescription = "حذف الكرت",
-                                    tint = ext.danger,
+                                    tint = AlkamelColors.BrandRed,
                                     containerColor = ext.dangerContainer,
                                     onClick = { pendingSingleDelete = card }
                                 )
@@ -560,98 +577,144 @@ fun InventoryScreen(
     }
 }
 
+/**
+ * Bento Denomination Card (18.dp corners, 1.dp border) with Red/Orange/Blue category pill,
+ * real stock count, visual stock progress indicator, and Royal Blue selection pill.
+ */
 @Composable
-private fun DenominationStripCard(
+private fun BentoDenominationCard(
     amount: Int,
     count: Int,
+    fillRatio: Float,
     isSelected: Boolean,
     isLow: Boolean,
     onClick: () -> Unit
 ) {
-    val (start, end, accent) = when {
-        amount <= 100 -> Triple(KpiSapphireStart, KpiSapphireEnd, KpiSapphireAccent)
-        amount <= 200 -> Triple(KpiEmeraldStart, KpiEmeraldEnd, KpiEmeraldAccent)
-        amount <= 300 -> Triple(KpiVioletStart, KpiVioletEnd, KpiVioletAccent)
-        amount <= 500 -> Triple(KpiRoseStart, KpiRoseEnd, KpiRoseAccent)
-        else -> Triple(KpiAmberStart, KpiAmberEnd, KpiAmberAccent)
+    val ext = AlKamelTheme.colors
+    val badgeAccent = when {
+        isLow -> AlkamelColors.BrandRed
+        amount <= 100 -> AlkamelColors.BrandRed
+        amount <= 200 -> AlkamelColors.BrandOrangeBright
+        amount <= 300 -> AlkamelColors.BrandBlueBright
+        amount <= 500 -> AlkamelColors.BrandRed
+        else -> AlkamelColors.BrandOrange
     }
+    val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(AlKamelRadius.md))
+            .clip(shape)
             .clickable(onClick = onClick)
             .testTag("inv_category_strip_$amount"),
-        shape = RoundedCornerShape(AlKamelRadius.md),
-        color = Color.Transparent,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = if (isSelected) 1.8.dp else 1.dp,
-            color = if (isSelected) accent else accent.copy(alpha = 0.35f)
+            width = if (isSelected) 1.6.dp else 1.dp,
+            color = if (isSelected) AlkamelColors.BrandBlueBright else ext.cardBorder
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            start.copy(alpha = if (isSelected) 0.92f else 0.55f),
-                            end.copy(alpha = if (isSelected) 0.92f else 0.72f)
-                        )
-                    )
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = 0.24f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = AlKamelIcons.Card,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
+                    // Color-Coded Denomination Badge
+                    Surface(
+                        shape = RoundedCornerShape(AlkamelDimens.CardCornerSmall),
+                        color = badgeAccent.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
+                        border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = ArabicTextFormat.number(amount),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeAccent
+                            )
+                            Text(
+                                text = "ريال",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeAccent
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "${ArabicTextFormat.number(count)} كرت",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = when {
+                                isLow -> "مخزون منخفض • يحتاج تعبئة"
+                                isSelected -> "الفئة المفتوحة حالياً"
+                                else -> "متاح للإرسال التلقائي"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLow) AlkamelColors.BrandRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Column {
-                    Text(
-                        text = ArabicTextFormat.riyal(amount),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = if (isLow) "مخزون منخفض • يحتاج تعبئة" else if (isSelected) "الفئة المحددة حالياً" else "اضغط لعرض كروت الفئة",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isLow) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.78f)
-                    )
+                Surface(
+                    shape = RoundedCornerShape(AlkamelDimens.CardCornerSmall),
+                    color = if (isSelected) AlkamelColors.BrandBlueBright else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) AlKamelIcons.Success else AlKamelIcons.Send,
+                            contentDescription = null,
+                            tint = if (isSelected) Color.White else AlkamelColors.BrandBlueBright,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isSelected) "محددة" else "عرض",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+            // Clean Stock Level Bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(AlkamelDimens.PillCorner))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Text(
-                    text = ArabicTextFormat.number(count),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Icon(
-                    imageVector = AlKamelIcons.Chevron,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.75f),
-                    modifier = Modifier.size(20.dp)
-                )
+                if (fillRatio > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fillRatio)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(AlkamelDimens.PillCorner))
+                            .background(badgeAccent)
+                    )
+                }
             }
         }
     }

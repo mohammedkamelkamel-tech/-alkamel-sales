@@ -5,9 +5,11 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 val AlKamelShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(AlkamelDimens.CardCornerSmall),   // 14dp
+    medium = RoundedCornerShape(AlkamelDimens.CardCornerMedium), // 18dp
+    large = RoundedCornerShape(AlkamelDimens.CardCornerLarge),   // 24dp
+    extraLarge = RoundedCornerShape(AlkamelDimens.PillCorner)    // 50dp
 )
+
+val AlkamelShapes = AlKamelShapes

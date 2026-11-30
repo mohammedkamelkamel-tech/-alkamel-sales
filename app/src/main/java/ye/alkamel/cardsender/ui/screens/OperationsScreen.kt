@@ -227,26 +227,22 @@ fun OperationsScreen(
                 val hasReview = queue.any { it.state == "REVIEW" }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(ye.alkamel.cardsender.ui.theme.AlkamelDimens.GridSpacing)
                 ) {
-                    JewelledKpiCard(
+                    ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "حوالات الطابور",
                         value = ArabicTextFormat.number(queue.size),
                         subtitle = "مراجعة: ${ArabicTextFormat.number(queue.count { it.state == "REVIEW" })}",
                         icon = AlKamelIcons.Queue,
-                        startColor = if (hasReview) KpiRoseStart else KpiAmberStart,
-                        endColor = if (hasReview) KpiRoseEnd else KpiAmberEnd,
-                        accentGlow = if (hasReview) KpiRoseAccent else KpiAmberAccent,
+                        accentColor = if (hasReview) ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed else ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
                         modifier = Modifier.weight(1f)
                     )
-                    JewelledKpiCard(
+                    ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "سجل 48 ساعة",
                         value = ArabicTextFormat.number(allOps.size),
                         subtitle = "عملية مسجلة",
                         icon = AlKamelIcons.Trend,
-                        startColor = KpiIndigoStart,
-                        endColor = KpiIndigoEnd,
-                        accentGlow = KpiIndigoAccent,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -261,7 +257,7 @@ fun OperationsScreen(
                         title = "مراجعة الرسائل",
                         subtitle = "الحالات الموقوفة",
                         icon = AlKamelIcons.Warning,
-                        accentColor = ext.warning,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
                         onClick = { onNavigateSubRoute(AppRoute.SmsReview) },
                         modifier = Modifier.weight(1f),
                         tag = "ops_open_review_btn"
@@ -270,7 +266,7 @@ fun OperationsScreen(
                         title = "أرشيف SMS",
                         subtitle = "سجل القراءة",
                         icon = AlKamelIcons.SmsArchive,
-                        accentColor = ext.info,
+                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                         onClick = { context.startActivity(Intent(context, SmsArchiveActivity::class.java)) },
                         modifier = Modifier.weight(1f),
                         tag = "ops_open_archive_btn"

@@ -131,11 +131,19 @@ fun ServicesHubScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(
-                horizontal = AlKamelSpacing.screenHorizontal,
+                horizontal = ye.alkamel.cardsender.ui.theme.AlkamelDimens.ScreenPadding,
                 vertical = AlKamelSpacing.xs
             ),
             verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.itemGap)
         ) {
+            // Compact Dark / Light Mode Segmented Toggle (keeps key service cards cleanly above the fold)
+            item {
+                ye.alkamel.cardsender.ui.components.ThemeModeSegmentedToggle(
+                    modifier = Modifier.fillMaxWidth(),
+                    tag = "services_theme_mode_toggle"
+                )
+            }
+
             item { SectionHeader(title = "خدمات العملاء التلقائية") }
 
             item {
@@ -149,7 +157,7 @@ fun ServicesHubScreen(
                     },
                     icon = AlKamelIcons.Loans,
                     badgeText = if (totalWallets > 0) "${ArabicTextFormat.number(totalWallets)} محفظة" else "جديد",
-                    accentColor = ext.success,
+                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
                     onClick = { onNavigateSubRoute(AppRoute.AutoWallets) },
                     tag = "services_auto_wallets_card"
                 )
@@ -162,7 +170,7 @@ fun ServicesHubScreen(
                     else "صرف السلف الجديدة متوقف • التحصيل مستمر",
                     icon = AlKamelIcons.Loans,
                     badgeText = "${ArabicTextFormat.number(activeLoans)} نشطة",
-                    accentColor = MaterialTheme.colorScheme.primary,
+                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.Loans) },
                     tag = "services_loans_card"
                 )
@@ -174,7 +182,7 @@ fun ServicesHubScreen(
                     else "متوقف حالياً • ${ArabicTextFormat.number(rewardRules)} قاعدة محفوظة",
                     icon = AlKamelIcons.Rewards,
                     badgeText = if (rewardEnabled) "مفعّل" else "متوقف",
-                    accentColor = ext.gold,
+                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.CollectAndWin) },
                     tag = "services_rewards_card"
                 )
@@ -186,7 +194,7 @@ fun ServicesHubScreen(
                     else "إشعار عدم التوفر متوقف حالياً",
                     icon = AlKamelIcons.Unavailable,
                     badgeText = if (unavailableEnabled) "مفعّل" else "متوقف",
-                    accentColor = ext.warning,
+                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandRed,
                     onClick = { onNavigateSubRoute(AppRoute.UnavailableCards) },
                     tag = "services_unavailable_card"
                 )
@@ -197,7 +205,7 @@ fun ServicesHubScreen(
                     subtitle = "تحويل أرقام المحفظة تلقائياً لأرقام العملاء مع الملاحظات ونسخ الروابط",
                     icon = AlKamelIcons.AlternateNumbers,
                     badgeText = ArabicTextFormat.number(mappedCount),
-                    accentColor = ext.info,
+                    accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
                     onClick = { onNavigateSubRoute(AppRoute.AlternateNumbers) },
                     tag = "services_contacts_card"
                 )
