@@ -560,7 +560,7 @@ object SimRouting {
         else editor.remove(KEY_CACHED_SIM1_SUB)
         if (sim2Sub != null && sim2Sub >= 0) editor.putInt(KEY_CACHED_SIM2_SUB, sim2Sub)
         else editor.remove(KEY_CACHED_SIM2_SUB)
-        editor.apply()
+        editor.commit()
     }
 
     private fun rememberVerifiedSimSubscription(context: Context, sim: Int, subscriptionId: Int) {
@@ -572,7 +572,7 @@ object SimRouting {
         if (prefs.getInt(otherKey, SubscriptionManager.INVALID_SUBSCRIPTION_ID) == subscriptionId) {
             editor.remove(otherKey)
         }
-        editor.apply()
+        editor.commit()
     }
 
     private fun cachedVerifiedSubscriptionId(context: Context, sim: Int): Int? {

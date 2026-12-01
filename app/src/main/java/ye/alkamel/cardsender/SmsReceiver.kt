@@ -71,6 +71,10 @@ class SmsReceiver : BroadcastReceiver() {
         if (rawSubId != null && explicitSlotSim != null) {
             SimRouting.rememberIncomingIntentBinding(context, explicitSlotSim, rawSubId)
         }
+        // Keep the foreground service alive when woken by an incoming SMS while UI is closed.
+        if (AlKamelBackgroundService.shouldRun(context)) {
+            AlKamelBackgroundService.startIfEnabled(context)
+        }
         val resolvedSim = SimRouting.simFromIntent(context, intent)
             ?: rawSubId?.let { SimRouting.simFromSubscriptionId(context, it) }
         val resolvedSubId = rawSubId ?: resolvedSim?.let { sim ->

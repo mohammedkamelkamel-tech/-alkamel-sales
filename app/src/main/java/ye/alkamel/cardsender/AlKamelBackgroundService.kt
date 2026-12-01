@@ -15,12 +15,15 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
 
 /**
  * Lightweight partial WakeLock helper for broadcast receivers so incoming SMS transfers,
@@ -92,8 +95,10 @@ class AlKamelBackgroundService : Service() {
         fun syncWithServiceControl(context: Context) {
             val app = context.applicationContext
             if (shouldRun(app)) {
+                CardQueueFlushWorker.ensureWatchdogScheduled(app)
                 startIfEnabled(app)
             } else {
+                CardQueueFlushWorker.cancelWatchdog(app)
                 stop(app)
             }
         }
@@ -132,6 +137,7 @@ class AlKamelBackgroundService : Service() {
         val app = applicationContext
         if (shouldRun(app)) {
             Log.i(TAG, "App UI removed from recents; continuing background processing")
+            CardQueueFlushWorker.ensureWatchdogScheduled(app)
             CardQueueProcessor.process(app)
             CardQueueFlushWorker.schedule(app)
         }
@@ -193,7 +199,7 @@ class AlKamelBackgroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alkamel_service)
             .setContentTitle("الكامل مبيعات نشط في الخلفية")
             .setContentText("استقبال التحويلات، سداد السلف، الأرصدة الدائنة وصرف الكروت تلقائياً")
             .setOngoing(true)
@@ -233,12 +239,38 @@ class CardQueueFlushWorker(
                 Log.w(TAG, "WorkManager queue flush schedule skipped: ${err.message}")
             }
         }
+
+        fun ensureWatchdogScheduled(context: Context) {
+            val app = context.applicationContext
+            runCatching {
+                val periodic = PeriodicWorkRequestBuilder<CardQueueFlushWorker>(15, TimeUnit.MINUTES)
+                    .build()
+                WorkManager.getInstance(app).enqueueUniquePeriodicWork(
+                    StorageConstants.WORK_BACKGROUND_WATCHDOG,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    periodic
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "WorkManager watchdog schedule skipped: ${err.message}")
+            }
+        }
+
+        fun cancelWatchdog(context: Context) {
+            val app = context.applicationContext
+            runCatching {
+                WorkManager.getInstance(app).cancelUniqueWork(StorageConstants.WORK_BACKGROUND_WATCHDOG)
+            }.onFailure { err ->
+                Log.w(TAG, "WorkManager watchdog cancel skipped: ${err.message}")
+            }
+        }
     }
 
     override fun doWork(): Result {
         val app = applicationContext
         return try {
             CardStore.initializeFiles(app)
+            runCatching { SimRouting.activeSimSlots(app) }
+            runCatching { WalletTransferEngine.reconcileInterruptedOperations(app, forceAll = false) }
             CardQueueProcessor.processBlocking(app)
             Result.success()
         } catch (e: Exception) {

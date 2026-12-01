@@ -40,6 +40,7 @@ object StorageConstants {
     const val WORK_SMS_ARCHIVE_SYNC = "alkamel_sales_sms_archive_sync"
     const val WORK_SMS_ARCHIVE_BACKUP = "alkamel_sales_sms_archive_backup"
     const val WORK_QUEUE_FLUSH = "alkamel_sales_queue_flush"
+    const val WORK_BACKGROUND_WATCHDOG = "alkamel_sales_bg_watchdog"
 
     // Independent SharedPreferences names
     const val PREF_LICENSE = "alkamel_sales_license"

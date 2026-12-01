@@ -226,14 +226,14 @@ class BackgroundClosedUiExecutionRobolectricTest {
         assertEquals(11, inFlight.subscriptionId)
 
         // Step 4: Android delivers SmsSentReceiver callback while UI is still closed
-        val sentIntent = Intent(context, SmsSentReceiver::class.java).apply {
-            putExtra(SmsSentReceiver.EXTRA_QUEUE_ID, inFlight.id)
-            putExtra(SmsSentReceiver.EXTRA_PART_INDEX, 0)
-            putExtra(SmsSentReceiver.EXTRA_PART_COUNT, 1)
-        }
-        val sentReceiver = SmsSentReceiver()
-        sentReceiver.resultCode = Activity.RESULT_OK
-        sentReceiver.onReceive(context, sentIntent)
+        SmsSentReceiver().handleSentCallback(
+            context = context,
+            queueId = inFlight.id,
+            partIndex = 0,
+            partCount = 1,
+            sendResultCode = Activity.RESULT_OK,
+            drainSynchronously = true
+        )
 
         assertTrue("Queue must be empty after background sent callback", PendingQueue.pending(context).isEmpty())
         assertTrue(
@@ -272,5 +272,76 @@ class BackgroundClosedUiExecutionRobolectricTest {
         val stoppedIntent = shadowOf(app).nextStoppedService
         assertNotNull("Disabling service control must stop AlKamelBackgroundService", stoppedIntent)
         assertEquals(AlKamelBackgroundService::class.java.name, stoppedIntent.component?.className)
+    }
+
+    @Test
+    fun `closed UI cold-start Auto-Wallet transfer dispenses card and confirms via WalletSmsSentReceiver`() {
+        setupDualSimWithDefaultSim2()
+        CardStore.initializeFiles(context)
+        CardStore.addCategory(context, 100, SimRouting.SIM1)
+        CardStore.addCards(context, 100, "1007778889", SimRouting.SIM1)
+
+        context.deleteDatabase(StorageConstants.AUTO_WALLET_DB_NAME)
+        val sample = "تم استلام مبلغ 100 ريال من احمد علي رصيدك 5000 ريال"
+        val walletId = AutoWalletDb(context).use { db ->
+            val id = db.insertWallet(
+                name = "محفظة تجريبية",
+                senderAddress = "WalletPay",
+                sampleMessage = sample,
+                enabled = true
+            )
+            db.insertSubscriber(id, "احمد علي", "772072056", sample)
+            id
+        }
+        assertTrue(walletId > 0)
+
+        val captured = mutableListOf<String>()
+        WalletSmsSender.transport = object : WalletSmsTransport {
+            override fun send(
+                context: Context,
+                phone: String,
+                message: String,
+                subscriptionId: Int,
+                operationUid: String
+            ): CardSendResult {
+                captured.add(operationUid)
+                assertEquals(11, subscriptionId)
+                assertTrue(message.contains("1007778889"))
+                return CardSendResult(true)
+            }
+        }
+        try {
+            // Incoming wallet SMS arrives while UI is completely closed
+            val smsIntent = buildIncomingSmsIntent(
+                sender = "WalletPay",
+                body = "تم استلام مبلغ 100 ريال من احمد علي رصيدك 5100 ريال",
+                subId = 11,
+                slotIndex = 0
+            )
+            SmsReceiver().onReceive(context, smsIntent)
+
+            assertEquals("Wallet transfer SMS must be dispatched immediately with UI closed", 1, captured.size)
+            val opUid = captured.single()
+
+            // Confirm via WalletSmsSentReceiver while UI is still closed
+            WalletSmsSentReceiver().handleSentCallback(
+                app = context,
+                operationUid = opUid,
+                partIndex = 0,
+                partCount = 1,
+                sendResultCode = Activity.RESULT_OK
+            )
+
+            assertEquals("Card must be removed from SIM 1 stock after confirmation", 0, CardStore.count(context, 100, SimRouting.SIM1))
+            assertTrue(
+                "Sale must be recorded on SIM 1",
+                CardStore.sales(context, SimRouting.SIM1).any { it.phone == "772072056" && it.card == "1007778889" }
+            )
+            val op = AutoWalletDb(context).use { it.getOperationByUid(opUid) }
+            assertNotNull(op)
+            assertEquals(WalletOperationStatus.SUCCESS, op!!.status)
+        } finally {
+            WalletSmsSender.transport = DefaultWalletSmsTransport
+        }
     }
 }
