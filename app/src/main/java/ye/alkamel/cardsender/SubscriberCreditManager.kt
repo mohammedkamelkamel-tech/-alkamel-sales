@@ -5,6 +5,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -41,7 +45,13 @@ data class CreditMutationOutcome(
  */
 object SubscriberCreditManager {
     private val lock = ReentrantLock()
+    private val _changes = MutableStateFlow(0L)
+    val changes: StateFlow<Long> = _changes.asStateFlow()
     private const val MAX_REFS_KEPT = 40
+
+    fun notifyExternalChange() {
+        _changes.update { it + 1L }
+    }
 
     private fun file(context: Context): File = File(context.filesDir, StorageConstants.CREDITS_LEDGER_FILE)
 
@@ -314,5 +324,6 @@ object SubscriberCreditManager {
             f.writeText(tmp.readText())
             tmp.delete()
         }
+        notifyExternalChange()
     }
 }

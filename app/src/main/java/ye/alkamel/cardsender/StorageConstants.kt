@@ -35,9 +35,11 @@ object StorageConstants {
 
     // Independent Notification Channel & WorkManager unique work names
     const val CHANNEL_LOW_STOCK = "alkamel_sales_low_stock"
+    const val CHANNEL_BACKGROUND_SERVICE = "alkamel_sales_bg_service"
     const val WORK_FULL_BACKUP = "alkamel_sales_12h_backup"
     const val WORK_SMS_ARCHIVE_SYNC = "alkamel_sales_sms_archive_sync"
     const val WORK_SMS_ARCHIVE_BACKUP = "alkamel_sales_sms_archive_backup"
+    const val WORK_QUEUE_FLUSH = "alkamel_sales_queue_flush"
 
     // Independent SharedPreferences names
     const val PREF_LICENSE = "alkamel_sales_license"
@@ -65,4 +67,5 @@ object StorageConstants {
     const val PREF_SMS_ARCHIVE_SYNC = "alkamel_sales_archive_sync"
     const val PREF_SMS_ARCHIVE_STATUS = "alkamel_sales_archive_status"
     const val PREF_BACKGROUND_NOTICE = "alkamel_sales_bg_notice"
+    const val PREF_SIM_ROUTING_CACHE = "alkamel_sales_sim_routing_cache"
 }

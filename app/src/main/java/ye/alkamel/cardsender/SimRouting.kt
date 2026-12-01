@@ -49,6 +49,8 @@ data class ActiveSimSlotInfo(
  */
 object SimRouting {
     private const val TAG = "AlKamelSimRouting"
+    private const val KEY_CACHED_SIM1_SUB = "verified_sim1_sub_id"
+    private const val KEY_CACHED_SIM2_SUB = "verified_sim2_sub_id"
     const val SIM1 = 1
     const val SIM2 = 2
 
@@ -154,6 +156,29 @@ object SimRouting {
         return null
     }
 
+    /** Extracts physical SIM slot ONLY from explicit 0-based slot extras (never sim_id or subId). */
+    fun explicitSlotSimFromIntent(intent: Intent): Int? {
+        val extras = intent.extras ?: return null
+        for (key in SLOT_INDEX_EXTRAS) {
+            if (!extras.containsKey(key)) continue
+            val slot = readIntExtraCompat(extras.get(key)) ?: continue
+            simFromSlotIndex(slot)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Records a verified physical (SIM -> subscriptionId) binding from an incoming broadcast
+     * that explicitly carried both a valid subscriptionId and a matching physical slot extra.
+     */
+    internal fun rememberIncomingIntentBinding(context: Context, sim: Int, subscriptionId: Int) {
+        if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subscriptionId < 0) return
+        val normalizedSim = normalizeSim(sim)
+        val otherSlot = if (normalizedSim == SIM2) 0 else 1
+        if (staticSlotIndexForSubscription(subscriptionId) == otherSlot) return
+        rememberVerifiedSimSubscription(context, normalizedSim, subscriptionId)
+    }
+
     /** Maps a known Android subscriptionId back to SIM1 (slot 0) or SIM2 (slot 1), or null if unknown. */
     @SuppressLint("MissingPermission")
     fun simFromSubscriptionId(context: Context, subscriptionId: Int): Int? {
@@ -163,16 +188,26 @@ object SimRouting {
             if (subMgr != null) {
                 runCatching {
                     subMgr.getActiveSubscriptionInfo(subscriptionId)?.let { info ->
-                        simFromSlotIndex(info.simSlotIndex)?.let { return it }
+                        simFromSlotIndex(info.simSlotIndex)?.let { matchedSim ->
+                            rememberVerifiedSimSubscription(context, matchedSim, subscriptionId)
+                            return matchedSim
+                        }
                     }
-                    subMgr.activeSubscriptionInfoList?.firstOrNull { it.subscriptionId == subscriptionId }?.let { info ->
-                        simFromSlotIndex(info.simSlotIndex)?.let { return it }
+                    val activeList = subMgr.activeSubscriptionInfoList
+                    if (!activeList.isNullOrEmpty()) {
+                        updateCacheFromActiveList(context, activeList)
+                        activeList.firstOrNull { it.subscriptionId == subscriptionId }?.let { info ->
+                            simFromSlotIndex(info.simSlotIndex)?.let { return it }
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         for (slot in 0..1) {
                             val ids = subMgr.getSubscriptionIds(slot)
                             if (ids != null && subscriptionId in ids) {
-                                simFromSlotIndex(slot)?.let { return it }
+                                simFromSlotIndex(slot)?.let { matchedSim ->
+                                    rememberVerifiedSimSubscription(context, matchedSim, subscriptionId)
+                                    return matchedSim
+                                }
                             }
                         }
                     }
@@ -180,7 +215,11 @@ object SimRouting {
             }
         }
         val staticSlot = staticSlotIndexForSubscription(subscriptionId)
-        return simFromSlotIndex(staticSlot)
+        simFromSlotIndex(staticSlot)?.let { return it }
+        if (hasPhoneStatePermission(context)) {
+            return cachedSimForSubscriptionId(context, subscriptionId)
+        }
+        return null
     }
 
     /**
@@ -224,6 +263,22 @@ object SimRouting {
                 subscriptionId = slotApiSubId,
                 matchedActiveSim = true
             )
+        }
+
+        // 1c) Background OEM fallback (e.g. MIUI/HyperOS hiding activeSubscriptionInfoList while UI is closed):
+        //     ONLY consult previously verified slot bindings when READ_PHONE_STATE is still granted and
+        //     live Telephony returned empty/null. Never guesses an unverified or opposite-slot subscription.
+        if (activeList.isNullOrEmpty() && hasPhoneStatePermission(context)) {
+            val otherSlot = if (targetSlot == 0) 1 else 0
+            val cachedSubId = cachedVerifiedSubscriptionId(context, sim)
+            if (cachedSubId != null && staticSlotIndexForSubscription(cachedSubId) != otherSlot) {
+                Log.i(TAG, "Using verified cached subscriptionId=$cachedSubId for ${label(sim)} while active list unavailable in background")
+                return SimResolutionResult(
+                    sim = sim,
+                    subscriptionId = cachedSubId,
+                    matchedActiveSim = true
+                )
+            }
         }
 
         // 2) Inspect system default SMS subscriptionId, strictly verifying its physical slot index.
@@ -328,6 +383,39 @@ object SimRouting {
             return SimResolutionResult(sim, slotApiSubId, matchedActiveSim = true)
         }
 
+        // Background OEM fallback: when activeSubscriptionInfoList is hidden in background (e.g. MIUI/HyperOS
+        // with app UI closed) and READ_PHONE_STATE is still granted, honor the verified slot cache strictly.
+        if (activeList.isNullOrEmpty() && hasPhoneStatePermission(context)) {
+            val otherSim = if (sim == SIM2) SIM1 else SIM2
+            val otherSlot = if (targetSlot == 0) 1 else 0
+            val cachedSubForSim = cachedVerifiedSubscriptionId(context, sim)
+            val cachedSubForOther = cachedVerifiedSubscriptionId(context, otherSim)
+            if (providedSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && providedSubscriptionId >= 0) {
+                if (cachedSubForSim != null &&
+                    providedSubscriptionId == cachedSubForSim &&
+                    staticSlotIndexForSubscription(providedSubscriptionId) != otherSlot
+                ) {
+                    return SimResolutionResult(sim, providedSubscriptionId, matchedActiveSim = true)
+                }
+                if (cachedSubForOther != null && providedSubscriptionId == cachedSubForOther) {
+                    return if (cachedSubForSim != null && staticSlotIndexForSubscription(cachedSubForSim) != otherSlot) {
+                        SimResolutionResult(sim, cachedSubForSim, matchedActiveSim = true)
+                    } else {
+                        SimResolutionResult(
+                            sim = sim,
+                            subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                            matchedActiveSim = false,
+                            errorMessage = "معرّف الإرسال لا يطابق ${label(sim)} (يطابق ${label(otherSim)})؛ تم إيقاف الإرسال لمنع الخطأ"
+                        )
+                    }
+                }
+            }
+            if (cachedSubForSim != null && staticSlotIndexForSubscription(cachedSubForSim) != otherSlot) {
+                Log.i(TAG, "Using verified cached subscriptionId=$cachedSubForSim for ${label(sim)} during background send")
+                return SimResolutionResult(sim, cachedSubForSim, matchedActiveSim = true)
+            }
+        }
+
         // Active SIM list unavailable (permission denied, OEM privacy blank list, or single-SIM test env).
         if (providedSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && providedSubscriptionId >= 0) {
             val providedSlot = staticSlotIndexForSubscription(providedSubscriptionId)
@@ -403,7 +491,11 @@ object SimRouting {
         if (!hasPhoneStatePermission(context)) return null
         val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
             ?: return null
-        return runCatching { subMgr.activeSubscriptionInfoList }.getOrNull()
+        val list = runCatching { subMgr.activeSubscriptionInfoList }.getOrNull()
+        if (!list.isNullOrEmpty()) {
+            updateCacheFromActiveList(context, list)
+        }
+        return list
     }
 
     @SuppressLint("MissingPermission")
@@ -445,10 +537,63 @@ object SimRouting {
             ?: return null
         val ids = runCatching { subMgr.getSubscriptionIds(targetSlot) }.getOrNull() ?: return null
         val otherSlot = if (targetSlot == 0) 1 else 0
-        return ids.firstOrNull { candidate ->
+        val matched = ids.firstOrNull { candidate ->
             candidate != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
                 candidate >= 0 &&
                 staticSlotIndexForSubscription(candidate) != otherSlot
+        }
+        if (matched != null) {
+            simFromSlotIndex(targetSlot)?.let { rememberVerifiedSimSubscription(context, it, matched) }
+        }
+        return matched
+    }
+
+    private fun cachePrefs(context: Context) =
+        context.applicationContext.getSharedPreferences(StorageConstants.PREF_SIM_ROUTING_CACHE, Context.MODE_PRIVATE)
+
+    private fun updateCacheFromActiveList(context: Context, activeList: List<SubscriptionInfo>) {
+        if (activeList.isEmpty()) return
+        val sim1Sub = findSubscriptionForSlot(context, activeList, 0)?.subscriptionId
+        val sim2Sub = findSubscriptionForSlot(context, activeList, 1)?.subscriptionId
+        val editor = cachePrefs(context).edit()
+        if (sim1Sub != null && sim1Sub >= 0) editor.putInt(KEY_CACHED_SIM1_SUB, sim1Sub)
+        else editor.remove(KEY_CACHED_SIM1_SUB)
+        if (sim2Sub != null && sim2Sub >= 0) editor.putInt(KEY_CACHED_SIM2_SUB, sim2Sub)
+        else editor.remove(KEY_CACHED_SIM2_SUB)
+        editor.apply()
+    }
+
+    private fun rememberVerifiedSimSubscription(context: Context, sim: Int, subscriptionId: Int) {
+        if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subscriptionId < 0) return
+        val prefs = cachePrefs(context)
+        val key = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM2_SUB else KEY_CACHED_SIM1_SUB
+        val otherKey = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM1_SUB else KEY_CACHED_SIM2_SUB
+        val editor = prefs.edit().putInt(key, subscriptionId)
+        if (prefs.getInt(otherKey, SubscriptionManager.INVALID_SUBSCRIPTION_ID) == subscriptionId) {
+            editor.remove(otherKey)
+        }
+        editor.apply()
+    }
+
+    private fun cachedVerifiedSubscriptionId(context: Context, sim: Int): Int? {
+        val prefs = cachePrefs(context)
+        val key = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM2_SUB else KEY_CACHED_SIM1_SUB
+        val otherKey = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM1_SUB else KEY_CACHED_SIM2_SUB
+        val subId = prefs.getInt(key, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subId < 0) return null
+        val otherSubId = prefs.getInt(otherKey, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (otherSubId == subId) return null
+        return subId
+    }
+
+    private fun cachedSimForSubscriptionId(context: Context, subscriptionId: Int): Int? {
+        if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subscriptionId < 0) return null
+        val sim1Sub = cachedVerifiedSubscriptionId(context, SIM1)
+        val sim2Sub = cachedVerifiedSubscriptionId(context, SIM2)
+        return when {
+            sim1Sub == subscriptionId && sim2Sub != subscriptionId -> SIM1
+            sim2Sub == subscriptionId && sim1Sub != subscriptionId -> SIM2
+            else -> null
         }
     }
 

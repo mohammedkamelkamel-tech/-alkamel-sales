@@ -1106,6 +1106,9 @@ object BackupManager {
             }
         }
 
+        LoanManager.notifyExternalChange()
+        SubscriberCreditManager.notifyExternalChange()
+
         return AppDataRestoreReport(
             restoredCardsDir = restoredCardsDir,
             restoredOperationsFile = restoredOperationsFile,

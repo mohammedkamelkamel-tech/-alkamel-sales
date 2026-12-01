@@ -23,11 +23,29 @@ class SmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != "android.provider.Telephony.SMS_RECEIVED") return
+        val app = context.applicationContext
         val pendingResult = goAsync()
+        if (pendingResult == null) {
+            // Direct invocation (e.g. unit tests)
+            try {
+                CardStore.initializeFiles(app)
+                process(app, intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "SMS processing error", e)
+            }
+            return
+        }
         executor.execute {
-            try { process(context.applicationContext, intent) }
-            catch (e: Exception) { Log.e(TAG, "SMS processing error", e) }
-            finally { pendingResult.finish() }
+            val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:sms_receiver", 30_000L)
+            try {
+                CardStore.initializeFiles(app)
+                process(app, intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "SMS processing error", e)
+            } finally {
+                BackgroundWakeLock.release(wakeLock)
+                pendingResult.finish()
+            }
         }
     }
 
@@ -49,6 +67,10 @@ class SmsReceiver : BroadcastReceiver() {
         val body = normalizeSmsText(normalizeDigits(rawBody))
 
         val rawSubId = SimRouting.subscriptionIdFromIntent(intent)
+        val explicitSlotSim = SimRouting.explicitSlotSimFromIntent(intent)
+        if (rawSubId != null && explicitSlotSim != null) {
+            SimRouting.rememberIncomingIntentBinding(context, explicitSlotSim, rawSubId)
+        }
         val resolvedSim = SimRouting.simFromIntent(context, intent)
             ?: rawSubId?.let { SimRouting.simFromSubscriptionId(context, it) }
         val resolvedSubId = rawSubId ?: resolvedSim?.let { sim ->
@@ -212,7 +234,14 @@ class SmsReceiver : BroadcastReceiver() {
             TAG,
             "Sale queued: sim=${SimRouting.label(sim)} amount=$amount phone=$destination"
         )
-        CardQueueProcessor.process(context)
+        // Drain the queue synchronously BEFORE goAsync().finish() returns so Android/MIUI
+        // cannot freeze or kill the process while the UI is closed.
+        CardQueueProcessor.processBlocking(context)
+        if (ServiceControl.isEnabled(context) &&
+            PendingQueue.pending(context).any { it.state == "QUEUED" || it.state == "RETRYABLE" }
+        ) {
+            CardQueueFlushWorker.schedule(context)
+        }
     }
 
     private fun handleLoanRequest(context: Context, sender: String, subscriptionId: Int, sim: Int) {
@@ -285,12 +314,34 @@ class SmsReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun extractTransferAmount(body: String): Int? {
-        val suffix = Pattern.compile("""(?<!\d)(\d{1,7})\s*(?:ريال|ريالات|ر\.?ي)""", Pattern.CASE_INSENSITIVE)
-        suffix.matcher(body).let { if (it.find()) return it.group(1)?.toIntOrNull() }
-        val afterKeyword = Pattern.compile("""(?:مبلغ|قيمة|تحويل|حول(?:ت)?|استلمت|وصل(?:ني|ك)?)\s*(?:هو|قد|بمبلغ)?\s*[:：-]?\s*(\d{1,7})(?!\d)""")
-        afterKeyword.matcher(body).let { if (it.find()) return it.group(1)?.toIntOrNull() }
+    internal fun extractTransferAmount(body: String): Int? {
+        val afterKeyword = Pattern.compile(
+            """(?:مبلغ|قيمة|تحويل|حول(?:ت)?|استلمت|وصل(?:ني|ك)?|اضيف|ايداع)\s*(?:هو|قد|بمبلغ|لحسابك)?\s*[:：-]?\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{1,2}))?(?![\d.])""",
+            Pattern.CASE_INSENSITIVE
+        )
+        afterKeyword.matcher(body).let { matcher ->
+            while (matcher.find()) {
+                val parsed = parseWholeTransferAmount(matcher.group(1), matcher.group(2))
+                if (parsed != null && parsed > 0) return parsed
+            }
+        }
+        val suffix = Pattern.compile(
+            """(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{1,2}))?\s*(?:ريال\s*يمني|ريال|ريالات|ر\.?\s*ي\.?|yer)(?![a-zA-Z])""",
+            Pattern.CASE_INSENSITIVE
+        )
+        suffix.matcher(body).let { matcher ->
+            while (matcher.find()) {
+                val parsed = parseWholeTransferAmount(matcher.group(1), matcher.group(2))
+                if (parsed != null && parsed > 0) return parsed
+            }
+        }
         return null
+    }
+
+    private fun parseWholeTransferAmount(wholePart: String?, fractionPart: String?): Int? {
+        if (wholePart.isNullOrBlank()) return null
+        if (!fractionPart.isNullOrBlank() && fractionPart.any { it != '0' }) return null
+        return wholePart.replace(",", "").toIntOrNull()?.takeIf { it > 0 }
     }
 
     private fun normalizeSmsText(value: String): String {

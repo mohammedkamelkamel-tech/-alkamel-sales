@@ -9,10 +9,16 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
             intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+            val app = context.applicationContext
             runCatching {
-                WalletTransferEngine.reconcileInterruptedOperations(context, forceAll = true)
+                CardStore.initializeFiles(app)
+                WalletTransferEngine.reconcileInterruptedOperations(app, forceAll = true)
+                AlKamelBackgroundService.syncWithServiceControl(app)
+                if (ServiceControl.isEnabled(app)) {
+                    CardQueueFlushWorker.schedule(app)
+                }
             }
-            Log.i("AlKamelCardSender", "Device rebooted; SMS receiver is ready.")
+            Log.i("AlKamelCardSender", "Device rebooted; background service and SMS receiver are ready.")
         }
     }
 }

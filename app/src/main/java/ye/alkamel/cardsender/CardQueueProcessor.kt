@@ -14,8 +14,24 @@ object CardQueueProcessor {
         executor.execute { processNow(appContext) }
     }
 
+    /**
+     * Runs the queue processor on the serialized queue executor and blocks the calling
+     * background thread (e.g., BroadcastReceiver.goAsync() or WorkManager Worker) until
+     * all eligible queued operations have been processed and submitted to Telephony.
+     */
+    fun processBlocking(context: Context) {
+        val appContext = context.applicationContext
+        val future = executor.submit { processNow(appContext) }
+        try {
+            future.get()
+        } catch (e: Exception) {
+            android.util.Log.e("AlKamelCardSender", "Blocking queue processing interrupted", e)
+        }
+    }
+
     /** Synchronous entry point for deterministic Robolectric testing and internal worker execution. */
     internal fun processNow(context: Context) {
+        CardStore.initializeFiles(context)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
         while (true) {
             val servicesEnabled = ServiceControl.isEnabled(context)

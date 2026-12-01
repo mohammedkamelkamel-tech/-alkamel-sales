@@ -420,4 +420,86 @@ class SubscriberCreditSurplusRobolectricTest {
         ).assertExists()
         composeRule.onNode(hasTestTag("credit_dispense_btn_$phone")).assertExists()
     }
+
+    @Test
+    fun `LoansScreen live-updates immediately when 200 loan is paid by 600 transfer moving loan to Paid and showing 400 credit without reopening screen`() {
+        val phone1 = "772072056"
+        val phone2 = "774836529"
+
+        // Register subscriber name in AutoWalletDb so Saved Credits shows name + phone clearly
+        AutoWalletDb(context).use { db ->
+            val walletId = db.insertWallet(
+                name = "محفظة تجريبية",
+                senderAddress = "KURAIMI",
+                sampleMessage = "تم استلام حوالة بمبلغ 600 ريال من محمد الكامل رصيدك 1000 ريال",
+                enabled = true
+            )
+            db.insertSubscriber(
+                walletId = walletId,
+                extractedName = "محمد الكامل",
+                phone = phone1,
+                sourceMessage = "تم استلام حوالة بمبلغ 600 ريال من محمد الكامل رصيدك 1000 ريال"
+            )
+        }
+
+        // Seed 2 active loans just like the real-device screenshot: 200 manual + 100 auto
+        val loan200Id = LoanManager.createManualPending(context, phone1, SimRouting.SIM1, 200)!!
+        LoanManager.attachCard(context, loan200Id, "42137936710")
+        LoanManager.finishRequest(context, loan200Id, true)
+
+        val loan100Id = LoanManager.createManualPending(context, phone2, SimRouting.SIM1, 100)!!
+        LoanManager.attachCard(context, loan100Id, "100223344")
+        LoanManager.finishRequest(context, loan100Id, true)
+
+        // Open LoansScreen BEFORE the 600-riyal transfer arrives
+        composeRule.setContent {
+            AlKamelSalesTheme(darkTheme = true) {
+                LoansScreen(onBack = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify initial state: 2 active loans, 0 credits, 0 paid
+        composeRule.onNode(hasText("القائمة (${ArabicTextFormat.number(2)})")).assertExists()
+        composeRule.onNode(hasText("الأرصدة الدائنة (${ArabicTextFormat.number(0)})")).assertExists()
+        composeRule.onNode(hasText("المسددة (${ArabicTextFormat.number(0)})")).assertExists()
+        composeRule.onNode(hasTestTag("loan_active_item_$loan200Id")).assertExists()
+
+        // Verify SmsReceiver parses decimal / YER / comma transfer amounts & Arabic-Indic digits accurately
+        val receiver = SmsReceiver()
+        assertEquals(600, receiver.extractTransferAmount("تم تحويل مبلغ 600.00 ريال من 772072056"))
+        assertEquals(600, receiver.extractTransferAmount("استلمت 600.00 YER من 772072056"))
+        assertEquals(1000, receiver.extractTransferAmount("اضيف لحسابك 1,000.00 ريال من 772072056"))
+        assertEquals("772072056", LoanManager.normalizePhone("٩٦٧٧٧٢٠٧٢٠٥٦"))
+
+        // Process 600-riyal transfer in background WHILE LoansScreen remains open (no 400 category exists)
+        assertTrue(PendingQueue.enqueue(context, "fp_live_600_for_200_loan", 600, phone1, SimRouting.SIM1, 11))
+        CardQueueProcessor.processNow(context)
+        composeRule.waitForIdle()
+
+        // Immediately reflected WITHOUT reopening LoansScreen!
+        composeRule.onNode(hasText("القائمة (${ArabicTextFormat.number(1)})")).assertExists()
+        composeRule.onNode(hasText("الأرصدة الدائنة (${ArabicTextFormat.number(1)})")).assertExists()
+        composeRule.onNode(hasText("المسددة (${ArabicTextFormat.number(1)})")).assertExists()
+        composeRule.onNode(hasTestTag("loan_active_item_$loan200Id")).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("loan_active_item_$loan100Id")).assertExists()
+
+        // Switch to Saved Credits tab -> shows subscriber name, phone, and exact 400 riyal credit
+        composeRule.onNode(hasText("الأرصدة الدائنة (${ArabicTextFormat.number(1)})")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("الأرصدة الدائنة المحفوظة (${ArabicTextFormat.riyal(400)})")).assertExists()
+        composeRule.onNode(hasTestTag("credit_balance_item_$phone1")).assertExists()
+        composeRule.onNode(
+            hasTestTag("credit_balance_item_$phone1") and hasAnyDescendant(hasText("محمد الكامل", substring = true))
+        ).assertExists()
+        composeRule.onNode(
+            hasTestTag("credit_balance_badge_$phone1") and
+                hasAnyDescendant(hasText("رصيد دائن ${ArabicTextFormat.riyal(400)}"))
+        ).assertExists()
+
+        // Switch to Paid tab -> 200-riyal loan appears as settled
+        composeRule.onNode(hasText("المسددة (${ArabicTextFormat.number(1)})")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("loan_history_item_$loan200Id")).assertExists()
+    }
 }

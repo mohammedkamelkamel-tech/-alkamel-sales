@@ -437,6 +437,23 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
         map
     }
 
+    fun getSubscriberNamesByPhone(): Map<String, String> = synchronized(AutoWalletGate.lock) {
+        val map = mutableMapOf<String, String>()
+        readableDatabase.rawQuery(
+            "SELECT phone, extracted_name FROM $TABLE_SUBSCRIBERS ORDER BY id DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val normalized = LoanManager.normalizePhone(c.getString(0).orEmpty())
+                val name = c.getString(1).orEmpty().trim()
+                if (normalized.isNotBlank() && name.isNotBlank() && !map.containsKey(normalized)) {
+                    map[normalized] = name
+                }
+            }
+        }
+        map
+    }
+
     fun findSubscriberByName(walletId: Long, normalizedName: String): WalletSubscriber? =
         synchronized(AutoWalletGate.lock) {
             if (normalizedName.isBlank()) return@synchronized null

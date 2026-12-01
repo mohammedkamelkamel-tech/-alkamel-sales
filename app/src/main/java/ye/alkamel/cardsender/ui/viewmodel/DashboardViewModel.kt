@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,6 +27,7 @@ import ye.alkamel.cardsender.RewardManager
 import ye.alkamel.cardsender.Sale
 import ye.alkamel.cardsender.ServiceControl
 import ye.alkamel.cardsender.StockNotification
+import ye.alkamel.cardsender.SubscriberCreditManager
 import ye.alkamel.cardsender.UnavailableCardManager
 import ye.alkamel.cardsender.ui.components.DailySalesPoint
 import java.text.SimpleDateFormat
@@ -155,6 +158,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         refresh(force = true)
+        viewModelScope.launch {
+            merge(
+                LoanManager.changes.drop(1),
+                SubscriberCreditManager.changes.drop(1)
+            ).collect {
+                refresh(force = true)
+            }
+        }
     }
 
     fun selectSim(sim: Int) {

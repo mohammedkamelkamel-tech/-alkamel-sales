@@ -6,19 +6,41 @@ import android.content.Intent
 import android.telephony.SmsManager
 import android.util.Log
 
+import java.util.concurrent.Executors
+
 /** Completes a queued sale after Android reports the SMS send status. */
 class SmsSentReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_QUEUE_ID = "queue_id"
         const val EXTRA_PART_INDEX = "part_index"
         const val EXTRA_PART_COUNT = "part_count"
+        private val executor = Executors.newSingleThreadExecutor()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val queueId = intent.getStringExtra(EXTRA_QUEUE_ID) ?: return
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
-        handleSentCallback(context, queueId, partIndex, partCount, resultCode)
+        val sendResultCode = resultCode
+        val app = context.applicationContext
+        val pendingResult = goAsync()
+        if (pendingResult == null) {
+            CardStore.initializeFiles(app)
+            handleSentCallback(app, queueId, partIndex, partCount, sendResultCode, drainSynchronously = true)
+            return
+        }
+        executor.execute {
+            val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:sms_sent", 15_000L)
+            try {
+                CardStore.initializeFiles(app)
+                handleSentCallback(app, queueId, partIndex, partCount, sendResultCode, drainSynchronously = true)
+            } catch (e: Exception) {
+                Log.e("AlKamelCardSender", "SmsSentReceiver callback error", e)
+            } finally {
+                BackgroundWakeLock.release(wakeLock)
+                pendingResult.finish()
+            }
+        }
     }
 
     internal fun handleSentCallback(
@@ -26,14 +48,15 @@ class SmsSentReceiver : BroadcastReceiver() {
         queueId: String,
         partIndex: Int,
         partCount: Int,
-        sendResultCode: Int
+        sendResultCode: Int,
+        drainSynchronously: Boolean = false
     ) {
         val app = context.applicationContext
         if (partCount < 1 || partIndex !in 0 until partCount) {
             val reason = "تعذر التحقق من أجزاء رسالة SMS؛ تحقق من الرسائل قبل إعادة المحاولة"
             PendingQueue.markForReview(app, queueId, reason)
             OperationLog.markQueueReview(app, queueId, reason)
-            CardQueueProcessor.process(app)
+            drainNextQueued(app, drainSynchronously)
             return
         }
         if (sendResultCode != android.app.Activity.RESULT_OK) {
@@ -50,7 +73,7 @@ class SmsSentReceiver : BroadcastReceiver() {
             OperationLog.markQueueReview(app, queueId, reason)
             Log.e("AlKamelCardSender", "SMS callback failed for $queueId: $reason")
             // REVIEW rows are never replayed automatically; allow later independent rows to proceed.
-            CardQueueProcessor.process(app)
+            drainNextQueued(app, drainSynchronously)
             return
         }
 
@@ -135,6 +158,19 @@ class SmsSentReceiver : BroadcastReceiver() {
             PendingQueue.remove(app, queueId)
             Log.e("AlKamelCardSender", "Post-send bookkeeping failed; queue safely removed", e)
         }
-        CardQueueProcessor.process(app)
+        drainNextQueued(app, drainSynchronously)
+    }
+
+    private fun drainNextQueued(app: Context, drainSynchronously: Boolean) {
+        if (drainSynchronously) {
+            CardQueueProcessor.processBlocking(app)
+            if (ServiceControl.isEnabled(app) &&
+                PendingQueue.pending(app).any { it.state == "QUEUED" || it.state == "RETRYABLE" }
+            ) {
+                CardQueueFlushWorker.schedule(app)
+            }
+        } else {
+            CardQueueProcessor.process(app)
+        }
     }
 }

@@ -5,6 +5,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -48,8 +52,14 @@ object LoanManager {
     const val SOURCE_AUTO = "AUTO"
     const val SOURCE_MANUAL = "MANUAL"
     private val lock = ReentrantLock()
+    private val _changes = MutableStateFlow(0L)
+    val changes: StateFlow<Long> = _changes.asStateFlow()
     private const val PREFS_NAME = StorageConstants.PREF_SALFNI_SETTINGS
     private const val KEY_SERVICE_ENABLED = "service_enabled"
+
+    fun notifyExternalChange() {
+        _changes.update { it + 1L }
+    }
 
     /** New-loan issuance can be paused independently from repayment collection. */
     fun isServiceEnabled(context: Context): Boolean = context
@@ -59,6 +69,7 @@ object LoanManager {
     fun setServiceEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_SERVICE_ENABLED, enabled).apply()
+        notifyExternalChange()
     }
 
     /** Standardized explanatory SMS sent to the subscriber when a loan deduction occurs (partial or full). */
@@ -87,7 +98,15 @@ object LoanManager {
     private fun clean(value: String) = value.replace("|", " ").replace("\n", " ").replace("\r", " ")
 
     fun normalizePhone(raw: String): String {
-        val digits = raw.filter { it.isDigit() }
+        val digits = buildString(raw.length) {
+            raw.forEach { ch ->
+                when (ch) {
+                    in '0'..'9' -> append(ch)
+                    in '\u0660'..'\u0669' -> append(('0'.code + (ch.code - '\u0660'.code)).toChar())
+                    in '\u06F0'..'\u06F9' -> append(('0'.code + (ch.code - '\u06F0'.code)).toChar())
+                }
+            }
+        }
         return if (digits.startsWith("967") && digits.length >= 12) digits.takeLast(9) else digits.takeLast(9)
     }
 
@@ -173,6 +192,7 @@ object LoanManager {
             f.writeText(tmp.readText())
             tmp.delete()
         }
+        notifyExternalChange()
     }
 
     fun records(context: Context): List<LoanRecord> = lock.withLock { read(context).sortedByDescending { it.time } }

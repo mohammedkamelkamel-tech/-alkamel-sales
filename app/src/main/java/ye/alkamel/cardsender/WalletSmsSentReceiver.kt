@@ -7,6 +7,8 @@ import android.content.Intent
 import android.telephony.SmsManager
 import android.util.Log
 
+import java.util.concurrent.Executors
+
 /**
  * Confirms SMS delivery for Auto Wallet transfers.
  *
@@ -31,6 +33,7 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
         const val EXTRA_OPERATION_UID = "wallet_operation_uid"
         const val EXTRA_PART_INDEX = "wallet_part_index"
         const val EXTRA_PART_COUNT = "wallet_part_count"
+        private val executor = Executors.newSingleThreadExecutor()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -39,8 +42,25 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
         if (operationUid.isBlank()) return
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
-
-        handleSentCallback(app, operationUid, partIndex, partCount, resultCode)
+        val sendResultCode = resultCode
+        val pendingResult = goAsync()
+        if (pendingResult == null) {
+            CardStore.initializeFiles(app)
+            handleSentCallback(app, operationUid, partIndex, partCount, sendResultCode)
+            return
+        }
+        executor.execute {
+            val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:wallet_sms_sent", 15_000L)
+            try {
+                CardStore.initializeFiles(app)
+                handleSentCallback(app, operationUid, partIndex, partCount, sendResultCode)
+            } catch (e: Exception) {
+                Log.e(TAG, "WalletSmsSentReceiver callback error", e)
+            } finally {
+                BackgroundWakeLock.release(wakeLock)
+                pendingResult.finish()
+            }
+        }
     }
 
     internal fun handleSentCallback(

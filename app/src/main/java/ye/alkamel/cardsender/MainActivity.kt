@@ -125,6 +125,11 @@ class MainActivity : ComponentActivity() {
             darkThemeState = savedDark
             applySystemBarStyle(savedDark)
         }
+        if (isActivatedState) {
+            runCatching { SimRouting.activeSimSlots(this) }
+            AlKamelBackgroundService.syncWithServiceControl(this)
+            CardQueueProcessor.process(this)
+        }
     }
 
     private fun initializeOperationalEngine() {
@@ -135,9 +140,12 @@ class MainActivity : ComponentActivity() {
         setupSmsArchiveSchedules()
         requestRequiredPermissions()
         CardStore.initializeFiles(this)
+        runCatching { SimRouting.activeSimSlots(this) }
         runCatching {
             WalletTransferEngine.reconcileInterruptedOperations(this, forceAll = false)
         }
+        AlKamelBackgroundService.syncWithServiceControl(this)
+        CardQueueProcessor.process(this)
 
         val noticePrefs = getSharedPreferences(StorageConstants.PREF_BACKGROUND_NOTICE, MODE_PRIVATE)
         if (!noticePrefs.getBoolean("shown", false)) {

@@ -31,6 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.LoanRecord
 import ye.alkamel.cardsender.SubscriberCreditManager
@@ -68,6 +72,12 @@ fun LoansScreen(
     val context = LocalContext.current
     val ext = AlKamelTheme.colors
     var refreshKey by remember { mutableIntStateOf(0) }
+    val loanVersion by LoanManager.changes.collectAsStateWithLifecycle()
+    val creditVersion by SubscriberCreditManager.changes.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshKey++
+    }
+
     var tab by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE | CREDITS | HISTORY | ELIGIBLE
     var query by rememberSaveable { mutableStateOf("") }
     var pendingPayLoan by remember { mutableStateOf<LoanRecord?>(null) }
@@ -75,42 +85,54 @@ fun LoansScreen(
     var pendingDispenseCredit by remember { mutableStateOf<SubscriberCreditRecord?>(null) }
     var showClearClosedConfirm by remember { mutableStateOf(false) }
 
-    val serviceEnabled = remember(refreshKey) { LoanManager.isServiceEnabled(context) }
-    val allRecords = remember(refreshKey) { LoanManager.records(context) }
+    val serviceEnabled = remember(refreshKey, loanVersion) { LoanManager.isServiceEnabled(context) }
+    val allRecords = remember(refreshKey, loanVersion) { LoanManager.records(context) }
     val activeLoans = remember(allRecords) { allRecords.filter { it.status in listOf("ACTIVE", "SETTLING", "PENDING") } }
     val closedLoans = remember(allRecords) { allRecords.filter { it.status !in listOf("ACTIVE", "SETTLING", "PENDING") } }
-    val creditRecords = remember(refreshKey) { SubscriberCreditManager.allPositive(context) }
-    val customers = remember(refreshKey) { LoanManager.customerCounts(context) }
+    val creditRecords = remember(refreshKey, creditVersion, loanVersion) { SubscriberCreditManager.allPositive(context) }
+    val customers = remember(refreshKey, loanVersion, creditVersion) { LoanManager.customerCounts(context) }
+    val subscriberNames = remember(refreshKey, loanVersion, creditVersion) {
+        runCatching { AutoWalletDb(context).use { it.getSubscriberNamesByPhone() } }.getOrDefault(emptyMap())
+    }
     val eligibleCount = remember(customers, allRecords) {
         customers.count { LoanManager.eligibility(context, it.first).eligible }
     }
 
     val q = query.trim()
-    val filteredActive = remember(activeLoans, q) {
+    val filteredActive = remember(activeLoans, subscriberNames, q) {
         if (q.isEmpty()) activeLoans else activeLoans.filter {
+            val subName = subscriberNames[LoanManager.normalizePhone(it.phone)].orEmpty()
             it.phone.contains(q) ||
+                subName.contains(q, ignoreCase = true) ||
                 it.card.contains(q) ||
                 it.amount.toString().contains(q) ||
                 (if (it.isManual) "سلفة يدوية" else "سلفة تلقائية").contains(q)
         }
     }
-    val filteredCredits = remember(creditRecords, q) {
+    val filteredCredits = remember(creditRecords, subscriberNames, q) {
         if (q.isEmpty()) creditRecords else creditRecords.filter {
+            val subName = subscriberNames[SubscriberCreditManager.normalizePhone(it.phone)].orEmpty()
             it.phone.contains(q) ||
+                subName.contains(q, ignoreCase = true) ||
                 it.balance.toString().contains(q) ||
                 it.lastNote.contains(q)
         }
     }
-    val filteredClosed = remember(closedLoans, q) {
+    val filteredClosed = remember(closedLoans, subscriberNames, q) {
         if (q.isEmpty()) closedLoans else closedLoans.filter {
+            val subName = subscriberNames[LoanManager.normalizePhone(it.phone)].orEmpty()
             it.phone.contains(q) ||
+                subName.contains(q, ignoreCase = true) ||
                 it.card.contains(q) ||
                 it.amount.toString().contains(q) ||
                 (if (it.isManual) "سلفة يدوية" else "سلفة تلقائية").contains(q)
         }
     }
-    val filteredCustomers = remember(customers, q) {
-        if (q.isEmpty()) customers else customers.filter { it.first.contains(q) }
+    val filteredCustomers = remember(customers, subscriberNames, q) {
+        if (q.isEmpty()) customers else customers.filter {
+            val subName = subscriberNames[LoanManager.normalizePhone(it.first)].orEmpty()
+            it.first.contains(q) || subName.contains(q, ignoreCase = true)
+        }
     }
 
     Column(
@@ -209,7 +231,10 @@ fun LoansScreen(
                         "ELIGIBLE" to "عداد المشتريات (${ArabicTextFormat.number(customers.size)})"
                     ),
                     selected = tab,
-                    onSelect = { tab = it }
+                    onSelect = {
+                        tab = it
+                        refreshKey++
+                    }
                 )
             }
 
@@ -325,6 +350,7 @@ fun LoansScreen(
                         }
                     } else {
                         items(filteredCredits, key = { it.phone }) { credit ->
+                            val subscriberName = subscriberNames[SubscriberCreditManager.normalizePhone(credit.phone)]
                             AlKamelCard(modifier = Modifier.testTag("credit_balance_item_${credit.phone}")) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -336,7 +362,11 @@ fun LoansScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = ArabicTextFormat.ltr(credit.phone),
+                                            text = if (!subscriberName.isNullOrBlank()) {
+                                                "$subscriberName • ${ArabicTextFormat.ltr(credit.phone)}"
+                                            } else {
+                                                ArabicTextFormat.ltr(credit.phone)
+                                            },
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                         FlowRow(
