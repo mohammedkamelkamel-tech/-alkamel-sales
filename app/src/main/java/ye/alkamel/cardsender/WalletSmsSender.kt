@@ -70,16 +70,15 @@ object WalletSmsSender {
     @Volatile
     internal var transport: WalletSmsTransport = DefaultWalletSmsTransport
 
-    fun buildCardMessage(context: Context, card: String, amount: Int, sim: Int): String {
-        val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
-        val defaultTemplate = "شبكة الكامل - كرت {السعر} ريال - رقم الكرت👇\n"
-        val simKey = if (sim == SimRouting.SIM2) "template_sim2" else "template_sim1"
-        val savedTemplate = prefs.getString(simKey, null) ?: prefs.getString("template", defaultTemplate).orEmpty()
-        val template = savedTemplate
-            .replace("\\r\\n", "\n")
-            .replace("\\n", "\n")
-            .replace("{السعر}", amount.toString())
-        return template.take((54 - card.length).coerceAtLeast(0)) + card
+    fun buildCardMessage(
+        context: Context,
+        card: String,
+        amount: Int,
+        sim: Int,
+        messageSuffix: String = ""
+    ): String {
+        val savedTemplate = CardMessageTemplates.loadForSim(context, sim)
+        return CardMessageTemplates.formatCardSms(savedTemplate, amount, card, messageSuffix)
     }
 
     fun sendCard(
@@ -89,9 +88,20 @@ object WalletSmsSender {
         amount: Int,
         sim: Int,
         subscriptionId: Int,
+        operationUid: String,
+        messageSuffix: String = ""
+    ): CardSendResult {
+        val message = buildCardMessage(context, card, amount, sim, messageSuffix)
+        return transport.send(context, phone, message, subscriptionId, operationUid)
+    }
+
+    fun sendNotice(
+        context: Context,
+        phone: String,
+        message: String,
+        subscriptionId: Int,
         operationUid: String
     ): CardSendResult {
-        val message = buildCardMessage(context, card, amount, sim)
         return transport.send(context, phone, message, subscriptionId, operationUid)
     }
 }

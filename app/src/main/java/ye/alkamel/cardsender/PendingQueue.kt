@@ -8,7 +8,7 @@ import java.util.Locale
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-data class PendingSale(val id:String,val time:String,val fingerprint:String,val amount:Int,val phone:String,val sim:Int,val subscriptionId:Int,val error:String="",val allowed:Boolean=false,val state:String="QUEUED",val loanSettled:Boolean=false,val originalAmount:Int=amount)
+data class PendingSale(val id:String,val time:String,val fingerprint:String,val amount:Int,val phone:String,val sim:Int,val subscriptionId:Int,val error:String="",val allowed:Boolean=false,val state:String="QUEUED",val loanSettled:Boolean=false,val originalAmount:Int=amount,val loanRemainingAfter:Int=0)
 
 object PendingQueue {
     private const val FILE_NAME=StorageConstants.PENDING_QUEUE_FILE
@@ -88,13 +88,13 @@ object PendingQueue {
         write(context,rows.map{if(it.id==id)it.copy(amount=amount)else it})
         true
     }
-    /** Persist the net amount and repayment marker together before any SMS retry. */
-    fun applyLoanSettlement(context:Context,id:String,netAmount:Int):Boolean=lock.withLock{
-        if(netAmount<0) return false
+    /** Persist the net amount, remaining loan balance, and repayment marker together before any SMS retry. */
+    fun applyLoanSettlement(context:Context,id:String,netAmount:Int,remainingAfter:Int=0):Boolean=lock.withLock{
+        if(netAmount<0 || remainingAfter<0) return false
         val rows=read(context)
         val target=rows.firstOrNull{it.id==id}?:return false
         if(target.loanSettled) return target.amount==netAmount
-        write(context,rows.map{if(it.id==id)it.copy(amount=netAmount,loanSettled=true)else it})
+        write(context,rows.map{if(it.id==id)it.copy(amount=netAmount,loanSettled=true,loanRemainingAfter=remainingAfter)else it})
         true
     }
     /** Mark a legacy queue row whose net amount was already saved by the previous app version. */
@@ -114,7 +114,21 @@ object PendingQueue {
     private fun read(context:Context):List<PendingSale>{
         val f=file(context);if(!f.exists())return emptyList()
         return f.readLines().mapNotNull{line->
-            val p=line.split("|",limit=12);if(p.size<8)null else PendingSale(p[0],p[1],p[2],p[3].toIntOrNull()?:return@mapNotNull null,p[4],p[5].toIntOrNull()?:1,p[6].toIntOrNull()?:return@mapNotNull null,p[7],p.getOrNull(8)?.toBoolean()?:false,p.getOrNull(9)?: "QUEUED",p.getOrNull(10)?.toBoolean()?:false,p.getOrNull(11)?.toIntOrNull()?: (p[3].toIntOrNull() ?: 0))
+            val p=line.split("|",limit=13);if(p.size<8)null else PendingSale(
+                p[0],
+                p[1],
+                p[2],
+                p[3].toIntOrNull()?:return@mapNotNull null,
+                p[4],
+                p[5].toIntOrNull()?:1,
+                p[6].toIntOrNull()?:return@mapNotNull null,
+                p[7],
+                p.getOrNull(8)?.toBoolean()?:false,
+                p.getOrNull(9)?: "QUEUED",
+                p.getOrNull(10)?.toBoolean()?:false,
+                p.getOrNull(11)?.toIntOrNull()?: (p[3].toIntOrNull() ?: 0),
+                p.getOrNull(12)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            )
         }
     }
     private fun write(context:Context,rows:List<PendingSale>){
@@ -133,5 +147,5 @@ object PendingQueue {
             temp.delete()
         }
     }
-    private fun serialize(row:PendingSale)=listOf(row.id,row.time,row.fingerprint,row.amount,row.phone,row.sim,row.subscriptionId,row.error,row.allowed,row.state,row.loanSettled,row.originalAmount).joinToString("|")
+    private fun serialize(row:PendingSale)=listOf(row.id,row.time,row.fingerprint,row.amount,row.phone,row.sim,row.subscriptionId,row.error,row.allowed,row.state,row.loanSettled,row.originalAmount,row.loanRemainingAfter).joinToString("|")
 }

@@ -158,9 +158,12 @@ class SmsReceiver : BroadcastReceiver() {
         // A low-value transfer for which this SIM has no matching denomination
         // or no card in stock receives one configurable notice per resolved mobile.
         val activeLoan = LoanManager.active(context, destination)
-        val activeLoanAmount = activeLoan?.amount?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
-        val expectedDeliveryAmount = if (activeLoan != null && amount >= activeLoanAmount)
-            amount - activeLoanAmount else amount
+        val activeLoanAmount = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+        val expectedDeliveryAmount = if (activeLoan != null) {
+            (amount - activeLoanAmount).coerceAtLeast(0)
+        } else {
+            amount
+        }
         val stockAvailable = expectedDeliveryAmount == 0 ||
             (categories.contains(expectedDeliveryAmount) && CardStore.count(context, expectedDeliveryAmount, sim) > 0)
         // With an outstanding loan, always queue the transaction: the queue processor
@@ -212,7 +215,7 @@ class SmsReceiver : BroadcastReceiver() {
         // Disabling the service blocks only NEW loan issuance. Existing loans are
         // still collected by CardQueueProcessor during normal purchases.
         if (!LoanManager.isServiceEnabled(context)) {
-            sendPlainReply(context, sender, subscriptionId, "خدمة سلفني متوقفة حالياً. لا يتم صرف سلف جديدة.")
+            sendPlainReply(context, sender, sim, subscriptionId, "خدمة سلفني متوقفة حالياً. لا يتم صرف سلف جديدة.")
             return
         }
         val phone = LoanManager.normalizePhone(sender)
@@ -221,20 +224,20 @@ class SmsReceiver : BroadcastReceiver() {
             val message = if (eligibility.reason.contains("سلفة"))
                 "عذراً، لديك سلفة سابقة لم يتم سدادها. لا يمكن طلب سلفة أخرى قبل السداد."
             else "عذراً، لا يمكنك استخدام خدمة سلفني إلا بعد شراء 10 كروت على الأقل. مشترياتك الحالية: ${eligibility.count}."
-            sendPlainReply(context, sender, subscriptionId, message)
+            sendPlainReply(context, sender, sim, subscriptionId, message)
             return
         }
         val sendRoute = SimRouting.resolveForSending(context, sim, subscriptionId)
         val effectiveSubId = if (sendRoute.isValid) sendRoute.subscriptionId else subscriptionId
         val loanId = LoanManager.createPending(context, phone, sim)
         if (loanId == null) {
-            sendPlainReply(context, sender, effectiveSubId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
+            sendPlainReply(context, sender, sim, effectiveSubId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
             return
         }
         val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, sim)
         if (card.isNullOrBlank()) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, effectiveSubId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
+            sendPlainReply(context, sender, sim, effectiveSubId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
             return
         }
         LoanManager.attachCard(context, loanId, card)
@@ -259,14 +262,23 @@ class SmsReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             CardStore.returnCard(context, LoanManager.LOAN_AMOUNT, card, sim)
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, effectiveSubId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
+            sendPlainReply(context, sender, sim, effectiveSubId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
             Log.e(TAG, "Loan send submission failed", e)
         }
     }
 
-    private fun sendPlainReply(context: Context, phone: String, subscriptionId: Int, message: String) {
-        try { SimRouting.smsManagerForSubscription(context, subscriptionId).sendTextMessage(phone, null, message, null, null) }
-        catch (e: Exception) { Log.e(TAG, "Unable to send loan reply", e) }
+    private fun sendPlainReply(context: Context, phone: String, sim: Int, subscriptionId: Int, message: String) {
+        try {
+            val route = SimRouting.resolveForSending(context, sim, subscriptionId)
+            if (!route.isValid) {
+                Log.w(TAG, "Skipped plain reply due to unresolved SIM route: ${route.errorMessage}")
+                return
+            }
+            SimRouting.smsManagerForSubscription(context, route.subscriptionId)
+                .sendTextMessage(phone, null, message, null, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to send loan reply", e)
+        }
     }
 
     private fun extractTransferAmount(body: String): Int? {
@@ -353,23 +365,9 @@ class SmsReceiver : BroadcastReceiver() {
 
     private fun sendSms(context: Context, phone: String, card: String, amount: Int, subscriptionId: Int): SendResult {
         return try {
-            val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
-            val savedTemplate = prefs.getString(
-                "template",
-                "شبكة الكامل - كرت {السعر} ريال - رقم الكرت👇\n"
-            ).orEmpty()
-
-            // Convert a user-entered literal "\\n" into a real line break.
-            // This prevents the SMS from displaying the characters "\\n".
-            val template = savedTemplate
-                .replace("\\r\\n", "\n")
-                .replace("\\n", "\n")
-                .replace("{السعر}", amount.toString())
-                .take(44)
-
-            val availableForTemplate = (54 - card.length).coerceAtLeast(0)
-            val safeTemplate = template.take(availableForTemplate)
-            val message = safeTemplate + card
+            val resolvedSim = SimRouting.simFromSubscriptionId(context, subscriptionId) ?: SimRouting.SIM1
+            val savedTemplate = CardMessageTemplates.loadForSim(context, resolvedSim)
+            val message = CardMessageTemplates.formatCardSms(savedTemplate, amount, card)
 
             val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
             val parts = smsManager.divideMessage(message)

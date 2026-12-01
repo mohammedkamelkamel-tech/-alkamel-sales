@@ -8,6 +8,47 @@ import android.util.Log
 /** Submits a card SMS and reports the device/network send result asynchronously. */
 data class CardSendResult(val success: Boolean, val error: String = "")
 
+/**
+ * Single source of truth for loading and formatting SIM 1 / SIM 2 card SMS templates.
+ * Preserves any non-blank user-saved custom template while gracefully falling back to
+ * [StorageConstants.DEFAULT_CARD_SMS_TEMPLATE] when unset or blank.
+ */
+object CardMessageTemplates {
+    const val DEFAULT_TEMPLATE: String = StorageConstants.DEFAULT_CARD_SMS_TEMPLATE
+    const val MAX_LENGTH: Int = StorageConstants.MAX_CARD_SMS_TEMPLATE_LENGTH
+
+    fun loadForSim(context: Context, sim: Int): String {
+        val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
+        val simKey = if (SimRouting.normalizeSim(sim) == SimRouting.SIM2) "template_sim2" else "template_sim1"
+        return prefs.getString(simKey, null)?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("template", null)?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_TEMPLATE
+    }
+
+    fun formatCardSms(
+        rawTemplate: String,
+        amount: Int,
+        card: String,
+        messageSuffix: String = ""
+    ): String {
+        val rendered = rawTemplate
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("{السعر}", amount.toString())
+        val maxPrefix = (54 - card.length).coerceAtLeast(0)
+        val safePrefix = safeTruncateUtf16(rendered, maxPrefix)
+        return safePrefix + card + messageSuffix
+    }
+
+    private fun safeTruncateUtf16(value: String, maxChars: Int): String {
+        if (maxChars <= 0) return ""
+        if (value.length <= maxChars) return value
+        // Avoid splitting a UTF-16 surrogate pair (such as the 👈 emoji) at the boundary.
+        val end = if (Character.isHighSurrogate(value[maxChars - 1])) maxChars - 1 else maxChars
+        return value.substring(0, end.coerceAtLeast(0))
+    }
+}
+
 object CardSmsSender {
     fun send(
         context: Context,
@@ -26,16 +67,8 @@ object CardSmsSender {
         if (!resolvedRoute.isValid) {
             CardSendResult(false, resolvedRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال")
         } else {
-            val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
-            val defaultTemplate = "شبكة الكامل - كرت {السعر} ريال - رقم الكرت👇\n"
-            val simKey = if (effectiveSim == SimRouting.SIM2) "template_sim2" else "template_sim1"
-            val savedTemplate = prefs.getString(simKey, null) ?: prefs.getString("template", defaultTemplate).orEmpty()
-            val template = savedTemplate
-                .replace("\\r\\n", "\n")
-                .replace("\\n", "\n")
-                .replace("{السعر}", amount.toString())
-            // Preserve the card itself and cap the message to one short SMS.
-            val message = template.take((54 - card.length).coerceAtLeast(0)) + card + messageSuffix
+            val savedTemplate = CardMessageTemplates.loadForSim(context, resolvedRoute.sim)
+            val message = CardMessageTemplates.formatCardSms(savedTemplate, amount, card, messageSuffix)
             sendTracked(context, phone, message, resolvedRoute.subscriptionId, queueId)
         }
     } catch (e: Exception) {

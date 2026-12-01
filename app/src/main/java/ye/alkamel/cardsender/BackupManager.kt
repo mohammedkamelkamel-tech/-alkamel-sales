@@ -483,12 +483,12 @@ object BackupManager {
                 if (StorageConstants.PREF_MESSAGE_SETTINGS !in appDataReport.restoredPrefTargets) {
                     val msgEditor = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE).edit()
                     var changed = false
-                    if (messageTemplateSim1 != null) {
+                    if (!messageTemplateSim1.isNullOrBlank()) {
                         msgEditor.putString("template", messageTemplateSim1)
                         msgEditor.putString("template_sim1", messageTemplateSim1)
                         changed = true
                     }
-                    if (messageTemplateSim2 != null) {
+                    if (!messageTemplateSim2.isNullOrBlank()) {
                         msgEditor.putString("template_sim2", messageTemplateSim2)
                         changed = true
                     }
@@ -758,14 +758,15 @@ object BackupManager {
 
         zip.putNextEntry(ZipEntry("app_settings.txt"))
         val msgPrefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
-        val templateSim1 = msgPrefs.getString("template_sim1", null)
-            ?: msgPrefs.getString("template", "")
-            ?: ""
-        val templateSim2 = msgPrefs.getString("template_sim2", null)
+        val templateSim1 = msgPrefs.getString("template_sim1", null)?.takeIf { it.isNotBlank() }
+            ?: msgPrefs.getString("template", null)?.takeIf { it.isNotBlank() }
+        val templateSim2 = msgPrefs.getString("template_sim2", null)?.takeIf { it.isNotBlank() }
         val appSettings = buildString {
-            append("template_b64=")
-            append(Base64.encodeToString(templateSim1.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
-            append("\n")
+            if (templateSim1 != null) {
+                append("template_b64=")
+                append(Base64.encodeToString(templateSim1.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+                append("\n")
+            }
             if (templateSim2 != null) {
                 append("template_sim2_b64=")
                 append(Base64.encodeToString(templateSim2.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))

@@ -37,7 +37,9 @@ object WalletTransferEngine {
         val cardCategory: Int,
         val cardNumber: String,
         val cardSim: Int,
-        val operationUid: String
+        val operationUid: String,
+        val noticeMessage: String? = null,
+        val messageSuffix: String = ""
     )
 
     /**
@@ -156,117 +158,47 @@ object WalletTransferEngine {
                     return true
                 }
 
-                // 7. Find candidate exact-category cards from CardStore WITHOUT deleting them.
-                //    Excludes sold cards, globally allocated cards, and all reserved/consumed wallet cards.
-                val candidates = listAvailableCandidateCards(app, db, cardCategory, sim)
-                if (candidates.isEmpty()) {
-                    db.claimAndRecordNonSendingOperation(
-                        walletId = wallet.id,
-                        transferUid = transferUid,
-                        op = WalletOperation(
-                            id = 0L,
-                            operationUid = operationUid,
-                            transferUid = transferUid,
-                            walletId = wallet.id,
-                            walletName = wallet.name,
-                            subscriberName = subscriber.extractedName,
-                            subscriberPhone = subscriber.phone,
-                            transferAmount = parsed.amount,
-                            cardCategory = cardCategory,
-                            cardNumber = "",
-                            remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = senderDisplay,
-                            rawMessage = rawBody,
-                            sim = sim,
-                            status = WalletOperationStatus.NO_CARD_FOUND,
-                            failureReason = "لا يوجد كرت متوفر في المخزون لفئة $cardCategory ريال",
-                            timestamp = effectiveTimestamp
-                        )
-                    )
-                    Log.w(TAG, "No stock for category $cardCategory in CardStore for '${subscriber.extractedName}'")
-                    return true
-                }
+                // 6.5 Check if this subscriber has an active loan (manual or auto) requiring automatic deduction.
+                val activeLoan = LoanManager.active(app, subscriber.phone)
+                val loanRemainingBefore = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: 0
+                val loanDeductedPlanned = if (activeLoan != null) minOf(cardCategory, loanRemainingBefore) else 0
+                val loanRemainingAfterPlanned = (loanRemainingBefore - loanDeductedPlanned).coerceAtLeast(0)
+                val deliveryCategory = if (activeLoan != null) (cardCategory - loanDeductedPlanned).coerceAtLeast(0) else cardCategory
 
-                // 8. Verify SEND_SMS permission before reserving any card.
-                if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-                    db.claimAndRecordNonSendingOperation(
-                        walletId = wallet.id,
-                        transferUid = transferUid,
-                        op = WalletOperation(
-                            id = 0L,
-                            operationUid = operationUid,
-                            transferUid = transferUid,
+                // If the entire transfer goes toward partial or exact full loan repayment (no surplus card needed):
+                if (activeLoan != null && deliveryCategory == 0) {
+                    if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                        db.claimAndRecordNonSendingOperation(
                             walletId = wallet.id,
-                            walletName = wallet.name,
-                            subscriberName = subscriber.extractedName,
-                            subscriberPhone = subscriber.phone,
-                            transferAmount = parsed.amount,
-                            cardCategory = cardCategory,
-                            cardNumber = "",
-                            remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = senderDisplay,
-                            rawMessage = rawBody,
-                            sim = candidates.first().second,
-                            status = WalletOperationStatus.FAILED,
-                            failureReason = "صلاحية إرسال الرسائل SMS غير ممنوحة؛ بقي الكرت في المخزون",
-                            timestamp = effectiveTimestamp
-                        )
-                    )
-                    return true
-                }
-
-                // 9. Atomically claim transfer UID + reserve card IN_FLIGHT + insert PENDING operation
-                //    in a single SQLite transaction. If a candidate is already reserved, roll back and try next.
-                var claimedDispatch: PendingDispatch? = null
-                for ((cardNumber, cardSim) in candidates) {
-                    val claim = db.claimAndPreparePendingOperation(
-                        walletId = wallet.id,
-                        transferUid = transferUid,
-                        op = WalletOperation(
-                            id = 0L,
-                            operationUid = operationUid,
                             transferUid = transferUid,
-                            walletId = wallet.id,
-                            walletName = wallet.name,
-                            subscriberName = subscriber.extractedName,
-                            subscriberPhone = subscriber.phone,
-                            transferAmount = parsed.amount,
-                            cardCategory = cardCategory,
-                            cardNumber = cardNumber,
-                            remainingBalance = parsed.remainingBalance.orEmpty(),
-                            senderAddress = senderDisplay,
-                            rawMessage = rawBody,
-                            sim = cardSim,
-                            status = WalletOperationStatus.PENDING,
-                            failureReason = "",
-                            timestamp = effectiveTimestamp
-                        )
-                    )
-                    when (claim) {
-                        WalletClaimResult.Claimed -> {
-                            claimedDispatch = PendingDispatch(
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
                                 walletName = wallet.name,
                                 subscriberName = subscriber.extractedName,
                                 subscriberPhone = subscriber.phone,
-                                cardCategory = cardCategory,
-                                cardNumber = cardNumber,
-                                cardSim = cardSim,
-                                operationUid = operationUid
+                                transferAmount = parsed.amount,
+                                cardCategory = 0,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = sim,
+                                status = WalletOperationStatus.FAILED,
+                                failureReason = "صلاحية إرسال الرسائل SMS غير ممنوحة؛ لم يتم خصم السلفة أو إرسال الإشعار",
+                                timestamp = effectiveTimestamp
                             )
-                            break
-                        }
-                        WalletClaimResult.DuplicateTransfer -> {
-                            Log.w(TAG, "Duplicate wallet transfer blocked atomically (uid=$transferUid)")
-                            return true
-                        }
-                        WalletClaimResult.CardAlreadyReserved -> {
-                            continue
-                        }
+                        )
+                        return true
                     }
-                }
-
-                if (claimedDispatch == null) {
-                    db.claimAndRecordNonSendingOperation(
+                    val noteSummary = if (loanRemainingAfterPlanned > 0) {
+                        "خصم $loanDeductedPlanned ريال من السلفة • المتبقي: $loanRemainingAfterPlanned ريال"
+                    } else {
+                        "سداد كامل السلفة (خصم $loanDeductedPlanned ريال)"
+                    }
+                    val claimed = db.claimAndRecordNonSendingOperation(
                         walletId = wallet.id,
                         transferUid = transferUid,
                         op = WalletOperation(
@@ -278,21 +210,236 @@ object WalletTransferEngine {
                             subscriberName = subscriber.extractedName,
                             subscriberPhone = subscriber.phone,
                             transferAmount = parsed.amount,
-                            cardCategory = cardCategory,
+                            cardCategory = 0,
                             cardNumber = "",
                             remainingBalance = parsed.remainingBalance.orEmpty(),
                             senderAddress = senderDisplay,
                             rawMessage = rawBody,
                             sim = sim,
-                            status = WalletOperationStatus.NO_CARD_FOUND,
-                            failureReason = "جميع كروت فئة $cardCategory ريال محجوزة حالياً لعمليات أخرى قيد الإرسال",
+                            status = WalletOperationStatus.PENDING,
+                            failureReason = noteSummary,
                             timestamp = effectiveTimestamp
                         )
                     )
-                    return true
-                }
+                    if (!claimed) {
+                        Log.w(TAG, "Duplicate wallet loan deduction blocked atomically (uid=$transferUid)")
+                        return true
+                    }
+                    val outcome = LoanManager.applyDeductionForReference(
+                        context = app,
+                        phone = subscriber.phone,
+                        refId = "wallet:$transferUid",
+                        purchaseAmount = loanDeductedPlanned
+                    )
+                    val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", sim)
+                    OperationLog.finish(app, opLogId, true, noteSummary)
+                    PendingDispatch(
+                        walletName = wallet.name,
+                        subscriberName = subscriber.extractedName,
+                        subscriberPhone = subscriber.phone,
+                        cardCategory = 0,
+                        cardNumber = "",
+                        cardSim = sim,
+                        operationUid = operationUid,
+                        noticeMessage = LoanManager.buildDeductionNoticeSms(outcome.deductedAmount, outcome.remainingAmount)
+                    )
+                } else {
+                    // 7. Find candidate exact-category cards from CardStore WITHOUT deleting them.
+                    //    Excludes sold cards, globally allocated cards, and all reserved/consumed wallet cards.
+                    val candidates = listAvailableCandidateCards(app, db, deliveryCategory, sim)
+                    if (candidates.isEmpty()) {
+                        if (activeLoan != null && loanDeductedPlanned > 0) {
+                            val claimed = db.claimAndRecordNonSendingOperation(
+                                walletId = wallet.id,
+                                transferUid = transferUid,
+                                op = WalletOperation(
+                                    id = 0L,
+                                    operationUid = operationUid,
+                                    transferUid = transferUid,
+                                    walletId = wallet.id,
+                                    walletName = wallet.name,
+                                    subscriberName = subscriber.extractedName,
+                                    subscriberPhone = subscriber.phone,
+                                    transferAmount = parsed.amount,
+                                    cardCategory = deliveryCategory,
+                                    cardNumber = "",
+                                    remainingBalance = parsed.remainingBalance.orEmpty(),
+                                    senderAddress = senderDisplay,
+                                    rawMessage = rawBody,
+                                    sim = sim,
+                                    status = WalletOperationStatus.NO_CARD_FOUND,
+                                    failureReason = "تم خصم $loanDeductedPlanned ريال وسداد كامل السلفة، لكن لا يوجد كرت متوفر لفئة الفائض $deliveryCategory ريال",
+                                    timestamp = effectiveTimestamp
+                                )
+                            )
+                            if (claimed) {
+                                val outcome = LoanManager.applyDeductionForReference(
+                                    context = app,
+                                    phone = subscriber.phone,
+                                    refId = "wallet:$transferUid",
+                                    purchaseAmount = loanDeductedPlanned
+                                )
+                                val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", sim)
+                                OperationLog.finish(
+                                    app,
+                                    opLogId,
+                                    true,
+                                    "تم خصم ${outcome.deductedAmount} ريال وسداد السلفة • لا يوجد كرت لفائض $deliveryCategory ريال"
+                                )
+                            }
+                            return true
+                        }
+                        db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = deliveryCategory,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = sim,
+                                status = WalletOperationStatus.NO_CARD_FOUND,
+                                failureReason = "لا يوجد كرت متوفر في المخزون لفئة $deliveryCategory ريال",
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        Log.w(TAG, "No stock for category $deliveryCategory in CardStore for '${subscriber.extractedName}'")
+                        return true
+                    }
 
-                claimedDispatch
+                    // 8. Verify SEND_SMS permission before reserving any card.
+                    if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                        db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = deliveryCategory,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = candidates.first().second,
+                                status = WalletOperationStatus.FAILED,
+                                failureReason = "صلاحية إرسال الرسائل SMS غير ممنوحة؛ بقي الكرت في المخزون",
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        return true
+                    }
+
+                    // 9. Atomically claim transfer UID + reserve card IN_FLIGHT + insert PENDING operation
+                    //    in a single SQLite transaction. If a candidate is already reserved, roll back and try next.
+                    var claimedDispatch: PendingDispatch? = null
+                    for ((cardNumber, cardSim) in candidates) {
+                        val claim = db.claimAndPreparePendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = deliveryCategory,
+                                cardNumber = cardNumber,
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = cardSim,
+                                status = WalletOperationStatus.PENDING,
+                                failureReason = "",
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        when (claim) {
+                            WalletClaimResult.Claimed -> {
+                                val suffix = if (activeLoan != null && loanDeductedPlanned > 0) {
+                                    val outcome = LoanManager.applyDeductionForReference(
+                                        context = app,
+                                        phone = subscriber.phone,
+                                        refId = "wallet:$transferUid",
+                                        purchaseAmount = loanDeductedPlanned
+                                    )
+                                    val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, cardNumber, "wallet:$operationUid", cardSim)
+                                    OperationLog.finish(
+                                        app,
+                                        opLogId,
+                                        true,
+                                        "خصم ${outcome.deductedAmount} ريال وسداد كامل السلفة + إرسال كرت الفائض $deliveryCategory ريال"
+                                    )
+                                    LoanManager.buildRepaymentCardSuffix(outcome.deductedAmount)
+                                } else ""
+                                claimedDispatch = PendingDispatch(
+                                    walletName = wallet.name,
+                                    subscriberName = subscriber.extractedName,
+                                    subscriberPhone = subscriber.phone,
+                                    cardCategory = deliveryCategory,
+                                    cardNumber = cardNumber,
+                                    cardSim = cardSim,
+                                    operationUid = operationUid,
+                                    messageSuffix = suffix
+                                )
+                                break
+                            }
+                            WalletClaimResult.DuplicateTransfer -> {
+                                Log.w(TAG, "Duplicate wallet transfer blocked atomically (uid=$transferUid)")
+                                return true
+                            }
+                            WalletClaimResult.CardAlreadyReserved -> {
+                                continue
+                            }
+                        }
+                    }
+
+                    if (claimedDispatch == null) {
+                        db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = deliveryCategory,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = sim,
+                                status = WalletOperationStatus.NO_CARD_FOUND,
+                                failureReason = "جميع كروت فئة $deliveryCategory ريال محجوزة حالياً لعمليات أخرى قيد الإرسال",
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        return true
+                    }
+
+                    claimedDispatch
+                }
             }
         } ?: return true
 
@@ -301,6 +448,14 @@ object WalletTransferEngine {
             val sendRoute = SimRouting.resolveForSending(app, dispatch.cardSim, subscriptionId)
             if (!sendRoute.isValid) {
                 CardSendResult(false, sendRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال؛ بقي الكرت في المخزون")
+            } else if (!dispatch.noticeMessage.isNullOrBlank()) {
+                WalletSmsSender.sendNotice(
+                    context = app,
+                    phone = dispatch.subscriberPhone,
+                    message = dispatch.noticeMessage,
+                    subscriptionId = sendRoute.subscriptionId,
+                    operationUid = dispatch.operationUid
+                )
             } else {
                 WalletSmsSender.sendCard(
                     context = app,
@@ -309,7 +464,8 @@ object WalletTransferEngine {
                     amount = dispatch.cardCategory,
                     sim = dispatch.cardSim,
                     subscriptionId = sendRoute.subscriptionId,
-                    operationUid = dispatch.operationUid
+                    operationUid = dispatch.operationUid,
+                    messageSuffix = dispatch.messageSuffix
                 )
             }
         } catch (e: Exception) {

@@ -224,19 +224,39 @@ object AppNotificationCenter {
                 val loanKind = if (loan.isManual) "سلفة يدوية" else "سلفة تلقائية"
                 when (loan.status) {
                     "ACTIVE", "SETTLING" -> {
-                        val id = "loan_${loan.id}_${loan.status}"
                         val isSettling = loan.status == "SETTLING"
+                        val hasPartial = loan.hasPartialPayments
+                        val id = if (hasPartial) {
+                            "loan_${loan.id}_${loan.status}_rem${loan.effectiveRemaining}"
+                        } else {
+                            "loan_${loan.id}_${loan.status}"
+                        }
+                        val title = when {
+                            hasPartial -> "خصم من $loanKind • المتبقي ${ArabicTextFormat.riyal(loan.effectiveRemaining)}"
+                            isSettling -> "$loanKind قيد التحصيل • ${ArabicTextFormat.riyal(loan.effectiveRemaining)}"
+                            else -> "$loanKind نشطة • ${ArabicTextFormat.riyal(loan.effectiveRemaining)}"
+                        }
+                        val body = if (hasPartial) {
+                            "العميل ${ArabicTextFormat.ltr(loan.phone)} • تم خصم ${ArabicTextFormat.riyal(loan.paidAmount)} من أصل ${ArabicTextFormat.riyal(loan.amount)} • ${ArabicTextFormat.simLabel(loan.sim)}"
+                        } else {
+                            "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)} • بانتظار السداد"
+                        }
+                        val badge = when {
+                            hasPartial -> "متبقي ${ArabicTextFormat.number(loan.effectiveRemaining)}"
+                            isSettling -> "قيد التحصيل"
+                            else -> loanKind
+                        }
                         items.add(
                             AppNotificationItem(
                                 id = id,
                                 category = NotificationCategory.LOANS,
-                                title = if (isSettling) "$loanKind قيد التحصيل • ${ArabicTextFormat.riyal(loan.amount)}" else "$loanKind نشطة • ${ArabicTextFormat.riyal(loan.amount)}",
-                                body = "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)} • بانتظار السداد",
+                                title = title,
+                                body = body,
                                 time = loan.time,
                                 isRead = id in readSet,
                                 isUrgent = true,
                                 target = NotificationTarget.LOANS,
-                                badgeLabel = if (isSettling) "قيد التحصيل" else loanKind
+                                badgeLabel = badge
                             )
                         )
                     }
@@ -260,12 +280,13 @@ object AppNotificationCenter {
                         if (paidShown < 10) {
                             paidShown++
                             val id = "loan_${loan.id}_PAID"
+                            val detailSuffix = if (loan.lastPaymentNote.isNotBlank()) " • ${loan.lastPaymentNote}" else ""
                             items.add(
                                 AppNotificationItem(
                                     id = id,
                                     category = NotificationCategory.LOANS,
                                     title = "تم سداد $loanKind • ${ArabicTextFormat.riyal(loan.amount)}",
-                                    body = "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)}",
+                                    body = "العميل ${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.simLabel(loan.sim)}$detailSuffix",
                                     time = loan.time,
                                     isRead = id in readSet,
                                     isUrgent = false,

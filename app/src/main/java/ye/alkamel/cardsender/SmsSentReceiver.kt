@@ -73,9 +73,25 @@ class SmsSentReceiver : BroadcastReceiver() {
             // Repayment is committed when the incoming transfer is allocated, not
             // when the remaining-card SMS callback arrives. Do not clear a newer loan here.
             SmsDedup.markProcessed(app, pending.fingerprint)
-            if (operation != null) OperationLog.finish(app, operation.id, true)
+            if (operation != null) {
+                val completionNote = if (pending.loanSettled) {
+                    val deducted = (pending.originalAmount - pending.amount).coerceAtLeast(0)
+                    when {
+                        pending.amount == 0 && pending.loanRemainingAfter > 0 ->
+                            "خصم $deducted ريال من السلفة • المتبقي: ${pending.loanRemainingAfter} ريال"
+                        pending.amount == 0 ->
+                            "سداد كامل السلفة (خصم $deducted ريال)"
+                        deducted > 0 ->
+                            "خصم $deducted ريال وسداد كامل السلفة + إرسال كرت الفائض"
+                        else -> ""
+                    }
+                } else ""
+                OperationLog.finish(app, operation.id, true, completionNote)
+            }
             PendingQueue.remove(app, queueId)
-            StockNotification.notifyIfLow(app, pending.amount, CardStore.count(app, pending.amount, pending.sim), pending.sim)
+            if (pending.amount > 0) {
+                StockNotification.notifyIfLow(app, pending.amount, CardStore.count(app, pending.amount, pending.sim), pending.sim)
+            }
             Log.i("AlKamelCardSender", "SMS send confirmed; queue removed: $queueId")
         } catch (e: Exception) {
             // SMS has already been accepted by Android. Never leave it eligible for replay.

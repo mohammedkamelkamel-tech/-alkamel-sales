@@ -191,12 +191,17 @@ object QuickCardDispatcher {
             return DispatchOutcome(false, "أدخل رقم جوال صحيحاً (7 أرقام على الأقل)")
         }
         val safeSim = SimRouting.normalizeSim(sim)
-        val available = CardStore.count(context, amount, safeSim)
-        if (available <= 0) {
-            return DispatchOutcome(
-                false,
-                "لا توجد كروت متاحة لفئة ${ArabicTextFormat.riyal(amount)} على ${ArabicTextFormat.simLabel(safeSim)}"
-            )
+        val activeLoan = LoanManager.active(context, phone)
+        val loanRemaining = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: 0
+        val neededCardAmount = if (activeLoan != null) (amount - loanRemaining).coerceAtLeast(0) else amount
+        if (neededCardAmount > 0) {
+            val available = CardStore.count(context, neededCardAmount, safeSim)
+            if (available <= 0) {
+                return DispatchOutcome(
+                    false,
+                    "لا توجد كروت متاحة لفئة ${ArabicTextFormat.riyal(neededCardAmount)} على ${ArabicTextFormat.simLabel(safeSim)}"
+                )
+            }
         }
         val simResolution = SimRouting.resolveSubscriptionForSim(context, safeSim)
         if (!simResolution.isValid) {
@@ -232,10 +237,20 @@ object QuickCardDispatcher {
         if (autoProcess) {
             CardQueueProcessor.process(context)
         }
-        return DispatchOutcome(
-            success = true,
-            message = "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone بأمان"
-        )
+        val feedback = if (activeLoan != null && loanRemaining > 0) {
+            val deducted = minOf(amount, loanRemaining)
+            val remainingAfter = (loanRemaining - deducted).coerceAtLeast(0)
+            if (remainingAfter > 0) {
+                "تمت جدولة خصم ${ArabicTextFormat.riyal(deducted)} من سلفة $phone وإرسال إشعار المتبقي (${ArabicTextFormat.riyal(remainingAfter)}) عبر ${ArabicTextFormat.simLabel(safeSim)}"
+            } else if (neededCardAmount > 0) {
+                "تمت جدولة سداد كامل السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال كرت الفائض ${ArabicTextFormat.riyal(neededCardAmount)} عبر ${ArabicTextFormat.simLabel(safeSim)}"
+            } else {
+                "تمت جدولة سداد كامل السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال إشعار السداد عبر ${ArabicTextFormat.simLabel(safeSim)}"
+            }
+        } else {
+            "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone بأمان"
+        }
+        return DispatchOutcome(success = true, message = feedback)
     }
 
     fun dispatchSafeLoan(
@@ -322,6 +337,7 @@ fun QuickSendCardBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var selectedSim by remember(initialSim) { mutableIntStateOf(if (initialSim == 2) 2 else 1) }
+    var simRefreshTick by remember { mutableIntStateOf(0) }
     var phoneText by remember { mutableStateOf("") }
     var asLoan by remember(initialAsLoan) { mutableStateOf(initialAsLoan) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -370,6 +386,7 @@ fun QuickSendCardBottomSheet(
     val dispatchPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
+        simRefreshTick++
         val smsGranted = grants[Manifest.permission.SEND_SMS] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         if (smsGranted) {
@@ -530,12 +547,42 @@ fun QuickSendCardBottomSheet(
                 }
             }
 
-            // SIM 1 / SIM 2 Toggle
-            SimSelectorBar(
-                selectedSim = selectedSim,
-                onSelect = { selectedSim = it },
-                includeAll = false
-            )
+            // SIM 1 / SIM 2 Toggle + Live Verified Slot Binding Status
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SimSelectorBar(
+                    selectedSim = selectedSim,
+                    onSelect = {
+                        selectedSim = it
+                        statusMessage = null
+                    },
+                    includeAll = false
+                )
+                val activeSlots = remember(selectedSim, simRefreshTick) { SimRouting.activeSimSlots(context) }
+                val liveRoute = remember(selectedSim, simRefreshTick) { SimRouting.resolveSubscriptionForSim(context, selectedSim) }
+                val activeInfo = activeSlots[selectedSim]
+                val routeHintText = when {
+                    activeInfo != null && activeInfo.carrierLabel.isNotBlank() ->
+                        "الإرسال الفعلي عبر ${ArabicTextFormat.simLabel(selectedSim)} • ${activeInfo.carrierLabel}"
+                    activeInfo != null ->
+                        "الإرسال الفعلي عبر ${ArabicTextFormat.simLabel(selectedSim)} (المدخل ${activeInfo.slotIndex + 1})"
+                    !liveRoute.isValid && !liveRoute.errorMessage.isNullOrBlank() ->
+                        liveRoute.errorMessage
+                    else -> null
+                }
+                if (!routeHintText.isNullOrBlank()) {
+                    val isWarning = !liveRoute.isValid
+                    Text(
+                        text = routeHintText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isWarning) AlkamelColors.BrandOrangeBright else ext.brandBlue,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .testTag("quick_send_sim_route_hint")
+                    )
+                }
+            }
 
             // Recessed Recipient Phone Input (LTR Monospace Digits) + Contacts Picker Button
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

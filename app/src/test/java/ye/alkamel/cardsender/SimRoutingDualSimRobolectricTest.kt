@@ -188,4 +188,80 @@ class SimRoutingDualSimRobolectricTest {
         assertEquals(22, SimRouting.subscriptionIdFromIntent(sim2Intent))
         assertEquals(SimRouting.SIM2, SimRouting.simFromIntent(context, sim2Intent))
     }
+
+    @Test
+    fun `dual SIM with empty activeSubscriptionInfoList never silently falls back to default SIM 2`() {
+        // Simulates OEM/MIUI privacy returning empty list even when READ_PHONE_STATE is granted,
+        // while system default SMS SIM is SIM 2 (subId = 22).
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE, Manifest.permission.SEND_SMS)
+        shadowOf(subMgr).setActiveSubscriptionInfoList(emptyList())
+        ShadowSubscriptionManager.setDefaultSmsSubscriptionId(22)
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+        shadowOf(tm).setPhoneCount(2)
+        shadowOf(tm).setActiveModemCount(2)
+
+        val sim1Route = SimRouting.resolveSubscriptionForSim(context, SimRouting.SIM1)
+        assertFalse("SIM 1 must not fall back to default SIM 2 when active list is empty", sim1Route.isValid)
+        assertNotNull(sim1Route.errorMessage)
+
+        val sendRoute = SimRouting.resolveForSending(context, SimRouting.SIM1, 22)
+        assertFalse("resolveForSending must not accept unverified SIM 2 subId for SIM 1", sendRoute.isValid)
+        assertNotNull(sendRoute.errorMessage)
+    }
+
+    @Test
+    fun `smsManagerForSubscription binds strictly to requested SIM 1 subId even when default is SIM 2`() {
+        setupDualSimWithDefaultSim2()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE, Manifest.permission.SEND_SMS)
+
+        val slots = SimRouting.activeSimSlots(context)
+        assertEquals(11, slots[SimRouting.SIM1]?.subscriptionId)
+        assertEquals("YemenMobile SIM1", slots[SimRouting.SIM1]?.carrierLabel)
+        assertEquals(22, slots[SimRouting.SIM2]?.subscriptionId)
+        assertEquals("YOU SIM2", slots[SimRouting.SIM2]?.carrierLabel)
+
+        val sim1SmsManager = SimRouting.smsManagerForSubscription(context, 11)
+        assertEquals(11, sim1SmsManager.subscriptionId)
+
+        val sim2SmsManager = SimRouting.smsManagerForSubscription(context, 22)
+        assertEquals(22, sim2SmsManager.subscriptionId)
+    }
+
+    @Test
+    fun `default card SMS template uses exact 2-line format with arrow emoji and preserves custom saved templates`() {
+        val prefs = context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val expectedDefault = "شبكة الكامل - كرت {السعر} ريال\nرقم الكرت👈"
+        assertEquals(expectedDefault, CardMessageTemplates.DEFAULT_TEMPLATE)
+        assertTrue(CardMessageTemplates.DEFAULT_TEMPLATE.length <= CardMessageTemplates.MAX_LENGTH)
+        assertEquals(42, CardMessageTemplates.DEFAULT_TEMPLATE.length)
+
+        // Unset prefs -> default template
+        assertEquals(expectedDefault, CardMessageTemplates.loadForSim(context, SimRouting.SIM1))
+        assertEquals(expectedDefault, CardMessageTemplates.loadForSim(context, SimRouting.SIM2))
+
+        // Blank "" saved by an older backup -> safely falls back to default template
+        prefs.edit().putString("template", "").putString("template_sim1", "").putString("template_sim2", "").commit()
+        assertEquals(expectedDefault, CardMessageTemplates.loadForSim(context, SimRouting.SIM1))
+        assertEquals(expectedDefault, CardMessageTemplates.loadForSim(context, SimRouting.SIM2))
+
+        // Formatted SMS keeps price substitution, newline, 👈 emoji, and full card number intact
+        val rendered = CardMessageTemplates.formatCardSms(expectedDefault, 250, "1846693320")
+        assertEquals("شبكة الكامل - كرت 250 ريال\nرقم الكرت👈1846693320", rendered)
+        assertEquals(rendered, WalletSmsSender.buildCardMessage(context, "1846693320", 250, SimRouting.SIM1))
+
+        // Custom saved templates for SIM 1 and SIM 2 are preserved without overwriting
+        val customSim2 = "شبكة العجاج- كرت {السعر} ريال\nرقم الكرت👈"
+        prefs.edit()
+            .putString("template_sim1", expectedDefault)
+            .putString("template_sim2", customSim2)
+            .commit()
+        assertEquals(expectedDefault, CardMessageTemplates.loadForSim(context, SimRouting.SIM1))
+        assertEquals(customSim2, CardMessageTemplates.loadForSim(context, SimRouting.SIM2))
+        assertEquals(
+            "شبكة العجاج- كرت 250 ريال\nرقم الكرت👈1846693320",
+            WalletSmsSender.buildCardMessage(context, "1846693320", 250, SimRouting.SIM2)
+        )
+    }
 }

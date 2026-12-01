@@ -161,7 +161,7 @@ fun LoansScreen(
                     ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
                         title = "السلف القائمة",
                         value = ArabicTextFormat.number(activeLoans.size),
-                        subtitle = ArabicTextFormat.riyal(activeLoans.sumOf { it.amount }),
+                        subtitle = ArabicTextFormat.riyal(activeLoans.sumOf { it.effectiveRemaining }),
                         icon = AlKamelIcons.Collection,
                         accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
                         modifier = Modifier.weight(1f)
@@ -222,7 +222,11 @@ fun LoansScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.riyal(loan.amount)}",
+                                            text = if (loan.hasPartialPayments) {
+                                                "${ArabicTextFormat.ltr(loan.phone)} • متبقي ${ArabicTextFormat.riyal(loan.effectiveRemaining)}"
+                                            } else {
+                                                "${ArabicTextFormat.ltr(loan.phone)} • ${ArabicTextFormat.riyal(loan.effectiveRemaining)}"
+                                            },
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                         FlowRow(
@@ -240,6 +244,21 @@ fun LoansScreen(
                                                 showDot = false,
                                                 modifier = Modifier.testTag("loan_amount_badge_${loan.id}")
                                             )
+                                            if (loan.hasPartialPayments) {
+                                                AlKamelBadge(
+                                                    label = "متبقي ${ArabicTextFormat.riyal(loan.effectiveRemaining)}",
+                                                    tone = BadgeTone.WARNING,
+                                                    showDot = false,
+                                                    modifier = Modifier.testTag("loan_remaining_badge_${loan.id}")
+                                                )
+                                            }
+                                        }
+                                        if (loan.hasPartialPayments) {
+                                            Text(
+                                                text = "تم خصم ${ArabicTextFormat.riyal(loan.paidAmount)} من أصل ${ArabicTextFormat.riyal(loan.amount)} • المتبقي ${ArabicTextFormat.riyal(loan.effectiveRemaining)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ext.brandOrange
+                                            )
                                         }
                                         Text(
                                             text = "كرت: ${ArabicTextFormat.ltr(loan.card.ifBlank { "—" })} • ${ArabicTextFormat.simLabel(loan.sim)}",
@@ -253,9 +272,9 @@ fun LoansScreen(
                                         )
                                     }
                                     AlKamelBadge(
-                                        label = when (loan.status) {
-                                            "SETTLING" -> "جاري التحصيل"
-                                            "PENDING" -> "قيد الإرسال"
+                                        label = when {
+                                            loan.status == "SETTLING" || loan.hasPartialPayments -> "قيد التحصيل"
+                                            loan.status == "PENDING" -> "قيد الإرسال"
                                             else -> "نشطة"
                                         },
                                         tone = BadgeTone.WARNING
@@ -321,6 +340,13 @@ fun LoansScreen(
                                                 tone = if (loan.isManual) BadgeTone.DANGER else BadgeTone.NEUTRAL,
                                                 showDot = false,
                                                 modifier = Modifier.testTag("loan_amount_badge_${loan.id}")
+                                            )
+                                        }
+                                        if (loan.lastPaymentNote.isNotBlank()) {
+                                            Text(
+                                                text = loan.lastPaymentNote,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ext.success
                                             )
                                         }
                                         Text(
@@ -390,7 +416,7 @@ fun LoansScreen(
     pendingPayLoan?.let { loan ->
         AlKamelConfirmDialog(
             title = "تأكيد سداد السلفة يدوياً",
-            message = "هل استلمت قيمة السلفة ${if (loan.isManual) "اليدوية" else "التلقائية"} (فئة ${ArabicTextFormat.riyal(loan.amount)}) من الرقم ${ArabicTextFormat.ltr(loan.phone)} وتريد إغلاقها؟",
+            message = "هل استلمت المبلغ المتبقي من السلفة ${if (loan.isManual) "اليدوية" else "التلقائية"} (${ArabicTextFormat.riyal(loan.effectiveRemaining)} من أصل ${ArabicTextFormat.riyal(loan.amount)}) من الرقم ${ArabicTextFormat.ltr(loan.phone)} وتريد إغلاقها؟",
             confirmLabel = "تأكيد السداد",
             onConfirm = {
                 val ok = LoanManager.markPaid(context, loan.phone)

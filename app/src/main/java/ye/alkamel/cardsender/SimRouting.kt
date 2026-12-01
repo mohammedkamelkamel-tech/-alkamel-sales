@@ -10,6 +10,7 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 
 /**
@@ -26,16 +27,28 @@ data class SimResolutionResult(
 }
 
 /**
+ * Display-safe metadata for an active physical SIM slot (SIM 1 = slot 0, SIM 2 = slot 1).
+ */
+data class ActiveSimSlotInfo(
+    val sim: Int,
+    val slotIndex: Int,
+    val subscriptionId: Int,
+    val carrierLabel: String
+)
+
+/**
  * Single source of truth for SIM 1 (slot 0) and SIM 2 (slot 1) routing across all incoming
  * and outgoing SMS flows (Quick Send, Transfers, Auto Wallets, Loans, Reward Gifts, Notices).
  *
  * Guarantees:
  * - SIM 1 strictly maps to simSlotIndex == 0; SIM 2 strictly maps to simSlotIndex == 1.
- * - Never silently falls back to the opposite SIM when the system default SMS SIM differs
- *   from the explicitly requested SIM.
- * - Uses modern API 31+ SmsManager.createForSubscriptionId(subId) with pre-API 31 fallback.
+ * - Never silently falls back to the opposite SIM or system default SMS SIM on multi-SIM devices
+ *   when the requested slot cannot be positively resolved.
+ * - Uses API 31+ SmsManager.createForSubscriptionId(subId) with subscriptionId verification and
+ *   safe fallback to SmsManager.getSmsManagerForSubscriptionId(subId).
  */
 object SimRouting {
+    private const val TAG = "AlKamelSimRouting"
     const val SIM1 = 1
     const val SIM2 = 2
 
@@ -48,6 +61,7 @@ object SimRouting {
     )
 
     private val SLOT_INDEX_EXTRAS = listOf(
+        "android.telephony.extra.SLOT_INDEX",
         "slotIndex",
         "slot",
         "slot_id",
@@ -69,6 +83,30 @@ object SimRouting {
     fun hasPhoneStatePermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
             PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Returns active SIM 1 / SIM 2 metadata mapped by 1-based SIM number (1 or 2) when
+     * READ_PHONE_STATE is granted and Telephony exposes active subscriptions.
+     */
+    fun activeSimSlots(context: Context): Map<Int, ActiveSimSlotInfo> {
+        val activeList = activeSubscriptionsOrNull(context).orEmpty()
+        if (activeList.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<Int, ActiveSimSlotInfo>(2)
+        for (sim in listOf(SIM1, SIM2)) {
+            val slot = slotIndexForSim(sim)
+            val info = findSubscriptionForSlot(context, activeList, slot) ?: continue
+            val display = info.displayName?.toString()?.trim().orEmpty()
+            val carrier = info.carrierName?.toString()?.trim().orEmpty()
+            val label = display.ifBlank { carrier }
+            result[sim] = ActiveSimSlotInfo(
+                sim = sim,
+                slotIndex = slot,
+                subscriptionId = info.subscriptionId,
+                carrierLabel = label
+            )
+        }
+        return result
+    }
 
     /** Extracts a positive/valid subscriptionId from an incoming SMS_RECEIVED intent across Android & OEMs. */
     fun subscriptionIdFromIntent(intent: Intent): Int? {
@@ -130,6 +168,14 @@ object SimRouting {
                     subMgr.activeSubscriptionInfoList?.firstOrNull { it.subscriptionId == subscriptionId }?.let { info ->
                         simFromSlotIndex(info.simSlotIndex)?.let { return it }
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        for (slot in 0..1) {
+                            val ids = subMgr.getSubscriptionIds(slot)
+                            if (ids != null && subscriptionId in ids) {
+                                simFromSlotIndex(slot)?.let { return it }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -139,7 +185,7 @@ object SimRouting {
 
     /**
      * Resolves the exact Android subscriptionId for an explicitly chosen SIM (SIM1 -> slot 0, SIM2 -> slot 1).
-     * Never silently falls back to the opposite SIM if the device's default SMS SIM is on the other slot.
+     * Never silently falls back to the opposite SIM or system default SMS SIM on a multi-SIM device.
      */
     @SuppressLint("MissingPermission")
     fun resolveSubscriptionForSim(context: Context, requestedSim: Int): SimResolutionResult {
@@ -169,7 +215,18 @@ object SimRouting {
             }
         }
 
-        // 2) Secondary: Inspect system default SMS subscriptionId, strictly verifying its slot index.
+        // 1b) Secondary Telephony slot API (API 29+): directly query SubscriptionManager.getSubscriptionIds(slotIndex)
+        //     when activeSubscriptionInfoList was empty/null despite READ_PHONE_STATE being granted.
+        val slotApiSubId = findSubscriptionIdViaSlotApi(context, targetSlot)
+        if (slotApiSubId != null) {
+            return SimResolutionResult(
+                sim = sim,
+                subscriptionId = slotApiSubId,
+                matchedActiveSim = true
+            )
+        }
+
+        // 2) Inspect system default SMS subscriptionId, strictly verifying its physical slot index.
         val defaultSubId = runCatching { SubscriptionManager.getDefaultSmsSubscriptionId() }
             .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
         val defaultSlot = if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && defaultSubId >= 0) {
@@ -198,17 +255,25 @@ object SimRouting {
             }
         }
 
-        // 3) Dual-SIM safety guard: if READ_PHONE_STATE is missing on a multi-SIM device, refuse to guess.
-        if (!hasPhoneStatePermission(context) && isMultiSimDevice(context)) {
+        // 3) Strict Dual-SIM safety guard:
+        //    On ANY multi-SIM device, if targetSlot could NOT be positively matched above
+        //    (whether READ_PHONE_STATE is denied OR an OEM privacy mode like MIUI/HyperOS returned
+        //    an empty subscription list), NEVER fall back to defaultSmsSubscriptionId!
+        if (isMultiSimDevice(context)) {
+            val reason = if (!hasPhoneStatePermission(context)) {
+                "يلزم منح صلاحية «الهاتف» (قراءة حالة الشرائح) لاختيار ${label(sim)} بدقة ومنع الإرسال من الشريحة الأخرى"
+            } else {
+                "تعذر تحديد الشريحة ${label(sim)} من النظام؛ تحقق من صلاحية «الهاتف / معلومات الجهاز» وأن ${label(sim)} مفعّلة لمنع الإرسال من الشريحة الأخرى"
+            }
             return SimResolutionResult(
                 sim = sim,
                 subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
                 matchedActiveSim = false,
-                errorMessage = "يلزم منح صلاحية «الهاتف» (قراءة حالة الشرائح) لاختيار ${label(sim)} بدقة"
+                errorMessage = reason
             )
         }
 
-        // 4) Single-SIM / test environment fallback (no active dual-SIM conflict).
+        // 4) Single-SIM / single-modem test environment fallback (no dual-SIM conflict possible).
         val fallbackSubId = if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && defaultSubId >= 0) {
             defaultSubId
         } else {
@@ -223,8 +288,8 @@ object SimRouting {
 
     /**
      * Verifies and resolves the exact subscriptionId to use right before dispatching an SMS for [requestedSim].
-     * If [providedSubscriptionId] is invalid or points to the WRONG slot, re-resolves from active SIMs
-     * instead of sending on the wrong SIM.
+     * If [providedSubscriptionId] is invalid, stale, or points to the WRONG slot, re-resolves strictly
+     * from the requested physical slot instead of sending on the wrong SIM.
      */
     fun resolveForSending(
         context: Context,
@@ -243,7 +308,7 @@ object SimRouting {
             if (matchingProvided != null) {
                 return SimResolutionResult(sim, matchingProvided.subscriptionId, matchedActiveSim = true)
             }
-            // Provided subId was invalid, stale, or belonged to the opposite slot -> bind to targetSlot!
+            // Provided subId was invalid, stale, or belonged to the opposite slot -> bind strictly to targetSlot!
             val slotMatch = findSubscriptionForSlot(context, activeList, targetSlot)
             return if (slotMatch != null) {
                 SimResolutionResult(sim, slotMatch.subscriptionId, matchedActiveSim = true)
@@ -257,48 +322,79 @@ object SimRouting {
             }
         }
 
-        // Active SIM list unavailable (permission denied or test environment).
+        // Try API 29+ direct physical-slot subscription lookup before trusting any cached subId.
+        val slotApiSubId = findSubscriptionIdViaSlotApi(context, targetSlot)
+        if (slotApiSubId != null) {
+            return SimResolutionResult(sim, slotApiSubId, matchedActiveSim = true)
+        }
+
+        // Active SIM list unavailable (permission denied, OEM privacy blank list, or single-SIM test env).
         if (providedSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && providedSubscriptionId >= 0) {
             val providedSlot = staticSlotIndexForSubscription(providedSubscriptionId)
-            if (providedSlot == targetSlot || providedSlot < 0) {
+            if (providedSlot == targetSlot) {
                 return SimResolutionResult(
                     sim = sim,
                     subscriptionId = providedSubscriptionId,
-                    matchedActiveSim = providedSlot == targetSlot
+                    matchedActiveSim = true
                 )
             }
-            // Provided subscriptionId is proven to belong to the opposite SIM slot!
-            val otherLabel = label(simFromSlotIndex(providedSlot) ?: SIM2)
-            return SimResolutionResult(
-                sim = sim,
-                subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
-                matchedActiveSim = false,
-                errorMessage = "معرّف الإرسال لا يطابق ${label(sim)} (يطابق $otherLabel)؛ يرجى منح صلاحية «الهاتف» وإعادة المحاولة"
-            )
+            if (providedSlot == 0 || providedSlot == 1) {
+                // Provided subscriptionId is proven to belong to the opposite SIM slot!
+                val otherLabel = label(simFromSlotIndex(providedSlot) ?: SIM2)
+                return SimResolutionResult(
+                    sim = sim,
+                    subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                    matchedActiveSim = false,
+                    errorMessage = "معرّف الإرسال لا يطابق ${label(sim)} (يطابق $otherLabel)؛ يرجى منح صلاحية «الهاتف» وإعادة المحاولة"
+                )
+            }
+            // Slot could not be verified statically: only allow on single-SIM devices/tests;
+            // on dual-SIM devices, fall through to strict resolveSubscriptionForSim which blocks guessing.
+            if (!isMultiSimDevice(context)) {
+                return SimResolutionResult(
+                    sim = sim,
+                    subscriptionId = providedSubscriptionId,
+                    matchedActiveSim = false
+                )
+            }
         }
 
         return resolveSubscriptionForSim(context, sim)
     }
 
     /**
-     * Returns an [SmsManager] strictly bound to [subscriptionId] using API 31+ createForSubscriptionId
-     * with full pre-API 31 compatibility.
+     * Returns an [SmsManager] strictly bound to [subscriptionId] using API 31+ createForSubscriptionId,
+     * verifying the returned manager's subscriptionId matches [subscriptionId] and falling back to
+     * SmsManager.getSmsManagerForSubscriptionId(subscriptionId) on OEM quirks or pre-API 31 devices.
      */
     @Suppress("DEPRECATION")
     fun smsManagerForSubscription(context: Context, subscriptionId: Int): SmsManager {
         if (subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && subscriptionId >= 0) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val base = context.getSystemService(SmsManager::class.java)
-                if (base != null) {
-                    return base.createForSubscriptionId(subscriptionId)
+                val created = runCatching {
+                    context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscriptionId)
+                }.getOrNull()
+                if (created != null && runCatching { created.subscriptionId }.getOrDefault(subscriptionId) == subscriptionId) {
+                    logRoute("createForSubscriptionId", subscriptionId, created)
+                    return created
                 }
             }
-            return SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            val legacy = SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            logRoute("getSmsManagerForSubscriptionId", subscriptionId, legacy)
+            return legacy
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
+            runCatching { context.getSystemService(SmsManager::class.java) }.getOrNull() ?: SmsManager.getDefault()
         } else {
             SmsManager.getDefault()
+        }
+    }
+
+    private fun logRoute(api: String, requestedSubId: Int, manager: SmsManager) {
+        runCatching {
+            val actualSubId = manager.subscriptionId
+            val defaultSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
+            Log.i(TAG, "SmsManager via $api: requestedSubId=$requestedSubId actualSubId=$actualSubId defaultSmsSubId=$defaultSubId")
         }
     }
 
@@ -316,16 +412,43 @@ object SimRouting {
         activeList: List<SubscriptionInfo>,
         targetSlot: Int
     ): SubscriptionInfo? {
+        // Iterate activeSubscriptionInfoList directly first (most consistent across Android 12-15 & OEMs),
+        // preferring non-opportunistic subscriptions for the physical slot.
+        val matchingInList = activeList.filter {
+            it.simSlotIndex == targetSlot &&
+                it.subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                it.subscriptionId >= 0
+        }
+        if (matchingInList.isNotEmpty()) {
+            val primary = matchingInList.firstOrNull { info ->
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !info.isOpportunistic
+            }
+            return primary ?: matchingInList.first()
+        }
         val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
         val direct = runCatching { subMgr?.getActiveSubscriptionInfoForSimSlotIndex(targetSlot) }.getOrNull()
         if (direct != null &&
             direct.simSlotIndex == targetSlot &&
-            direct.subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            direct.subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+            direct.subscriptionId >= 0
         ) {
             return direct
         }
-        return activeList.firstOrNull {
-            it.simSlotIndex == targetSlot && it.subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        return null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun findSubscriptionIdViaSlotApi(context: Context, targetSlot: Int): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        if (!hasPhoneStatePermission(context)) return null
+        val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+            ?: return null
+        val ids = runCatching { subMgr.getSubscriptionIds(targetSlot) }.getOrNull() ?: return null
+        val otherSlot = if (targetSlot == 0) 1 else 0
+        return ids.firstOrNull { candidate ->
+            candidate != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                candidate >= 0 &&
+                staticSlotIndexForSubscription(candidate) != otherSlot
         }
     }
 

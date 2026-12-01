@@ -195,6 +195,16 @@ class Phase8UiBindingRobolectricTest {
         composeRule.onNodeWithTag("msg_save_btn").performClick()
         composeRule.waitForIdle()
         assertEquals("كرت {السعر} ريال:", prefs.getString("template_sim1", null))
+
+        // Reset button restores the exact new 2-line default template and saves cleanly
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("msg_reset_btn"))
+        composeRule.onNodeWithTag("msg_reset_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("msg_save_btn"))
+        composeRule.onNodeWithTag("msg_save_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(StorageConstants.DEFAULT_CARD_SMS_TEMPLATE, prefs.getString("template_sim1", null))
+        assertEquals(StorageConstants.DEFAULT_CARD_SMS_TEMPLATE, prefs.getString("template_sim2", null))
     }
 
     @Test

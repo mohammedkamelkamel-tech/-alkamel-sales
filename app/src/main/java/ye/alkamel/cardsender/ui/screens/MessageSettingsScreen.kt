@@ -43,24 +43,16 @@ import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
 fun MessageSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(StorageConstants.PREF_MESSAGE_SETTINGS, Context.MODE_PRIVATE) }
-    val defaultTemplate = "شبكة الكامل - كرت {السعر} ريال - رقم الكرت👇"
+    val defaultTemplate = ye.alkamel.cardsender.CardMessageTemplates.DEFAULT_TEMPLATE
 
     var sim1Template by rememberSaveable {
-        mutableStateOf(
-            prefs.getString("template_sim1", null)
-                ?: prefs.getString("template", defaultTemplate)
-                ?: defaultTemplate
-        )
+        mutableStateOf(ye.alkamel.cardsender.CardMessageTemplates.loadForSim(context, 1))
     }
     var sim2Template by rememberSaveable {
-        mutableStateOf(
-            prefs.getString("template_sim2", null)
-                ?: prefs.getString("template", defaultTemplate)
-                ?: defaultTemplate
-        )
+        mutableStateOf(ye.alkamel.cardsender.CardMessageTemplates.loadForSim(context, 2))
     }
 
-    val maxLen = 44
+    val maxLen = ye.alkamel.cardsender.CardMessageTemplates.MAX_LENGTH
     val sim1Valid = sim1Template.length <= maxLen
     val sim2Valid = sim2Template.length <= maxLen
 
