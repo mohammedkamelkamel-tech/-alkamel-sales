@@ -60,8 +60,10 @@ object CardQueueProcessor {
                 }
                 remainingLoanAfter = if (reconciled.alreadyApplied) remainingLoanAfter else reconciled.remainingAmount
                 if (deliveryAmount > 0 && deductedLoanAmount > 0) {
-                    suffix = LoanManager.buildRepaymentCardSuffix(deductedLoanAmount)
+                    suffix = LoanManager.buildRepaymentCardSuffix(deductedLoanAmount, pending.creditSavedAfter)
                 }
+            } else if (creditSettledAlready && pending.creditSavedAfter > 0 && deliveryAmount > 0) {
+                suffix = SubscriberCreditManager.buildCreditCardSuffix(pending.creditSavedAfter)
             } else if (!creditSettledAlready) {
                 val activeLoan = LoanManager.active(context, pending.phone)
                 if (activeLoan != null) {
@@ -227,9 +229,10 @@ object CardQueueProcessor {
                         }
                         deliveryAmount = bestCardAmount
                         creditSettledAlready = true
-                        if (!repaymentApplied) {
-                            // Clean card SMS only when fulfilling accumulated credit balance.
-                            suffix = ""
+                        suffix = if (repaymentApplied) {
+                            LoanManager.buildRepaymentCardSuffix(deductedLoanAmount, leftoverCredit)
+                        } else {
+                            SubscriberCreditManager.buildCreditCardSuffix(leftoverCredit)
                         }
                     }
                 }

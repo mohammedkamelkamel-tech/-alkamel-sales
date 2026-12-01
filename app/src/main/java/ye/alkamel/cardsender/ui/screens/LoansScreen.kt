@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,6 +72,7 @@ fun LoansScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var pendingPayLoan by remember { mutableStateOf<LoanRecord?>(null) }
     var pendingClearCredit by remember { mutableStateOf<SubscriberCreditRecord?>(null) }
+    var pendingDispenseCredit by remember { mutableStateOf<SubscriberCreditRecord?>(null) }
     var showClearClosedConfirm by remember { mutableStateOf(false) }
 
     val serviceEnabled = remember(refreshKey) { LoanManager.isServiceEnabled(context) }
@@ -359,7 +362,7 @@ fun LoansScreen(
                                             )
                                         }
                                         Text(
-                                            text = "يُضاف تلقائياً لأي تحويل لاحق حتى تكتمل فئة كرت متوفرة • ${ArabicTextFormat.ltr(credit.updatedTime)}",
+                                            text = "يُضاف تلقائياً لأي تحويل لاحق حتى تكتمل فئة كرت مطابقة تماماً • ${ArabicTextFormat.ltr(credit.updatedTime)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = ext.textMuted
                                         )
@@ -370,7 +373,23 @@ fun LoansScreen(
                                         showDot = false
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                                val eligibleCategories = SubscriberCreditManager.availableCategoriesWithinBalance(
+                                    context = context,
+                                    balance = credit.balance,
+                                    sim = credit.sim
+                                )
+                                if (eligibleCategories.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                                    AlKamelPrimaryButton(
+                                        text = "صرف كرت من الرصيد",
+                                        icon = AlKamelIcons.Sales,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("credit_dispense_btn_${credit.phone}"),
+                                        onClick = { pendingDispenseCredit = credit }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
                                 AlKamelDangerButton(
                                     text = "تصفية الرصيد يدوياً",
                                     icon = AlKamelIcons.Success,
@@ -516,6 +535,66 @@ fun LoansScreen(
                 Toast.makeText(context, if (ok) "تم تسجيل سداد السلفة بنجاح" else "تعذر تحديث حالة السلفة", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { pendingPayLoan = null }
+        )
+    }
+
+    pendingDispenseCredit?.let { credit ->
+        val categories = SubscriberCreditManager.availableCategoriesWithinBalance(
+            context = context,
+            balance = credit.balance,
+            sim = credit.sim
+        )
+        AlertDialog(
+            onDismissRequest = { pendingDispenseCredit = null },
+            title = { Text("صرف كرت من الرصيد الدائن", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "الرقم: ${ArabicTextFormat.ltr(credit.phone)} • الرصيد الحالي: ${ArabicTextFormat.riyal(credit.balance)} (${ArabicTextFormat.simLabel(credit.sim)})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (categories.isEmpty()) {
+                        Text(
+                            text = "لا توجد فئات كروت متوفرة في المخزون ضمن الرصيد الحالي.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        categories.forEach { cat ->
+                            val remaining = (credit.balance - cat).coerceAtLeast(0)
+                            val label = if (remaining > 0) {
+                                "صرف فئة ${ArabicTextFormat.riyal(cat)} • المتبقي: ${ArabicTextFormat.riyal(remaining)}"
+                            } else {
+                                "صرف فئة ${ArabicTextFormat.riyal(cat)} • تصفير الرصيد"
+                            }
+                            AlKamelPrimaryButton(
+                                text = label,
+                                icon = AlKamelIcons.Sales,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("credit_dispense_cat_${credit.phone}_$cat"),
+                                onClick = {
+                                    val outcome = ye.alkamel.cardsender.ui.components.QuickCardDispatcher.enqueueCardFromSavedCredit(
+                                        context = context,
+                                        rawPhone = credit.phone,
+                                        cardAmount = cat,
+                                        sim = credit.sim
+                                    )
+                                    pendingDispenseCredit = null
+                                    refreshKey++
+                                    onDataChanged()
+                                    Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingDispenseCredit = null }) {
+                    Text("إغلاق")
+                }
+            }
         )
     }
 

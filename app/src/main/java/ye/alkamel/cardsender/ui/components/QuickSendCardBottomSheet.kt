@@ -289,6 +289,101 @@ object QuickCardDispatcher {
         return DispatchOutcome(success = true, message = feedback)
     }
 
+    /**
+     * Dispenses an in-stock card of [cardAmount] directly from [rawPhone]'s saved credit balance
+     * (e.g., 200-riyal card from 230-riyal credit -> remaining saved credit accurately becomes 30 riyal).
+     */
+    fun enqueueCardFromSavedCredit(
+        context: Context,
+        rawPhone: String,
+        cardAmount: Int,
+        sim: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+        autoProcess: Boolean = true
+    ): DispatchOutcome {
+        val phone = normalizePhone(rawPhone)
+        if (phone.length < 7) {
+            return DispatchOutcome(false, "أدخل رقم جوال صحيحاً (7 أرقام على الأقل)")
+        }
+        if (cardAmount <= 0) {
+            return DispatchOutcome(false, "اختر فئة كرت صحيحة للصرف من الرصيد الدائن")
+        }
+        val safeSim = SimRouting.normalizeSim(sim)
+        val priorCredit = ye.alkamel.cardsender.SubscriberCreditManager.balance(context, phone)
+        if (priorCredit < cardAmount) {
+            return DispatchOutcome(
+                false,
+                "الرصيد الدائن المتاح (${ArabicTextFormat.riyal(priorCredit)}) أقل من فئة الكرت المطلوبة (${ArabicTextFormat.riyal(cardAmount)})"
+            )
+        }
+        if (CardStore.count(context, cardAmount, safeSim) <= 0) {
+            return DispatchOutcome(
+                false,
+                "لا توجد كروت متاحة لفئة ${ArabicTextFormat.riyal(cardAmount)} على ${ArabicTextFormat.simLabel(safeSim)}"
+            )
+        }
+        val simResolution = SimRouting.resolveSubscriptionForSim(context, safeSim)
+        if (!simResolution.isValid) {
+            return DispatchOutcome(
+                false,
+                simResolution.errorMessage ?: "تعذر تحديد ${ArabicTextFormat.simLabel(safeSim)} بدقة"
+            )
+        }
+        val bucket = nowMillis / 10_000L
+        val fingerprint = "credit_spend_${safeSim}_${cardAmount}_${phone}_$bucket"
+        if (SmsDedup.wasProcessed(context, fingerprint)) {
+            return DispatchOutcome(
+                success = false,
+                message = "تم تنفيذ هذا الصرف مسبقاً؛ مُنع التكرار تلقائياً",
+                duplicateBlocked = true
+            )
+        }
+        val remainingAfter = (priorCredit - cardAmount).coerceAtLeast(0)
+        val settleNote = if (remainingAfter > 0) {
+            "صرف كرت $cardAmount ريال من الرصيد الدائن ($priorCredit ريال) • الرصيد الدائن المتبقي: $remainingAfter ريال"
+        } else {
+            "صرف كرت $cardAmount ريال من الرصيد الدائن ($priorCredit ريال) • الرصيد الدائن: 0 ريال"
+        }
+        val settled = ye.alkamel.cardsender.SubscriberCreditManager.settleCombinedForReference(
+            context = context,
+            phone = phone,
+            refId = fingerprint,
+            transferAfterLoan = 0,
+            deliveredCardAmount = cardAmount,
+            sim = safeSim,
+            note = settleNote
+        )
+        if (!settled.applied) {
+            return DispatchOutcome(false, "تعذر خصم قيمة الكرت من الرصيد الدائن")
+        }
+        val queued = PendingQueue.enqueueFromSavedCredit(
+            context = context,
+            fingerprint = fingerprint,
+            cardAmount = cardAmount,
+            phone = phone,
+            sim = safeSim,
+            subscriptionId = simResolution.subscriptionId,
+            creditUsed = priorCredit,
+            creditSavedAfter = settled.newBalance
+        )
+        if (!queued) {
+            return DispatchOutcome(
+                success = false,
+                message = "هذه العملية موجودة بالفعل في طابور الإرسال؛ مُنع التكرار",
+                duplicateBlocked = true
+            )
+        }
+        if (autoProcess) {
+            CardQueueProcessor.process(context)
+        }
+        val message = if (settled.newBalance > 0) {
+            "تمت جدولة صرف كرت ${ArabicTextFormat.riyal(cardAmount)} من الرصيد الدائن • الرصيد الدائن المتبقي: ${ArabicTextFormat.riyal(settled.newBalance)}"
+        } else {
+            "تمت جدولة صرف كرت ${ArabicTextFormat.riyal(cardAmount)} من الرصيد الدائن وتصفير الرصيد بنجاح"
+        }
+        return DispatchOutcome(success = true, message = message)
+    }
+
     fun dispatchSafeLoan(
         context: Context,
         rawPhone: String,

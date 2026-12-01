@@ -73,9 +73,14 @@ object LoanManager {
     }
 
     /** Suffix appended to a surplus card SMS when the transfer fully settled an active loan. */
-    fun buildRepaymentCardSuffix(deductedAmount: Int): String {
+    fun buildRepaymentCardSuffix(deductedAmount: Int, remainingCredit: Int = 0): String {
         val safeDeducted = deductedAmount.coerceAtLeast(0)
-        return "\nتم خصم $safeDeducted ريال وتم سداد كامل السلفة التي عليك (المتبقي: 0 ريال). شكراً لاستخدامك شبكة الكامل."
+        val safeCredit = remainingCredit.coerceAtLeast(0)
+        return if (safeCredit > 0) {
+            "\nتم خصم $safeDeducted ريال وتم سداد كامل السلفة، وتبقى لك رصيد دائن: $safeCredit ريال. شكراً لاستخدامك شبكة الكامل."
+        } else {
+            "\nتم خصم $safeDeducted ريال وتم سداد كامل السلفة التي عليك (المتبقي: 0 ريال). شكراً لاستخدامك شبكة الكامل."
+        }
     }
 
     private fun file(context: Context) = File(context.filesDir, StorageConstants.LOANS_LEDGER_FILE)

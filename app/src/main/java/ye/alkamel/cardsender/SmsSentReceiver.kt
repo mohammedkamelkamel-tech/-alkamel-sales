@@ -90,13 +90,19 @@ class SmsSentReceiver : BroadcastReceiver() {
                             val deducted = (pending.originalAmount + pending.creditUsed - pending.amount - pending.creditSavedAfter).coerceAtLeast(0)
                             if (deducted > 0) append("سداد السلفة ($deducted ريال) • ")
                         }
-                        if (pending.creditUsed > 0) {
-                            append("تجميع رصيد دائن (${pending.creditUsed} ريال) + تحويل (${pending.originalAmount} ريال) -> صرف كرت ${pending.amount} ريال")
-                        } else {
-                            append("صرف كرت ${pending.amount} ريال")
+                        when {
+                            pending.originalAmount == 0 && pending.creditUsed > 0 -> {
+                                append("صرف كرت ${pending.amount} ريال من الرصيد الدائن (${pending.creditUsed} ريال)")
+                            }
+                            pending.creditUsed > 0 -> {
+                                append("تجميع رصيد دائن (${pending.creditUsed} ريال) + تحويل (${pending.originalAmount} ريال) -> صرف كرت ${pending.amount} ريال")
+                            }
+                            else -> {
+                                append("صرف كرت ${pending.amount} ريال")
+                            }
                         }
                         if (pending.creditSavedAfter > 0) {
-                            append(" • فائض محفوظ: ${pending.creditSavedAfter} ريال")
+                            append(" • الرصيد الدائن المتبقي: ${pending.creditSavedAfter} ريال")
                         } else if (pending.creditUsed > 0) {
                             append(" • الرصيد الدائن: 0 ريال")
                         }

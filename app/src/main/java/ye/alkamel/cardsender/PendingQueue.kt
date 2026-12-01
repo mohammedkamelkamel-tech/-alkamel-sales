@@ -20,6 +20,40 @@ object PendingQueue {
         val time=SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())
         append(context,PendingSale(id,time,fingerprint,amount,phone.filterNot{it=='|'},sim,subscriptionId)); true
     }
+    /** Enqueues a card delivery funded directly from a subscriber's saved credit balance. */
+    fun enqueueFromSavedCredit(
+        context:Context,
+        fingerprint:String,
+        cardAmount:Int,
+        phone:String,
+        sim:Int,
+        subscriptionId:Int,
+        creditUsed:Int,
+        creditSavedAfter:Int
+    ):Boolean=lock.withLock{
+        if(cardAmount<=0 || creditUsed<cardAmount || creditSavedAfter<0) return false
+        val rows=read(context); if(rows.any{it.fingerprint==fingerprint}) return false
+        val id=System.currentTimeMillis().toString()+"-"+System.nanoTime().toString().takeLast(6)
+        val time=SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())
+        append(
+            context,
+            PendingSale(
+                id = id,
+                time = time,
+                fingerprint = fingerprint,
+                amount = cardAmount,
+                phone = phone.filterNot{it=='|'},
+                sim = sim,
+                subscriptionId = subscriptionId,
+                allowed = true,
+                originalAmount = 0,
+                creditUsed = creditUsed,
+                creditSavedAfter = creditSavedAfter,
+                creditSettled = true
+            )
+        )
+        true
+    }
     fun peek(context:Context):PendingSale?=lock.withLock{read(context).firstOrNull()}
     fun remove(context:Context,id:String)=lock.withLock{write(context,read(context).filterNot{it.id==id})}
     fun allow(context:Context,id:String)=lock.withLock{write(context,read(context).map{if(it.id==id)it.copy(allowed=true)else it})}

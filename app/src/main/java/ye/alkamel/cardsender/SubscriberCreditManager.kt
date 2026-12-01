@@ -70,22 +70,47 @@ object SubscriberCreditManager {
     }
 
     /**
-     * Selects the best deliverable card denomination in stock on [sim] for [availableAmount]:
-     * 1. Exact match if [availableAmount] is configured on [sim] and has stock > 0.
-     * 2. Otherwise the largest configured category <= [availableAmount] with stock > 0.
-     * Returns null if no configured in-stock category fits within [availableAmount].
+     * Automatic card delivery from accumulated credit/surplus requires an EXACT match:
+     * returns [availableAmount] ONLY if [availableAmount] is a configured card category on [sim]
+     * with stock > 0. Never auto-dispenses a smaller denomination when no exact category exists
+     * (e.g., 230 riyal remains saved as credit if no 230-riyal card category exists).
      */
     fun findBestDeliverableCategory(context: Context, availableAmount: Int, sim: Int): Int? {
         if (availableAmount <= 0) return null
         val safeSim = SimRouting.normalizeSim(sim)
         val categories = CardStore.categories(context, safeSim)
         if (categories.isEmpty()) return null
-        if (categories.contains(availableAmount) && CardStore.count(context, availableAmount, safeSim) > 0) {
-            return availableAmount
+        return if (categories.contains(availableAmount) && CardStore.count(context, availableAmount, safeSim) > 0) {
+            availableAmount
+        } else {
+            null
         }
-        return categories
-            .filter { it in 1..availableAmount && CardStore.count(context, it, safeSim) > 0 }
-            .maxOrNull()
+    }
+
+    /**
+     * Lists configured in-stock categories on [sim] that can be manually dispensed from [balance]
+     * (sorted ascending), e.g., dispensing a 200-riyal card from a 230-riyal credit balance.
+     */
+    fun availableCategoriesWithinBalance(context: Context, balance: Int, sim: Int): List<Int> {
+        if (balance <= 0) return emptyList()
+        val safeSim = SimRouting.normalizeSim(sim)
+        return CardStore.categories(context, safeSim)
+            .filter { it in 1..balance && CardStore.count(context, it, safeSim) > 0 }
+            .sorted()
+    }
+
+    /**
+     * Explanatory SMS suffix when a card is dispensed from saved credit and a positive credit
+     * balance still remains (e.g., 200 card from 230 credit -> remaining 30 riyal).
+     * Never prints "المتبقي: 0 ريال" while remainingCredit > 0.
+     */
+    fun buildCreditCardSuffix(remainingCredit: Int): String {
+        val safeCredit = remainingCredit.coerceAtLeast(0)
+        return if (safeCredit > 0) {
+            "\nالرصيد الدائن المتبقي لك: $safeCredit ريال. شكراً لاستخدامك شبكة الكامل."
+        } else {
+            ""
+        }
     }
 
     /**

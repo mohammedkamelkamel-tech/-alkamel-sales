@@ -196,60 +196,130 @@ class SubscriberCreditSurplusRobolectricTest {
     }
 
     @Test
-    fun `multi-step credit accumulation saves sub-threshold transfer silently and retains leftover surplus after card delivery`() {
-        val phone = "772072056"
-        SubscriberCreditManager.addCreditForReference(
-            context = context,
-            phone = phone,
-            refId = "step_0_50",
-            surplusAmount = 50,
-            sim = SimRouting.SIM1
-        )
-        CardStore.addCategory(context, 100, SimRouting.SIM1)
-        CardStore.addCards(context, 100, "100776655", SimRouting.SIM1)
-        clearSentSmsHistory(11)
-
-        // Step A: Transfer 20 -> 50 + 20 = 70 (< 100): stays saved, NO pending, NO SMS
-        assertTrue(PendingQueue.enqueue(context, "fp_add_20", 20, phone, SimRouting.SIM1, 11))
-        CardQueueProcessor.processNow(context)
-
-        assertEquals(70, SubscriberCreditManager.balance(context, phone))
-        assertTrue(PendingQueue.pending(context).isEmpty())
-        assertNull(lastSentSmsTextForSub(11))
-
-        // Idempotent replay with same refId must NOT double-add
-        val replay = SubscriberCreditManager.addCreditForReference(
-            context = context,
-            phone = phone,
-            refId = "step_0_50",
-            surplusAmount = 50,
-            sim = SimRouting.SIM1
-        )
-        assertTrue(replay.alreadyApplied)
-        assertEquals(70, SubscriberCreditManager.balance(context, phone))
-
-        // Step B: Transfer 50 -> 70 + 50 = 120 -> delivers 100-riyal card AND saves remaining 20 riyal!
-        assertTrue(PendingQueue.enqueue(context, "fp_add_50_to_120", 50, phone, SimRouting.SIM1, 11))
-        CardQueueProcessor.processNow(context)
-
-        val sentText = lastSentSmsTextForSub(11)
-        assertNotNull("Expected 100-riyal card SMS when pool reached 120", sentText)
-        assertTrue(sentText!!.contains("100776655"))
-        assertEquals(20, SubscriberCreditManager.balance(context, phone))
-    }
-
-    @Test
-    fun `WalletTransferEngine settles 100 loan saves 50 credit silently then delivers 100 card on next 50 transfer`() {
+    fun `loan 100 plus transfer 330 saves 230 credit without auto-sending smaller 200 card then dispensing 200 leaves exact 30 credit and never shows 0 riyal`() {
         val phone = "772072056"
         val loanId = LoanManager.createManualPending(context, phone, SimRouting.SIM1, 100)!!
         LoanManager.finishRequest(context, loanId, true)
 
+        // Stock has 100 and 200 categories, but NO 230 category
         CardStore.addCategory(context, 100, SimRouting.SIM1)
-        CardStore.addCards(context, 100, "100332211", SimRouting.SIM1)
+        CardStore.addCards(context, 100, "100111222", SimRouting.SIM1)
+        CardStore.addCategory(context, 200, SimRouting.SIM1)
+        CardStore.addCards(context, 200, "200887766", SimRouting.SIM1)
+        clearSentSmsHistory(11)
+        clearSentSmsHistory(22)
 
-        val sample = "تم استلام حوالة بمبلغ 150 ريال من خالد محمد رصيدك الحالي 5000 ريال"
-        val incoming150 = "تم استلام حوالة بمبلغ 150 ريال من خالد محمد رصيدك الحالي 5150 ريال"
-        val incoming50 = "تم استلام حوالة بمبلغ 50 ريال من خالد محمد رصيدك الحالي 5200 ريال"
+        // Step A: Transfer 330 -> deducts 100 loan, leaves 230. Because no 230 category exists,
+        // MUST NOT auto-send a 200-riyal card; saves full 230 credit silently!
+        assertTrue(PendingQueue.enqueue(context, "fp_loan100_xfer330", 330, phone, SimRouting.SIM1, 11))
+        CardQueueProcessor.processNow(context)
+
+        assertNull("Loan must be PAID", LoanManager.active(context, phone))
+        assertEquals(230, SubscriberCreditManager.balance(context, phone))
+        assertTrue("Queue must be empty (not pending)", PendingQueue.pending(context).isEmpty())
+        assertNull("Must NOT auto-send any card when no exact 230 category exists", lastSentSmsTextForSub(11))
+        assertNull(lastSentSmsTextForSub(22))
+        assertEquals("200-riyal stock must remain untouched", 1, CardStore.count(context, 200, SimRouting.SIM1))
+
+        // Idempotent replay check on SubscriberCreditManager
+        val replay = SubscriberCreditManager.addCreditForReference(
+            context = context,
+            phone = phone,
+            refId = "idemp_ref_1",
+            surplusAmount = 10,
+            sim = SimRouting.SIM1
+        )
+        assertTrue(replay.applied && !replay.alreadyApplied)
+        assertEquals(240, replay.newBalance)
+        val replayAgain = SubscriberCreditManager.addCreditForReference(
+            context = context,
+            phone = phone,
+            refId = "idemp_ref_1",
+            surplusAmount = 10,
+            sim = SimRouting.SIM1
+        )
+        assertTrue(replayAgain.alreadyApplied)
+        assertEquals(240, replayAgain.newBalance)
+
+        // Reset back to exact 230 credit to test dispensing 200 -> remaining 30 cleanly
+        File(context.filesDir, StorageConstants.CREDITS_LEDGER_FILE).delete()
+        SubscriberCreditManager.addCreditForReference(
+            context = context,
+            phone = phone,
+            refId = "exact_230_seed",
+            surplusAmount = 230,
+            sim = SimRouting.SIM1,
+            note = "سداد سلفة 100 ريال وحفظ فائض 230 ريال"
+        )
+
+        // Step B: Dispense a 200-riyal card from 230-riyal credit -> remaining MUST be 30 (NOT 0!)
+        val dispenseOutcome = ye.alkamel.cardsender.ui.components.QuickCardDispatcher.enqueueCardFromSavedCredit(
+            context = context,
+            rawPhone = phone,
+            cardAmount = 200,
+            sim = SimRouting.SIM1,
+            nowMillis = 1_760_100_000_000L,
+            autoProcess = false
+        )
+        val zeroRiyalRegex = Regex("""(?<!\d)0\s*ريال""")
+        assertTrue(dispenseOutcome.success)
+        assertTrue("Feedback must mention remaining 30: ${dispenseOutcome.message}", dispenseOutcome.message.contains("30"))
+        assertTrue("Feedback must NOT say 0 riyal: ${dispenseOutcome.message}", !zeroRiyalRegex.containsMatchIn(dispenseOutcome.message))
+        assertEquals("Remaining saved credit MUST be 30 riyal", 30, SubscriberCreditManager.balance(context, phone))
+
+        val queueId = PendingQueue.pending(context).single().id
+        CardQueueProcessor.processNow(context)
+
+        // Verify SMS includes card 200887766 + remaining 30 riyal and NEVER mentions standalone "0 ريال"
+        val sentText = lastSentSmsTextForSub(11)
+        assertNotNull("Expected 200-riyal card SMS on SIM 1", sentText)
+        assertTrue("Expected card code 200887766 in SMS: $sentText", sentText!!.contains("200887766"))
+        assertTrue("Expected remaining 30 riyal in SMS: $sentText", sentText.contains("30 ريال"))
+        assertTrue("Must NEVER say 0 riyal while 30 riyal remains: $sentText", !zeroRiyalRegex.containsMatchIn(sentText))
+
+        // Confirm delivery via SmsSentReceiver -> OperationLog must reflect 30 riyal remaining (NOT 0!)
+        SmsSentReceiver().handleSentCallback(context, queueId, 0, 1, Activity.RESULT_OK)
+        val completedOp = OperationLog.recent(context).firstOrNull { it.queueId == queueId }
+        assertNotNull(completedOp)
+        assertEquals("SUCCESS", completedOp!!.status)
+        assertTrue("Log must reflect remaining 30 riyal: ${completedOp.error}", completedOp.error.contains("30 ريال"))
+        assertTrue("Log must NOT say 0 riyal while 30 riyal remains: ${completedOp.error}", !zeroRiyalRegex.containsMatchIn(completedOp.error))
+
+        // Notification center reflects updated 30-riyal credit balance
+        val notifs = AppNotificationCenter.loadAll(context)
+        assertTrue(notifs.any { it.id == "credit_${phone}_bal30" && it.title.contains("30") })
+
+        // Verify LoanManager.buildRepaymentCardSuffix with positive remaining credit NEVER prints standalone "0 ريال"
+        val loanSuffixWithCredit = LoanManager.buildRepaymentCardSuffix(100, remainingCredit = 30)
+        assertTrue(loanSuffixWithCredit.contains("30 ريال"))
+        assertTrue(!zeroRiyalRegex.containsMatchIn(loanSuffixWithCredit))
+
+        // Step C: Subsequent 70-riyal transfer combines with 30 remaining -> 100 exact match -> auto-delivers 100 card!
+        clearSentSmsHistory(11)
+        assertTrue(PendingQueue.enqueue(context, "fp_topup_70_to_100", 70, phone, SimRouting.SIM1, 11))
+        CardQueueProcessor.processNow(context)
+
+        val finalSms = lastSentSmsTextForSub(11)
+        assertNotNull("Expected exact-match 100 card SMS after 30 + 70 = 100", finalSms)
+        assertTrue(finalSms!!.contains("100111222"))
+        assertEquals(0, SubscriberCreditManager.balance(context, phone))
+    }
+
+    @Test
+    fun `WalletTransferEngine settles 100 loan saves 230 credit silently without auto-sending 200 card then delivers exact 250 card on next 20 transfer`() {
+        val phone = "772072056"
+        val loanId = LoanManager.createManualPending(context, phone, SimRouting.SIM1, 100)!!
+        LoanManager.finishRequest(context, loanId, true)
+
+        // Stock has 200 and 250 categories, but NO 230 category
+        CardStore.addCategory(context, 200, SimRouting.SIM1)
+        CardStore.addCards(context, 200, "200332211", SimRouting.SIM1)
+        CardStore.addCategory(context, 250, SimRouting.SIM1)
+        CardStore.addCards(context, 250, "250998877", SimRouting.SIM1)
+
+        val sample = "تم استلام حوالة بمبلغ 330 ريال من خالد محمد رصيدك الحالي 5000 ريال"
+        val incoming330 = "تم استلام حوالة بمبلغ 330 ريال من خالد محمد رصيدك الحالي 5330 ريال"
+        val incoming20 = "تم استلام حوالة بمبلغ 20 ريال من خالد محمد رصيدك الحالي 5350 ريال"
 
         AutoWalletDb(context).use { db ->
             val walletId = db.insertWallet(
@@ -280,20 +350,20 @@ class SubscriberCreditSurplusRobolectricTest {
             }
         }
 
-        // 1. Incoming 150-riyal wallet transfer -> pays 100 loan, saves 50 credit, sends 0 SMS, records SUCCESS
+        // 1. Incoming 330-riyal wallet transfer -> pays 100 loan, saves 230 credit, sends 0 SMS (does NOT auto-send 200!)
         val handled1 = WalletTransferEngine.handleIncomingSms(
             context = context,
             originating = "KURAIMI",
             displayOriginating = "KURAIMI",
-            rawBody = incoming150,
+            rawBody = incoming330,
             smsTimestamp = 1_760_001_000_000L,
             sim = SimRouting.SIM1,
             subscriptionId = 11
         )
         assertTrue(handled1)
         assertNull("Loan must be PAID", LoanManager.active(context, phone))
-        assertEquals(50, SubscriberCreditManager.balance(context, phone))
-        assertEquals("Must send ZERO SMS when saving post-loan surplus", 0, dispatchedMessages.size)
+        assertEquals(230, SubscriberCreditManager.balance(context, phone))
+        assertEquals("Must send ZERO SMS when no exact 230 category exists", 0, dispatchedMessages.size)
 
         AutoWalletDb(context).use { db ->
             val ops = db.getOperations(limit = 10)
@@ -301,34 +371,36 @@ class SubscriberCreditSurplusRobolectricTest {
             assertEquals(WalletOperationStatus.SUCCESS, ops[0].status)
         }
 
-        // 2. Subsequent incoming 50-riyal wallet transfer -> combines 50 + 50 = 100 -> delivers 100 card!
+        // 2. Subsequent incoming 20-riyal wallet transfer -> combines 230 + 20 = 250 (exact match!) -> delivers 250 card!
         val handled2 = WalletTransferEngine.handleIncomingSms(
             context = context,
             originating = "KURAIMI",
             displayOriginating = "KURAIMI",
-            rawBody = incoming50,
+            rawBody = incoming20,
             smsTimestamp = 1_760_002_000_000L,
             sim = SimRouting.SIM1,
             subscriptionId = 11
         )
         assertTrue(handled2)
-        assertEquals("Credit balance must be 0 after delivering combined 100 card", 0, SubscriberCreditManager.balance(context, phone))
-        assertEquals("Expected exactly 1 card SMS dispatched on completion", 1, dispatchedMessages.size)
+        assertEquals("Credit balance must be 0 after delivering exact-match 250 card", 0, SubscriberCreditManager.balance(context, phone))
+        assertEquals("Expected exactly 1 card SMS dispatched on exact completion", 1, dispatchedMessages.size)
         assertEquals(phone, dispatchedMessages[0].first)
         assertEquals(11, dispatchedMessages[0].third)
-        assertTrue("Expected card code in dispatched SMS: ${dispatchedMessages[0].second}", dispatchedMessages[0].second.contains("100332211"))
+        assertTrue("Expected card code in dispatched SMS: ${dispatchedMessages[0].second}", dispatchedMessages[0].second.contains("250998877"))
     }
 
     @Test
-    fun `LoansScreen renders Saved Credits tab with subscriber saved credit balance`() {
+    fun `LoansScreen renders Saved Credits tab with subscriber saved credit balance and dispense button`() {
         val phone = "772072056"
+        CardStore.addCategory(context, 200, SimRouting.SIM1)
+        CardStore.addCards(context, 200, "200445566", SimRouting.SIM1)
         SubscriberCreditManager.addCreditForReference(
             context = context,
             phone = phone,
-            refId = "ui_credit_50",
-            surplusAmount = 50,
+            refId = "ui_credit_230",
+            surplusAmount = 230,
             sim = SimRouting.SIM1,
-            note = "سداد السلفة وحفظ فائض 50 ريال"
+            note = "سداد السلفة وحفظ فائض 230 ريال"
         )
 
         composeRule.setContent {
@@ -344,7 +416,8 @@ class SubscriberCreditSurplusRobolectricTest {
         composeRule.onNode(hasTestTag("credit_balance_item_$phone")).assertExists()
         composeRule.onNode(
             hasTestTag("credit_balance_badge_$phone") and
-                hasAnyDescendant(hasText("رصيد دائن ${ArabicTextFormat.riyal(50)}"))
+                hasAnyDescendant(hasText("رصيد دائن ${ArabicTextFormat.riyal(230)}"))
         ).assertExists()
+        composeRule.onNode(hasTestTag("credit_dispense_btn_$phone")).assertExists()
     }
 }

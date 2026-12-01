@@ -419,8 +419,10 @@ object WalletTransferEngine {
                                     }
                                     val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, cardNumber, "wallet:$operationUid", cardSim)
                                     OperationLog.finish(app, opLogId, true, logNote)
-                                    LoanManager.buildRepaymentCardSuffix(outcome.deductedAmount)
-                                } else ""
+                                    LoanManager.buildRepaymentCardSuffix(outcome.deductedAmount, leftoverCredit)
+                                } else {
+                                    SubscriberCreditManager.buildCreditCardSuffix(leftoverCredit)
+                                }
 
                                 if (inCreditFlow && (priorCredit > 0 || leftoverCredit > 0)) {
                                     val creditNote = buildString {
@@ -572,10 +574,10 @@ object WalletTransferEngine {
     }
 
     /**
-     * Resolves the best deliverable card category and candidate cards for a subscriber's
-     * available credit/surplus pool (`<= availableAmount`).
-     * Prefers an exact match first; otherwise selects the largest configured category `<= availableAmount`
-     * that currently has at least one unlocked, unsold card in stock.
+     * Resolves an EXACT in-stock card category and candidate cards matching [availableAmount].
+     * Never auto-dispenses a smaller denomination when no exact category matches [availableAmount]
+     * (e.g., 230 riyal after settling a 100-riyal loan from a 330-riyal transfer stays saved as
+     * 230-riyal subscriber credit rather than auto-sending a 200-riyal card).
      */
     private fun findBestWalletCandidatesForPool(
         context: Context,
@@ -585,21 +587,7 @@ object WalletTransferEngine {
     ): Pair<Int, List<Pair<String, Int>>>? {
         if (availableAmount <= 0) return null
         val exact = listAvailableCandidateCards(context, db, availableAmount, preferredSim)
-        if (exact.isNotEmpty()) return availableAmount to exact
-
-        val otherSim = if (preferredSim == SimRouting.SIM2) SimRouting.SIM1 else SimRouting.SIM2
-        val orderedCategories = (CardStore.categories(context, preferredSim) + CardStore.categories(context, otherSim))
-            .filter { it in 1..availableAmount }
-            .distinct()
-            .sortedDescending()
-
-        for (category in orderedCategories) {
-            val candidates = listAvailableCandidateCards(context, db, category, preferredSim)
-            if (candidates.isNotEmpty()) {
-                return category to candidates
-            }
-        }
-        return null
+        return if (exact.isNotEmpty()) availableAmount to exact else null
     }
 
     /**
