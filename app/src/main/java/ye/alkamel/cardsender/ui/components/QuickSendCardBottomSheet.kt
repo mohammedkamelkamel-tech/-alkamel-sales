@@ -192,9 +192,22 @@ object QuickCardDispatcher {
         }
         val safeSim = SimRouting.normalizeSim(sim)
         val activeLoan = LoanManager.active(context, phone)
+        val priorCredit = ye.alkamel.cardsender.SubscriberCreditManager.balance(context, phone)
         val loanRemaining = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: 0
-        val neededCardAmount = if (activeLoan != null) (amount - loanRemaining).coerceAtLeast(0) else amount
-        if (neededCardAmount > 0) {
+        val transferAfterLoan = if (activeLoan != null) (amount - loanRemaining).coerceAtLeast(0) else amount
+        val availablePool = priorCredit + transferAfterLoan
+        val inCreditFlow = (activeLoan != null && loanRemaining < amount) || priorCredit > 0
+        val bestCardFromPool = if (inCreditFlow && availablePool > 0) {
+            ye.alkamel.cardsender.SubscriberCreditManager.findBestDeliverableCategory(context, availablePool, safeSim)
+        } else {
+            null
+        }
+        val neededCardAmount = when {
+            activeLoan == null && priorCredit == 0 -> amount
+            inCreditFlow -> bestCardFromPool ?: 0
+            else -> 0
+        }
+        if (activeLoan == null && priorCredit == 0 && neededCardAmount > 0) {
             val available = CardStore.count(context, neededCardAmount, safeSim)
             if (available <= 0) {
                 return DispatchOutcome(
@@ -237,18 +250,41 @@ object QuickCardDispatcher {
         if (autoProcess) {
             CardQueueProcessor.process(context)
         }
-        val feedback = if (activeLoan != null && loanRemaining > 0) {
-            val deducted = minOf(amount, loanRemaining)
-            val remainingAfter = (loanRemaining - deducted).coerceAtLeast(0)
-            if (remainingAfter > 0) {
-                "تمت جدولة خصم ${ArabicTextFormat.riyal(deducted)} من سلفة $phone وإرسال إشعار المتبقي (${ArabicTextFormat.riyal(remainingAfter)}) عبر ${ArabicTextFormat.simLabel(safeSim)}"
-            } else if (neededCardAmount > 0) {
-                "تمت جدولة سداد كامل السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال كرت الفائض ${ArabicTextFormat.riyal(neededCardAmount)} عبر ${ArabicTextFormat.simLabel(safeSim)}"
-            } else {
-                "تمت جدولة سداد كامل السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال إشعار السداد عبر ${ArabicTextFormat.simLabel(safeSim)}"
+        val feedback = when {
+            activeLoan != null && loanRemaining > 0 -> {
+                val deducted = minOf(amount, loanRemaining)
+                val remainingAfter = (loanRemaining - deducted).coerceAtLeast(0)
+                when {
+                    remainingAfter > 0 ->
+                        "تمت جدولة خصم ${ArabicTextFormat.riyal(deducted)} من سلفة $phone وإرسال إشعار المتبقي (${ArabicTextFormat.riyal(remainingAfter)}) عبر ${ArabicTextFormat.simLabel(safeSim)}"
+                    bestCardFromPool != null -> {
+                        val leftover = (availablePool - bestCardFromPool).coerceAtLeast(0)
+                        if (leftover > 0) {
+                            "تمت جدولة سداد السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال كرت ${ArabicTextFormat.riyal(bestCardFromPool)} وحفظ فائض ${ArabicTextFormat.riyal(leftover)} كرصيد دائن"
+                        } else {
+                            "تمت جدولة سداد كامل السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال كرت الفائض ${ArabicTextFormat.riyal(bestCardFromPool)} عبر ${ArabicTextFormat.simLabel(safeSim)}"
+                        }
+                    }
+                    transferAfterLoan > 0 ->
+                        "تم سداد السلفة (${ArabicTextFormat.riyal(deducted)}) وحفظ الفائض (${ArabicTextFormat.riyal(transferAfterLoan)}) كرصيد دائن للمشترك بدون تعليق أو رسالة SMS"
+                    else ->
+                        "تمت جدولة سداد كامل السلفة (${ArabicTextFormat.riyal(deducted)}) وإرسال إشعار السداد عبر ${ArabicTextFormat.simLabel(safeSim)}"
+                }
             }
-        } else {
-            "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone بأمان"
+            priorCredit > 0 -> {
+                if (bestCardFromPool != null) {
+                    val leftover = (availablePool - bestCardFromPool).coerceAtLeast(0)
+                    if (leftover > 0) {
+                        "تم تجميع الرصيد الدائن (${ArabicTextFormat.riyal(priorCredit)}) مع المبلغ الجديد وإرسال كرت ${ArabicTextFormat.riyal(bestCardFromPool)} وحفظ فائض ${ArabicTextFormat.riyal(leftover)}"
+                    } else {
+                        "تم تجميع الرصيد الدائن (${ArabicTextFormat.riyal(priorCredit)}) مع المبلغ الجديد وإرسال كرت ${ArabicTextFormat.riyal(bestCardFromPool)} عبر ${ArabicTextFormat.simLabel(safeSim)}"
+                    }
+                } else {
+                    "تمت إضافة ${ArabicTextFormat.riyal(amount)} إلى الرصيد الدائن (الإجمالي: ${ArabicTextFormat.riyal(availablePool)}) بانتظار اكتمال فئة كرت"
+                }
+            }
+            else ->
+                "تمت جدولة إرسال كرت ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone بأمان"
         }
         return DispatchOutcome(success = true, message = feedback)
     }

@@ -19,6 +19,7 @@ object StorageConstants {
     const val PENDING_QUEUE_FILE = "alkamel_sales_pending.queue"
     const val OPERATIONS_LOG_FILE = "alkamel_sales_operations.log"
     const val LOANS_LEDGER_FILE = "alkamel_sales_loans.csv"
+    const val CREDITS_LEDGER_FILE = "alkamel_sales_credits.csv"
 
     // Independent SQLite database for read-only SMS archive
     const val SMS_ARCHIVE_DB_NAME = "alkamel_sales_sms_archive.db"

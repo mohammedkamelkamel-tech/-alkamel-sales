@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.LoanRecord
+import ye.alkamel.cardsender.SubscriberCreditManager
+import ye.alkamel.cardsender.SubscriberCreditRecord
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelCard
 import ye.alkamel.cardsender.ui.components.AlKamelChoiceChipsRow
@@ -64,15 +66,17 @@ fun LoansScreen(
     val context = LocalContext.current
     val ext = AlKamelTheme.colors
     var refreshKey by remember { mutableIntStateOf(0) }
-    var tab by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE | HISTORY | ELIGIBLE
+    var tab by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE | CREDITS | HISTORY | ELIGIBLE
     var query by rememberSaveable { mutableStateOf("") }
     var pendingPayLoan by remember { mutableStateOf<LoanRecord?>(null) }
+    var pendingClearCredit by remember { mutableStateOf<SubscriberCreditRecord?>(null) }
     var showClearClosedConfirm by remember { mutableStateOf(false) }
 
     val serviceEnabled = remember(refreshKey) { LoanManager.isServiceEnabled(context) }
     val allRecords = remember(refreshKey) { LoanManager.records(context) }
     val activeLoans = remember(allRecords) { allRecords.filter { it.status in listOf("ACTIVE", "SETTLING", "PENDING") } }
     val closedLoans = remember(allRecords) { allRecords.filter { it.status !in listOf("ACTIVE", "SETTLING", "PENDING") } }
+    val creditRecords = remember(refreshKey) { SubscriberCreditManager.allPositive(context) }
     val customers = remember(refreshKey) { LoanManager.customerCounts(context) }
     val eligibleCount = remember(customers, allRecords) {
         customers.count { LoanManager.eligibility(context, it.first).eligible }
@@ -85,6 +89,13 @@ fun LoansScreen(
                 it.card.contains(q) ||
                 it.amount.toString().contains(q) ||
                 (if (it.isManual) "سلفة يدوية" else "سلفة تلقائية").contains(q)
+        }
+    }
+    val filteredCredits = remember(creditRecords, q) {
+        if (q.isEmpty()) creditRecords else creditRecords.filter {
+            it.phone.contains(q) ||
+                it.balance.toString().contains(q) ||
+                it.lastNote.contains(q)
         }
     }
     val filteredClosed = remember(closedLoans, q) {
@@ -190,6 +201,7 @@ fun LoansScreen(
                 AlKamelChoiceChipsRow(
                     items = listOf(
                         "ACTIVE" to "القائمة (${ArabicTextFormat.number(activeLoans.size)})",
+                        "CREDITS" to "الأرصدة الدائنة (${ArabicTextFormat.number(creditRecords.size)})",
                         "HISTORY" to "المسددة (${ArabicTextFormat.number(closedLoans.size)})",
                         "ELIGIBLE" to "عداد المشتريات (${ArabicTextFormat.number(customers.size)})"
                     ),
@@ -289,6 +301,84 @@ fun LoansScreen(
                                         onClick = { pendingPayLoan = loan }
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                "CREDITS" -> {
+                    item {
+                        SectionHeader(
+                            title = "الأرصدة الدائنة المحفوظة (${ArabicTextFormat.riyal(creditRecords.sumOf { it.balance })})"
+                        )
+                    }
+                    if (filteredCredits.isEmpty()) {
+                        item {
+                            AlKamelEmptyState(
+                                icon = AlKamelIcons.Sales,
+                                title = "لا توجد أرصدة دائنة محفوظة",
+                                description = "عند وجود فائض بعد سداد سلفة المشترك يُحفظ تلقائياً هنا ويُجمع مع تحويلاته اللاحقة لصرف الكرت عند اكتمال المبلغ."
+                            )
+                        }
+                    } else {
+                        items(filteredCredits, key = { it.phone }) { credit ->
+                            AlKamelCard(modifier = Modifier.testTag("credit_balance_item_${credit.phone}")) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = ArabicTextFormat.ltr(credit.phone),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            AlKamelBadge(
+                                                label = "رصيد دائن ${ArabicTextFormat.riyal(credit.balance)}",
+                                                tone = BadgeTone.SUCCESS,
+                                                modifier = Modifier.testTag("credit_balance_badge_${credit.phone}")
+                                            )
+                                            AlKamelBadge(
+                                                label = ArabicTextFormat.simLabel(credit.sim),
+                                                tone = BadgeTone.INFO,
+                                                showDot = false
+                                            )
+                                        }
+                                        if (credit.lastNote.isNotBlank()) {
+                                            Text(
+                                                text = credit.lastNote,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "يُضاف تلقائياً لأي تحويل لاحق حتى تكتمل فئة كرت متوفرة • ${ArabicTextFormat.ltr(credit.updatedTime)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.textMuted
+                                        )
+                                    }
+                                    AlKamelBadge(
+                                        label = "فائض محفوظ",
+                                        tone = BadgeTone.GOLD,
+                                        showDot = false
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                                AlKamelDangerButton(
+                                    text = "تصفية الرصيد يدوياً",
+                                    icon = AlKamelIcons.Success,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("credit_clear_btn_${credit.phone}"),
+                                    onClick = { pendingClearCredit = credit }
+                                )
                             }
                         }
                     }
@@ -426,6 +516,27 @@ fun LoansScreen(
                 Toast.makeText(context, if (ok) "تم تسجيل سداد السلفة بنجاح" else "تعذر تحديث حالة السلفة", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { pendingPayLoan = null }
+        )
+    }
+
+    pendingClearCredit?.let { credit ->
+        AlKamelConfirmDialog(
+            title = "تصفية الرصيد الدائن يدوياً",
+            message = "هل تريد تصفير الرصيد الدائن المحفوظ (${ArabicTextFormat.riyal(credit.balance)}) للرقم ${ArabicTextFormat.ltr(credit.phone)}؟",
+            confirmLabel = "تصفية الرصيد",
+            isDestructive = true,
+            onConfirm = {
+                val ok = SubscriberCreditManager.clearBalance(context, credit.phone)
+                pendingClearCredit = null
+                refreshKey++
+                onDataChanged()
+                Toast.makeText(
+                    context,
+                    if (ok) "تم تصفية الرصيد الدائن بنجاح" else "تعذر تحديث الرصيد الدائن",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { pendingClearCredit = null }
         )
     }
 

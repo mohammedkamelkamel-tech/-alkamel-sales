@@ -15,10 +15,20 @@ class SmsSentReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        val app = context.applicationContext
         val queueId = intent.getStringExtra(EXTRA_QUEUE_ID) ?: return
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
+        handleSentCallback(context, queueId, partIndex, partCount, resultCode)
+    }
+
+    internal fun handleSentCallback(
+        context: Context,
+        queueId: String,
+        partIndex: Int,
+        partCount: Int,
+        sendResultCode: Int
+    ) {
+        val app = context.applicationContext
         if (partCount < 1 || partIndex !in 0 until partCount) {
             val reason = "تعذر التحقق من أجزاء رسالة SMS؛ تحقق من الرسائل قبل إعادة المحاولة"
             PendingQueue.markForReview(app, queueId, reason)
@@ -26,13 +36,13 @@ class SmsSentReceiver : BroadcastReceiver() {
             CardQueueProcessor.process(app)
             return
         }
-        if (resultCode != android.app.Activity.RESULT_OK) {
-            val reason = when (resultCode) {
+        if (sendResultCode != android.app.Activity.RESULT_OK) {
+            val reason = when (sendResultCode) {
                 SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "فشل إرسال SMS (خطأ عام)"
                 SmsManager.RESULT_ERROR_NO_SERVICE -> "فشل إرسال SMS: لا توجد خدمة شبكة"
                 SmsManager.RESULT_ERROR_NULL_PDU -> "فشل إرسال SMS: بيانات الرسالة غير صالحة"
                 SmsManager.RESULT_ERROR_RADIO_OFF -> "فشل إرسال SMS: الراديو/الشبكة متوقف"
-                else -> "لم يؤكد Android إرسال الرسالة (الرمز $resultCode)"
+                else -> "لم يؤكد Android إرسال الرسالة (الرمز $sendResultCode)"
             }
             // Ambiguous failures stay in PROCESSING for manual review; never auto-send a
             // second card where the carrier may already have accepted the first one.
@@ -74,18 +84,37 @@ class SmsSentReceiver : BroadcastReceiver() {
             // when the remaining-card SMS callback arrives. Do not clear a newer loan here.
             SmsDedup.markProcessed(app, pending.fingerprint)
             if (operation != null) {
-                val completionNote = if (pending.loanSettled) {
-                    val deducted = (pending.originalAmount - pending.amount).coerceAtLeast(0)
-                    when {
-                        pending.amount == 0 && pending.loanRemainingAfter > 0 ->
-                            "خصم $deducted ريال من السلفة • المتبقي: ${pending.loanRemainingAfter} ريال"
-                        pending.amount == 0 ->
-                            "سداد كامل السلفة (خصم $deducted ريال)"
-                        deducted > 0 ->
-                            "خصم $deducted ريال وسداد كامل السلفة + إرسال كرت الفائض"
-                        else -> ""
+                val completionNote = when {
+                    pending.creditSettled -> buildString {
+                        if (pending.loanSettled) {
+                            val deducted = (pending.originalAmount + pending.creditUsed - pending.amount - pending.creditSavedAfter).coerceAtLeast(0)
+                            if (deducted > 0) append("سداد السلفة ($deducted ريال) • ")
+                        }
+                        if (pending.creditUsed > 0) {
+                            append("تجميع رصيد دائن (${pending.creditUsed} ريال) + تحويل (${pending.originalAmount} ريال) -> صرف كرت ${pending.amount} ريال")
+                        } else {
+                            append("صرف كرت ${pending.amount} ريال")
+                        }
+                        if (pending.creditSavedAfter > 0) {
+                            append(" • فائض محفوظ: ${pending.creditSavedAfter} ريال")
+                        } else if (pending.creditUsed > 0) {
+                            append(" • الرصيد الدائن: 0 ريال")
+                        }
                     }
-                } else ""
+                    pending.loanSettled -> {
+                        val deducted = (pending.originalAmount - pending.amount).coerceAtLeast(0)
+                        when {
+                            pending.amount == 0 && pending.loanRemainingAfter > 0 ->
+                                "خصم $deducted ريال من السلفة • المتبقي: ${pending.loanRemainingAfter} ريال"
+                            pending.amount == 0 ->
+                                "سداد كامل السلفة (خصم $deducted ريال)"
+                            deducted > 0 ->
+                                "خصم $deducted ريال وسداد كامل السلفة + إرسال كرت الفائض"
+                            else -> ""
+                        }
+                    }
+                    else -> ""
+                }
                 OperationLog.finish(app, operation.id, true, completionNote)
             }
             PendingQueue.remove(app, queueId)

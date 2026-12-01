@@ -156,8 +156,11 @@ class SmsReceiver : BroadcastReceiver() {
         }
 
         // A low-value transfer for which this SIM has no matching denomination
-        // or no card in stock receives one configurable notice per resolved mobile.
+        // or no card in stock receives one configurable notice per resolved mobile,
+        // EXCEPT when the subscriber has an active loan or a saved credit balance
+        // (both must be routed to CardQueueProcessor to settle/accumulate cleanly).
         val activeLoan = LoanManager.active(context, destination)
+        val savedCredit = SubscriberCreditManager.balance(context, destination)
         val activeLoanAmount = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
         val expectedDeliveryAmount = if (activeLoan != null) {
             (amount - activeLoanAmount).coerceAtLeast(0)
@@ -166,9 +169,10 @@ class SmsReceiver : BroadcastReceiver() {
         }
         val stockAvailable = expectedDeliveryAmount == 0 ||
             (categories.contains(expectedDeliveryAmount) && CardStore.count(context, expectedDeliveryAmount, sim) > 0)
-        // With an outstanding loan, always queue the transaction: the queue processor
-        // must settle the debt first, even when the remaining card denomination is absent.
-        if (!stockAvailable && activeLoan == null) {
+        // With an outstanding loan or saved credit balance, always queue the transaction:
+        // the queue processor settles debt, saves any surplus as credit without pending/SMS,
+        // or combines saved credit + transfer to deliver the completed card automatically.
+        if (!stockAvailable && activeLoan == null && savedCredit <= 0) {
             if (SmsDedup.wasProcessed(context, fingerprint)) return
             if (amount < 500 && UnavailableCardManager.isEnabled(context)) {
                 UnavailableCardManager.sendOnce(context, destination, amount, sim, subscriptionId, amount)

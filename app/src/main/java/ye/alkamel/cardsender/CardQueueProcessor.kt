@@ -35,9 +35,14 @@ object CardQueueProcessor {
             var repaymentApplied = pending.loanSettled
             var deductedLoanAmount = (pending.originalAmount - pending.amount).takeIf { it > 0 } ?: 0
             var remainingLoanAfter = pending.loanRemainingAfter.coerceAtLeast(0)
+            var creditSettledAlready = pending.creditSettled
 
             if (pending.loanSettled) {
-                val effectiveDeducted = deductedLoanAmount.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+                val effectiveDeducted = if (pending.creditSettled) {
+                    (pending.originalAmount + pending.creditUsed - pending.amount - pending.creditSavedAfter).coerceAtLeast(0)
+                } else {
+                    deductedLoanAmount.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+                }
                 deductedLoanAmount = effectiveDeducted
                 // A previous attempt already computed and persisted the deduction. Reconcile the ledger
                 // idempotently before retrying SMS delivery; never deduct a second time.
@@ -54,10 +59,10 @@ object CardQueueProcessor {
                     continue
                 }
                 remainingLoanAfter = if (reconciled.alreadyApplied) remainingLoanAfter else reconciled.remainingAmount
-                if (deliveryAmount > 0) {
+                if (deliveryAmount > 0 && deductedLoanAmount > 0) {
                     suffix = LoanManager.buildRepaymentCardSuffix(deductedLoanAmount)
                 }
-            } else {
+            } else if (!creditSettledAlready) {
                 val activeLoan = LoanManager.active(context, pending.phone)
                 if (activeLoan != null) {
                     val remainingBefore = activeLoan.effectiveRemaining.takeIf { it > 0 } ?: activeLoan.amount
@@ -83,7 +88,7 @@ object CardQueueProcessor {
                         // Automatic partial OR full deduction:
                         // - If purchase < remaining: deduct purchaseAmount, keep loan ACTIVE with new remaining balance, deliveryAmount = 0.
                         // - If purchase == remaining: deduct full remaining, mark loan PAID, deliveryAmount = 0.
-                        // - If purchase > remaining: deduct full remaining, mark loan PAID, deliver surplus card = purchase - remaining.
+                        // - If purchase > remaining: deduct full remaining, mark loan PAID, surplus = purchase - remaining.
                         val deducted = minOf(pending.amount, remainingBefore)
                         val newRemaining = (remainingBefore - deducted).coerceAtLeast(0)
                         deliveryAmount = (pending.amount - deducted).coerceAtLeast(0)
@@ -113,6 +118,118 @@ object CardQueueProcessor {
                         remainingLoanAfter = outcome.remainingAmount
                         if (deliveryAmount > 0) {
                             suffix = LoanManager.buildRepaymentCardSuffix(deductedLoanAmount)
+                        }
+                    }
+                }
+            }
+
+            // Surplus Credit Balance Accumulation & Card Completion:
+            // Triggered whenever a transfer either repaid a loan with remaining surplus OR
+            // the subscriber already holds a saved credit balance from a prior transfer.
+            val normalizedSim = SimRouting.normalizeSim(pending.sim)
+            if (!creditSettledAlready) {
+                val priorCredit = SubscriberCreditManager.balance(context, pending.phone)
+                val transferAfterLoan = deliveryAmount.coerceAtLeast(0)
+                val availablePool = priorCredit + transferAfterLoan
+                val inCreditFlow = remainingLoanAfter == 0 &&
+                    transferAfterLoan > 0 &&
+                    (repaymentApplied || priorCredit > 0)
+
+                if (inCreditFlow && availablePool > 0) {
+                    val bestCardAmount = SubscriberCreditManager.findBestDeliverableCategory(
+                        context = context,
+                        availableAmount = availablePool,
+                        sim = normalizedSim
+                    )
+                    if (bestCardAmount == null) {
+                        // Surplus does not yet complete any available card denomination:
+                        // save as subscriber credit balance immediately, do NOT keep pending in queue,
+                        // and do NOT send any SMS.
+                        val creditNote = if (repaymentApplied) {
+                            "سداد السلفة ($deductedLoanAmount ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الإجمالي: $availablePool ريال)"
+                        } else {
+                            "تجميع رصيد دائن: إضافة $transferAfterLoan ريال إلى الرصيد السابق ($priorCredit ريال) • الإجمالي: $availablePool ريال"
+                        }
+                        val creditOutcome = SubscriberCreditManager.addCreditForReference(
+                            context = context,
+                            phone = pending.phone,
+                            refId = pending.id,
+                            surplusAmount = transferAfterLoan,
+                            sim = normalizedSim,
+                            note = creditNote
+                        )
+                        if (!creditOutcome.applied) {
+                            val reason = "تعذر حفظ الرصيد الدائن للمشترك؛ تمت إحالة العملية للمراجعة"
+                            PendingQueue.markForReview(context, pending.id, reason)
+                            OperationLog.markQueueReview(context, pending.id, reason)
+                            continue
+                        }
+                        val opLogNote = if (repaymentApplied) {
+                            "سداد السلفة ($deductedLoanAmount ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الرصيد الدائن: ${creditOutcome.newBalance} ريال) • بدون إرسال SMS"
+                        } else {
+                            "تجميع رصيد دائن: إضافة $transferAfterLoan ريال (الرصيد الدائن: ${creditOutcome.newBalance} ريال) • بانتظار اكتمال فئة كرت"
+                        }
+                        val opId = OperationLog.start(context, pending.originalAmount, pending.phone, "", pending.id, normalizedSim)
+                        OperationLog.finish(context, opId, true, opLogNote)
+                        SmsDedup.markProcessed(context, pending.fingerprint)
+                        PendingQueue.remove(context, pending.id)
+                        android.util.Log.i(
+                            "AlKamelCardSender",
+                            "Surplus saved as subscriber credit (no pending, no SMS): phone=${pending.phone} added=$transferAfterLoan newBalance=${creditOutcome.newBalance}"
+                        )
+                        continue
+                    } else {
+                        // Combined pool completes an available card denomination (e.g. 50 saved + 50 new = 100 card).
+                        // Verify SIM route before consuming credit balance or inventory.
+                        val preRoute = SimRouting.resolveForSending(context, pending.sim, pending.subscriptionId)
+                        if (!preRoute.isValid) {
+                            val reason = preRoute.errorMessage ?: "تعذر تحديد ${SimRouting.label(pending.sim)} بدقة؛ لم يتم الإرسال"
+                            PendingQueue.markForReview(context, pending.id, reason)
+                            OperationLog.markQueueReview(context, pending.id, reason)
+                            continue
+                        }
+                        val leftoverCredit = (availablePool - bestCardAmount).coerceAtLeast(0)
+                        val settleNote = buildString {
+                            if (repaymentApplied) {
+                                append("سداد السلفة ($deductedLoanAmount ريال) + ")
+                            }
+                            if (priorCredit > 0) {
+                                append("تجميع رصيد دائن ($priorCredit ريال) + تحويل ($transferAfterLoan ريال) -> صرف كرت $bestCardAmount ريال")
+                            } else {
+                                append("صرف كرت $bestCardAmount ريال")
+                            }
+                            if (leftoverCredit > 0) {
+                                append(" • فائض محفوظ: $leftoverCredit ريال")
+                            }
+                        }
+                        if (!PendingQueue.applyCreditSettlement(context, pending.id, bestCardAmount, priorCredit, leftoverCredit)) {
+                            val reason = "تعذر حفظ تسوية الرصيد الدائن في الطابور؛ تمت إحالة العملية للمراجعة"
+                            PendingQueue.markForReview(context, pending.id, reason)
+                            OperationLog.markQueueReview(context, pending.id, reason)
+                            continue
+                        }
+                        if (priorCredit > 0 || leftoverCredit > 0) {
+                            val settled = SubscriberCreditManager.settleCombinedForReference(
+                                context = context,
+                                phone = pending.phone,
+                                refId = pending.id,
+                                transferAfterLoan = transferAfterLoan,
+                                deliveredCardAmount = bestCardAmount,
+                                sim = preRoute.sim,
+                                note = settleNote
+                            )
+                            if (!settled.applied) {
+                                val reason = "تعذر تحديث رصيد المشترك الدائن؛ تمت إحالة العملية للمراجعة"
+                                PendingQueue.markForReview(context, pending.id, reason)
+                                OperationLog.markQueueReview(context, pending.id, reason)
+                                continue
+                            }
+                        }
+                        deliveryAmount = bestCardAmount
+                        creditSettledAlready = true
+                        if (!repaymentApplied) {
+                            // Clean card SMS only when fulfilling accumulated credit balance.
+                            suffix = ""
                         }
                     }
                 }

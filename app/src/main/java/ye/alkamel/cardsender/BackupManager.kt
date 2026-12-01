@@ -35,7 +35,8 @@ object BackupManager {
         StorageConstants.CARDS_ROOT_DIR,
         StorageConstants.OPERATIONS_LOG_FILE,
         StorageConstants.PENDING_QUEUE_FILE,
-        StorageConstants.LOANS_LEDGER_FILE
+        StorageConstants.LOANS_LEDGER_FILE,
+        StorageConstants.CREDITS_LEDGER_FILE
     )
 
     private val legacyToNewPrefs: Map<String, String> = mapOf(

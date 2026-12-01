@@ -158,15 +158,20 @@ object WalletTransferEngine {
                     return true
                 }
 
-                // 6.5 Check if this subscriber has an active loan (manual or auto) requiring automatic deduction.
+                // 6.5 Check if this subscriber has an active loan (manual or auto) or saved credit balance.
                 val activeLoan = LoanManager.active(app, subscriber.phone)
+                val priorCredit = SubscriberCreditManager.balance(app, subscriber.phone)
                 val loanRemainingBefore = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: 0
                 val loanDeductedPlanned = if (activeLoan != null) minOf(cardCategory, loanRemainingBefore) else 0
                 val loanRemainingAfterPlanned = (loanRemainingBefore - loanDeductedPlanned).coerceAtLeast(0)
-                val deliveryCategory = if (activeLoan != null) (cardCategory - loanDeductedPlanned).coerceAtLeast(0) else cardCategory
+                val transferAfterLoan = (cardCategory - loanDeductedPlanned).coerceAtLeast(0)
+                val availablePool = priorCredit + transferAfterLoan
+                val inCreditFlow = loanRemainingAfterPlanned == 0 &&
+                    transferAfterLoan > 0 &&
+                    (activeLoan != null || priorCredit > 0)
 
-                // If the entire transfer goes toward partial or exact full loan repayment (no surplus card needed):
-                if (activeLoan != null && deliveryCategory == 0) {
+                // Branch A: Entire transfer goes toward partial or exact full loan repayment (zero surplus):
+                if (activeLoan != null && transferAfterLoan == 0) {
                     if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
                         db.claimAndRecordNonSendingOperation(
                             walletId = wallet.id,
@@ -244,51 +249,78 @@ object WalletTransferEngine {
                         noticeMessage = LoanManager.buildDeductionNoticeSms(outcome.deductedAmount, outcome.remainingAmount)
                     )
                 } else {
-                    // 7. Find candidate exact-category cards from CardStore WITHOUT deleting them.
-                    //    Excludes sold cards, globally allocated cards, and all reserved/consumed wallet cards.
-                    val candidates = listAvailableCandidateCards(app, db, deliveryCategory, sim)
-                    if (candidates.isEmpty()) {
-                        if (activeLoan != null && loanDeductedPlanned > 0) {
-                            val claimed = db.claimAndRecordNonSendingOperation(
-                                walletId = wallet.id,
+                    // Resolve target delivery category & candidate cards:
+                    // In credit/surplus flow, find exact match or largest deliverable category <= availablePool.
+                    val resolvedSelection = if (inCreditFlow) {
+                        findBestWalletCandidatesForPool(app, db, availablePool, sim)
+                    } else {
+                        val direct = listAvailableCandidateCards(app, db, transferAfterLoan, sim)
+                        if (direct.isNotEmpty()) transferAfterLoan to direct else null
+                    }
+
+                    // Branch B: Credit/surplus flow where availablePool does NOT yet complete any in-stock card:
+                    // settle any active loan, save surplus as subscriber credit balance, do NOT pend and do NOT send SMS.
+                    if (inCreditFlow && resolvedSelection == null) {
+                        val noteSummary = if (activeLoan != null && loanDeductedPlanned > 0) {
+                            "سداد السلفة ($loanDeductedPlanned ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الرصيد الدائن: $availablePool ريال) • بدون إرسال SMS"
+                        } else {
+                            "تجميع رصيد دائن: إضافة $transferAfterLoan ريال (الرصيد الدائن: $availablePool ريال) • بانتظار اكتمال فئة كرت"
+                        }
+                        val claimed = db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
                                 transferUid = transferUid,
-                                op = WalletOperation(
-                                    id = 0L,
-                                    operationUid = operationUid,
-                                    transferUid = transferUid,
-                                    walletId = wallet.id,
-                                    walletName = wallet.name,
-                                    subscriberName = subscriber.extractedName,
-                                    subscriberPhone = subscriber.phone,
-                                    transferAmount = parsed.amount,
-                                    cardCategory = deliveryCategory,
-                                    cardNumber = "",
-                                    remainingBalance = parsed.remainingBalance.orEmpty(),
-                                    senderAddress = senderDisplay,
-                                    rawMessage = rawBody,
-                                    sim = sim,
-                                    status = WalletOperationStatus.NO_CARD_FOUND,
-                                    failureReason = "تم خصم $loanDeductedPlanned ريال وسداد كامل السلفة، لكن لا يوجد كرت متوفر لفئة الفائض $deliveryCategory ريال",
-                                    timestamp = effectiveTimestamp
-                                )
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = 0,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = sim,
+                                status = WalletOperationStatus.SUCCESS,
+                                failureReason = noteSummary,
+                                timestamp = effectiveTimestamp
                             )
-                            if (claimed) {
-                                val outcome = LoanManager.applyDeductionForReference(
-                                    context = app,
-                                    phone = subscriber.phone,
-                                    refId = "wallet:$transferUid",
-                                    purchaseAmount = loanDeductedPlanned
-                                )
-                                val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", sim)
-                                OperationLog.finish(
-                                    app,
-                                    opLogId,
-                                    true,
-                                    "تم خصم ${outcome.deductedAmount} ريال وسداد السلفة • لا يوجد كرت لفائض $deliveryCategory ريال"
-                                )
-                            }
+                        )
+                        if (!claimed) {
+                            Log.w(TAG, "Duplicate wallet credit surplus blocked atomically (uid=$transferUid)")
                             return true
                         }
+                        if (activeLoan != null && loanDeductedPlanned > 0) {
+                            LoanManager.applyDeductionForReference(
+                                context = app,
+                                phone = subscriber.phone,
+                                refId = "wallet:$transferUid",
+                                purchaseAmount = loanDeductedPlanned
+                            )
+                        }
+                        val creditOutcome = SubscriberCreditManager.addCreditForReference(
+                            context = app,
+                            phone = subscriber.phone,
+                            refId = "wallet:$transferUid",
+                            surplusAmount = transferAfterLoan,
+                            sim = sim,
+                            note = noteSummary
+                        )
+                        val opLogId = OperationLog.start(app, cardCategory, subscriber.phone, "", "wallet:$operationUid", sim)
+                        OperationLog.finish(app, opLogId, true, noteSummary)
+                        Log.i(
+                            TAG,
+                            "Wallet surplus saved as credit (no pending, no SMS): phone=${subscriber.phone} added=$transferAfterLoan newBalance=${creditOutcome.newBalance}"
+                        )
+                        return true
+                    }
+
+                    val deliveryCategory = resolvedSelection?.first ?: transferAfterLoan
+                    val candidates = resolvedSelection?.second.orEmpty()
+                    if (candidates.isEmpty()) {
                         db.claimAndRecordNonSendingOperation(
                             walletId = wallet.id,
                             transferUid = transferUid,
@@ -346,6 +378,7 @@ object WalletTransferEngine {
 
                     // 9. Atomically claim transfer UID + reserve card IN_FLIGHT + insert PENDING operation
                     //    in a single SQLite transaction. If a candidate is already reserved, roll back and try next.
+                    val leftoverCredit = if (inCreditFlow) (availablePool - deliveryCategory).coerceAtLeast(0) else 0
                     var claimedDispatch: PendingDispatch? = null
                     for ((cardNumber, cardSim) in candidates) {
                         val claim = db.claimAndPreparePendingOperation(
@@ -380,15 +413,43 @@ object WalletTransferEngine {
                                         refId = "wallet:$transferUid",
                                         purchaseAmount = loanDeductedPlanned
                                     )
+                                    val logNote = buildString {
+                                        append("خصم ${outcome.deductedAmount} ريال وسداد كامل السلفة + إرسال كرت $deliveryCategory ريال")
+                                        if (leftoverCredit > 0) append(" • فائض محفوظ: $leftoverCredit ريال")
+                                    }
                                     val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, cardNumber, "wallet:$operationUid", cardSim)
-                                    OperationLog.finish(
-                                        app,
-                                        opLogId,
-                                        true,
-                                        "خصم ${outcome.deductedAmount} ريال وسداد كامل السلفة + إرسال كرت الفائض $deliveryCategory ريال"
-                                    )
+                                    OperationLog.finish(app, opLogId, true, logNote)
                                     LoanManager.buildRepaymentCardSuffix(outcome.deductedAmount)
                                 } else ""
+
+                                if (inCreditFlow && (priorCredit > 0 || leftoverCredit > 0)) {
+                                    val creditNote = buildString {
+                                        if (priorCredit > 0) {
+                                            append("تجميع رصيد دائن ($priorCredit ريال) + تحويل ($transferAfterLoan ريال) -> صرف كرت $deliveryCategory ريال")
+                                        } else {
+                                            append("صرف كرت $deliveryCategory ريال")
+                                        }
+                                        if (leftoverCredit > 0) {
+                                            append(" • فائض محفوظ: $leftoverCredit ريال")
+                                        } else if (priorCredit > 0) {
+                                            append(" • الرصيد الدائن: 0 ريال")
+                                        }
+                                    }
+                                    SubscriberCreditManager.settleCombinedForReference(
+                                        context = app,
+                                        phone = subscriber.phone,
+                                        refId = "wallet:$transferUid",
+                                        transferAfterLoan = transferAfterLoan,
+                                        deliveredCardAmount = deliveryCategory,
+                                        sim = cardSim,
+                                        note = creditNote
+                                    )
+                                    if (activeLoan == null) {
+                                        val opLogId = OperationLog.start(app, deliveryCategory, subscriber.phone, cardNumber, "wallet:$operationUid", cardSim)
+                                        OperationLog.finish(app, opLogId, true, creditNote)
+                                    }
+                                }
+
                                 claimedDispatch = PendingDispatch(
                                     walletName = wallet.name,
                                     subscriberName = subscriber.extractedName,
@@ -508,6 +569,37 @@ object WalletTransferEngine {
         return AutoWalletDb(app).use { db ->
             db.reconcileInterruptedOperations(staleBefore)
         }
+    }
+
+    /**
+     * Resolves the best deliverable card category and candidate cards for a subscriber's
+     * available credit/surplus pool (`<= availableAmount`).
+     * Prefers an exact match first; otherwise selects the largest configured category `<= availableAmount`
+     * that currently has at least one unlocked, unsold card in stock.
+     */
+    private fun findBestWalletCandidatesForPool(
+        context: Context,
+        db: AutoWalletDb,
+        availableAmount: Int,
+        preferredSim: Int
+    ): Pair<Int, List<Pair<String, Int>>>? {
+        if (availableAmount <= 0) return null
+        val exact = listAvailableCandidateCards(context, db, availableAmount, preferredSim)
+        if (exact.isNotEmpty()) return availableAmount to exact
+
+        val otherSim = if (preferredSim == SimRouting.SIM2) SimRouting.SIM1 else SimRouting.SIM2
+        val orderedCategories = (CardStore.categories(context, preferredSim) + CardStore.categories(context, otherSim))
+            .filter { it in 1..availableAmount }
+            .distinct()
+            .sortedDescending()
+
+        for (category in orderedCategories) {
+            val candidates = listAvailableCandidateCards(context, db, category, preferredSim)
+            if (candidates.isNotEmpty()) {
+                return category to candidates
+            }
+        }
+        return null
     }
 
     /**

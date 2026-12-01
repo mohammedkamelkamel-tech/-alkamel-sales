@@ -300,6 +300,50 @@ object AppNotificationCenter {
             }
         }
 
+        // 4.5) Saved Subscriber Credit Balances (post-loan surplus & accumulated balances)
+        runCatching {
+            SubscriberCreditManager.allPositive(context).take(30).forEach { credit ->
+                val id = "credit_${credit.phone}_bal${credit.balance}"
+                val note = credit.lastNote.ifBlank { "يُجمّع تلقائياً مع التحويل القادم لصرف الكرت" }
+                items.add(
+                    AppNotificationItem(
+                        id = id,
+                        category = NotificationCategory.LOANS,
+                        title = "رصيد دائن محفوظ • ${ArabicTextFormat.riyal(credit.balance)}",
+                        body = "العميل ${ArabicTextFormat.ltr(credit.phone)} • ${ArabicTextFormat.simLabel(credit.sim)} • $note",
+                        time = credit.updatedTime,
+                        isRead = id in readSet,
+                        isUrgent = false,
+                        target = NotificationTarget.LOANS,
+                        badgeLabel = "فائض ${ArabicTextFormat.number(credit.balance)}"
+                    )
+                )
+            }
+            OperationLog.recent(context, limit = 60)
+                .filter { op ->
+                    op.status.equals("SUCCESS", ignoreCase = true) &&
+                        op.card.isNotBlank() &&
+                        op.error.contains("تجميع رصيد دائن")
+                }
+                .take(10)
+                .forEach { op ->
+                    val id = "credit_op_${op.id}"
+                    items.add(
+                        AppNotificationItem(
+                            id = id,
+                            category = NotificationCategory.LOANS,
+                            title = "صرف كرت من الرصيد الدائن • ${ArabicTextFormat.riyal(op.amount)}",
+                            body = "العميل ${ArabicTextFormat.ltr(op.phone)} • ${ArabicTextFormat.simLabel(op.sim)} • ${op.error}",
+                            time = op.time,
+                            isRead = id in readSet,
+                            isUrgent = false,
+                            target = NotificationTarget.OPERATIONS,
+                            badgeLabel = "اكتمال الرصيد"
+                        )
+                    )
+                }
+        }
+
         // 5) Rewards (Pending gifts & recent Reward History)
         runCatching {
             RewardManager.pending(context).forEach { gift ->
