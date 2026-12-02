@@ -30,6 +30,7 @@ sealed interface AppRoute {
     @Serializable data object AutoWallets : AppRoute
     @Serializable data object Loans : AppRoute
     @Serializable data object CollectAndWin : AppRoute
+    @Serializable data object Contests : AppRoute
     @Serializable data object UnavailableCards : AppRoute
     @Serializable data object AlternateNumbers : AppRoute
     @Serializable data object MessageSettings : AppRoute

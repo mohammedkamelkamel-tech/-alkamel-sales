@@ -41,6 +41,8 @@ import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.BuildConfig
 import ye.alkamel.cardsender.ContactMap
+import ye.alkamel.cardsender.ContestManager
+import ye.alkamel.cardsender.ContestQuestionStatus
 import ye.alkamel.cardsender.LicenseManager
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.R
@@ -87,6 +89,12 @@ fun ServicesHubScreen(
     val loanEnabled = remember(reloadToken) { LoanManager.isServiceEnabled(context) }
     val rewardEnabled = remember(reloadToken) { RewardManager.isEnabled(context) }
     val rewardRules = remember(reloadToken) { RewardManager.rules(context).count { it.enabled } }
+    val contestStats = remember(reloadToken) {
+        val qs = ContestManager.questions(context)
+        val active = qs.count { it.status == ContestQuestionStatus.ACTIVE }
+        val awarded = qs.sumOf { it.awardedCount }
+        Triple(qs.size, active, awarded)
+    }
     val unavailableEnabled = remember(reloadToken) { UnavailableCardManager.isEnabled(context) }
     val mappedCount = remember(reloadToken) { ContactMap.all(context, 1).size + ContactMap.all(context, 2).size }
     val bgEnabled = remember(reloadToken) { BackgroundHelper.isIgnoringBatteryOptimizations(context) }
@@ -235,6 +243,23 @@ fun ServicesHubScreen(
                     accentColor = AlkamelColors.BrandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.CollectAndWin) },
                     tag = "services_rewards_card"
+                )
+            }
+
+            item {
+                val (totalContests, activeContests, totalWinners) = contestStats
+                FeatureActionCard(
+                    title = "المسابقة والجوائز",
+                    subtitle = if (totalContests > 0) {
+                        "${ArabicTextFormat.number(activeContests)} نشطة • ${ArabicTextFormat.number(totalWinners)} فائز تم صرف جائزته • فرز تلقائي"
+                    } else {
+                        "إدارة أسئلة المسابقة والمؤهلين (10 كروت تحويل) وصرف الجوائز تلقائياً"
+                    },
+                    icon = AlKamelIcons.Contest,
+                    badgeText = if (activeContests > 0) "${ArabicTextFormat.number(activeContests)} نشط" else "جديد",
+                    accentColor = AlkamelColors.BrandOrangeBright,
+                    onClick = { onNavigateSubRoute(AppRoute.Contests) },
+                    tag = "services_contests_card"
                 )
             }
 

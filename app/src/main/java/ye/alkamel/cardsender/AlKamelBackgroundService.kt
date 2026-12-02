@@ -23,6 +23,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
@@ -92,11 +94,42 @@ class AlKamelBackgroundService : Service() {
             }
         }
 
+        private val contestWakeLock = Any()
+        private val contestScheduler = Executors.newSingleThreadScheduledExecutor()
+        private var pendingContestWake: ScheduledFuture<*>? = null
+
+        fun scheduleContestExpiryWake(context: Context, delayMs: Long) {
+            val app = context.applicationContext
+            synchronized(contestWakeLock) {
+                pendingContestWake?.cancel(false)
+                val safeDelay = delayMs.coerceAtLeast(0L)
+                pendingContestWake = contestScheduler.schedule({
+                    val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:contest_expiry", 30_000L)
+                    try {
+                        CardStore.initializeFiles(app)
+                        ContestManager.evaluateAndSettleExpired(app)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Scheduled contest expiry evaluation failed", e)
+                    } finally {
+                        BackgroundWakeLock.release(wakeLock)
+                    }
+                }, safeDelay, TimeUnit.MILLISECONDS)
+            }
+        }
+
+        fun cancelContestExpiryWake() {
+            synchronized(contestWakeLock) {
+                pendingContestWake?.cancel(false)
+                pendingContestWake = null
+            }
+        }
+
         fun syncWithServiceControl(context: Context) {
             val app = context.applicationContext
             if (shouldRun(app)) {
                 CardQueueFlushWorker.ensureWatchdogScheduled(app)
                 startIfEnabled(app)
+                runCatching { ContestManager.scheduleBackgroundSettlement(app) }
             } else {
                 CardQueueFlushWorker.cancelWatchdog(app)
                 stop(app)
@@ -125,6 +158,8 @@ class AlKamelBackgroundService : Service() {
             SimRouting.activeSimSlots(app)
             WalletTransferEngine.reconcileInterruptedOperations(app, forceAll = false)
             CardQueueProcessor.process(app)
+            ContestManager.evaluateAndSettleExpired(app)
+            ContestManager.scheduleBackgroundSettlement(app)
         }.onFailure { err ->
             Log.e(TAG, "Error initializing background service cycle", err)
         }
@@ -140,6 +175,7 @@ class AlKamelBackgroundService : Service() {
             CardQueueFlushWorker.ensureWatchdogScheduled(app)
             CardQueueProcessor.process(app)
             CardQueueFlushWorker.schedule(app)
+            runCatching { ContestManager.scheduleBackgroundSettlement(app) }
         }
     }
 
@@ -272,6 +308,7 @@ class CardQueueFlushWorker(
             runCatching { SimRouting.activeSimSlots(app) }
             runCatching { WalletTransferEngine.reconcileInterruptedOperations(app, forceAll = false) }
             CardQueueProcessor.processBlocking(app)
+            runCatching { ContestManager.evaluateAndSettleExpired(app) }
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "Background queue flush worker failed", e)

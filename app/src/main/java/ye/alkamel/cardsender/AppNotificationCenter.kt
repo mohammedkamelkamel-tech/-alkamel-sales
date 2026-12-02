@@ -8,12 +8,14 @@ enum class NotificationCategory(val labelAr: String) {
     UNRECOGNIZED_TRANSFERS("حوالات غير مفهومة"),
     LOANS("السلف"),
     REWARDS("المكافآت"),
+    CONTESTS("المسابقة"),
     LOW_STOCK("المخزون")
 }
 
 enum class NotificationTarget {
     LOANS,
     REWARDS,
+    CONTESTS,
     SMS_REVIEW,
     AUTO_WALLETS,
     STOCK_ALERTS,
@@ -377,6 +379,90 @@ object AppNotificationCenter {
                         badgeLabel = "مكافأة"
                     )
                 )
+            }
+        }
+
+        // 5.5) Quiz & Prizes («المسابقة والجوائز»): active questions, awarded winners, and pending stock/send alerts
+        runCatching {
+            ContestManager.questions(context).take(15).forEach { q ->
+                val shortQuestion = q.questionText.take(42)
+                when (q.status) {
+                    ContestQuestionStatus.ACTIVE -> {
+                        val id = "contest_active_${q.id}_entries${q.entries.size}"
+                        items.add(
+                            AppNotificationItem(
+                                id = id,
+                                category = NotificationCategory.CONTESTS,
+                                title = "مسابقة نشطة • جائزة ${ArabicTextFormat.riyal(q.prizeCategory)}",
+                                body = "$shortQuestion • مشاركون مؤهلون: ${ArabicTextFormat.number(q.acceptedCount)} • تنتهي ${ArabicTextFormat.ltr(q.formattedEndsTime())}",
+                                time = q.formattedCreatedTime(),
+                                isRead = id in readSet,
+                                isUrgent = false,
+                                target = NotificationTarget.CONTESTS,
+                                badgeLabel = "نشطة"
+                            )
+                        )
+                    }
+                    ContestQuestionStatus.ENDED,
+                    ContestQuestionStatus.SETTLED -> {
+                        val summaryId = "contest_summary_${q.id}_${q.status.storageKey}_w${q.awardedCount}"
+                        items.add(
+                            AppNotificationItem(
+                                id = summaryId,
+                                category = NotificationCategory.CONTESTS,
+                                title = if (q.status == ContestQuestionStatus.SETTLED) {
+                                    "فرز مسابقة مكتمل • ${ArabicTextFormat.number(q.awardedCount)} فائز"
+                                } else {
+                                    "مسابقة منتهية • ${ArabicTextFormat.number(q.pendingPrizeCount)} جائزة بانتظار الصرف"
+                                },
+                                body = "$shortQuestion • الجائزة ${ArabicTextFormat.riyal(q.prizeCategory)} (${ArabicTextFormat.simLabel(q.sim)})",
+                                time = q.formattedSettledTime().ifBlank { q.formattedEndsTime() },
+                                isRead = summaryId in readSet,
+                                isUrgent = q.pendingPrizeCount > 0,
+                                target = NotificationTarget.CONTESTS,
+                                badgeLabel = q.status.labelAr
+                            )
+                        )
+                        q.entries.filter { it.isWinner }.take(10).forEach { winner ->
+                            when (winner.status) {
+                                ContestEntryStatus.WINNER_AWARDED -> {
+                                    val wId = "contest_win_${winner.id}_AWARDED"
+                                    items.add(
+                                        AppNotificationItem(
+                                            id = wId,
+                                            category = NotificationCategory.CONTESTS,
+                                            title = "فائز بالمسابقة • جائزة ${ArabicTextFormat.riyal(q.prizeCategory)}",
+                                            body = "المشترك ${ArabicTextFormat.ltr(winner.phone)} • كرت ${ArabicTextFormat.ltr(winner.prizeCard)} • ${ArabicTextFormat.simLabel(winner.prizeSim)}",
+                                            time = winner.formattedAwardedTime().ifBlank { winner.formattedReceivedTime() },
+                                            isRead = wId in readSet,
+                                            isUrgent = false,
+                                            target = NotificationTarget.CONTESTS,
+                                            badgeLabel = "تم الصرف"
+                                        )
+                                    )
+                                }
+                                ContestEntryStatus.WINNER_NO_STOCK,
+                                ContestEntryStatus.WINNER_SEND_FAILED -> {
+                                    val wId = "contest_win_${winner.id}_${winner.status.storageKey}"
+                                    items.add(
+                                        AppNotificationItem(
+                                            id = wId,
+                                            category = NotificationCategory.CONTESTS,
+                                            title = "تعذر صرف جائزة فائز • ${ArabicTextFormat.riyal(q.prizeCategory)}",
+                                            body = "المشترك ${ArabicTextFormat.ltr(winner.phone)} • ${winner.note.ifBlank { winner.status.labelAr }}",
+                                            time = winner.formattedReceivedTime(),
+                                            isRead = wId in readSet,
+                                            isUrgent = true,
+                                            target = NotificationTarget.CONTESTS,
+                                            badgeLabel = if (winner.status == ContestEntryStatus.WINNER_NO_STOCK) "نقص مخزون" else "فشل إرسال"
+                                        )
+                                    )
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
             }
         }
 

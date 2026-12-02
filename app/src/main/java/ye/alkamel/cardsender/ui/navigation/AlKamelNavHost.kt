@@ -84,6 +84,7 @@ import ye.alkamel.cardsender.ui.screens.BackupScreen
 import ye.alkamel.cardsender.ui.screens.CategoriesScreen
 import ye.alkamel.cardsender.ui.screens.CategoryPrefixesScreen
 import ye.alkamel.cardsender.ui.screens.CollectAndWinScreen
+import ye.alkamel.cardsender.ui.screens.ContestScreen
 import ye.alkamel.cardsender.ui.screens.CustomWalletFormatsScreen
 import ye.alkamel.cardsender.ui.screens.DashboardScreen
 import ye.alkamel.cardsender.ui.screens.DesignSystemPreviewScreen
@@ -509,6 +510,18 @@ fun AlKamelNavHost(
                                     popExitTransition = { AlKamelMotion.pagePopExit() }
                                 ) {
                                     CollectAndWinScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onDataChanged = ::notifyDashboardDataChanged
+                                    )
+                                }
+
+                                composable<AppRoute.Contests>(
+                                    enterTransition = { AlKamelMotion.pageEnter() },
+                                    exitTransition = { AlKamelMotion.pageExit() },
+                                    popEnterTransition = { AlKamelMotion.pagePopEnter() },
+                                    popExitTransition = { AlKamelMotion.pagePopExit() }
+                                ) {
+                                    ContestScreen(
                                         onBack = { navController.popBackStack() },
                                         onDataChanged = ::notifyDashboardDataChanged
                                     )

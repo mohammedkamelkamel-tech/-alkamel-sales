@@ -36,7 +36,8 @@ object BackupManager {
         StorageConstants.OPERATIONS_LOG_FILE,
         StorageConstants.PENDING_QUEUE_FILE,
         StorageConstants.LOANS_LEDGER_FILE,
-        StorageConstants.CREDITS_LEDGER_FILE
+        StorageConstants.CREDITS_LEDGER_FILE,
+        StorageConstants.CONTEST_DATA_FILE
     )
 
     private val legacyToNewPrefs: Map<String, String> = mapOf(
@@ -89,6 +90,7 @@ object BackupManager {
         StorageConstants.PREF_REWARD_SMS_PARTS,
         StorageConstants.PREF_UNAVAILABLE_SMS_PARTS,
         StorageConstants.PREF_WALLET_SMS_PARTS,
+        StorageConstants.PREF_CONTEST_SMS_PARTS,
         StorageConstants.PREF_WALLET_CARD_LOCKS,
         StorageConstants.PREF_SMS_ARCHIVE_SYNC,
         StorageConstants.PREF_SMS_ARCHIVE_STATUS,
@@ -521,6 +523,8 @@ object BackupManager {
             }
 
             CardStore.initializeFiles(context)
+            ContestManager.notifyExternalChange()
+            runCatching { ContestManager.scheduleBackgroundSettlement(context) }
 
             // Step 5: Live post-restore verification — read back directly from live app storage!
             val liveSim1Cats = CardStore.categories(context, 1)
@@ -532,6 +536,7 @@ object BackupManager {
             val liveContactsCount = ContactMap.all(context, 1).size + ContactMap.all(context, 2).size
             val liveLoansCount = LoanManager.records(context).size
             val liveOperationsCount = OperationLog.recent(context, limit = 1000).size
+            val liveContestsCount = ContestManager.questions(context).size
 
             if (expectedCardsInZip > 0 && liveCardsCount == 0) {
                 throw IllegalStateException("فشل التحقق بعد الاستعادة: لم يتم استرجاع الكروت ($expectedCardsInZip) إلى المخزون الفعلي")
@@ -541,6 +546,7 @@ object BackupManager {
             }
             if (liveCategoriesCount == 0 && liveCardsCount == 0 && liveSalesCount == 0 &&
                 liveContactsCount == 0 && liveLoansCount == 0 && liveOperationsCount == 0 &&
+                liveContestsCount == 0 &&
                 appDataReport.restoredPrefTargets.isEmpty() && !appDataReport.restoredSmsArchiveDb
             ) {
                 throw IllegalStateException("لم يتم العثور على أي بيانات فعلية قابلة للاستعادة داخل الملف")
@@ -551,6 +557,7 @@ object BackupManager {
                 append("$liveCategoriesCount فئة • $liveCardsCount كرت • $liveSalesCount مبيعة")
                 if (liveContactsCount > 0) append(" • $liveContactsCount رقم بديل")
                 if (liveLoansCount > 0) append(" • $liveLoansCount سلفة")
+                if (liveContestsCount > 0) append(" • $liveContestsCount مسابقة")
                 if (appDataReport.migratedFromLegacy) append(" (ترحيل تلقائي من نسخة سابقة)")
             }
             context.getSharedPreferences(StorageConstants.PREF_SETTINGS, Context.MODE_PRIVATE).edit()

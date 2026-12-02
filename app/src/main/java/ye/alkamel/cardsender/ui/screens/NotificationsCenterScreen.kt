@@ -73,12 +73,14 @@ private val filterTabs = listOf(
     NotificationFilterTab(NotificationCategory.UNRECOGNIZED_TRANSFERS, "حوالات غير مفهومة", "notif_filter_transfers"),
     NotificationFilterTab(NotificationCategory.LOANS, "السلف", "notif_filter_loans"),
     NotificationFilterTab(NotificationCategory.REWARDS, "المكافآت", "notif_filter_rewards"),
+    NotificationFilterTab(NotificationCategory.CONTESTS, "المسابقة", "notif_filter_contests"),
     NotificationFilterTab(NotificationCategory.LOW_STOCK, "المخزون", "notif_filter_stock")
 )
 
 private fun targetToRoute(target: NotificationTarget): AppRoute = when (target) {
     NotificationTarget.LOANS -> AppRoute.Loans
     NotificationTarget.REWARDS -> AppRoute.CollectAndWin
+    NotificationTarget.CONTESTS -> AppRoute.Contests
     NotificationTarget.SMS_REVIEW -> AppRoute.SmsReview
     NotificationTarget.AUTO_WALLETS -> AppRoute.AutoWallets
     NotificationTarget.STOCK_ALERTS -> AppRoute.StockAlerts
@@ -175,7 +177,8 @@ fun NotificationsCenterScreen(
                     NotificationCategory.SEND_ERRORS,
                     NotificationCategory.LOW_STOCK -> AlkamelColors.BrandRed
                     NotificationCategory.LOANS,
-                    NotificationCategory.REWARDS -> AlkamelColors.BrandOrangeBright
+                    NotificationCategory.REWARDS,
+                    NotificationCategory.CONTESTS -> AlkamelColors.BrandOrangeBright
                     else -> AlkamelColors.BrandBlueBright
                 }
                 val chipShape = RoundedCornerShape(14.dp)
@@ -297,6 +300,11 @@ private fun NotificationItemCard(
             accent = AlkamelColors.BrandOrangeBright
             icon = AlKamelIcons.Rewards
             badgeTone = if (item.isUrgent) BadgeTone.WARNING else BadgeTone.SUCCESS
+        }
+        NotificationCategory.CONTESTS -> {
+            accent = if (item.isUrgent) AlkamelColors.BrandRed else AlkamelColors.BrandOrangeBright
+            icon = AlKamelIcons.Contest
+            badgeTone = if (item.isUrgent) BadgeTone.WARNING else BadgeTone.GOLD
         }
         NotificationCategory.LOW_STOCK -> {
             accent = AlkamelColors.BrandRed

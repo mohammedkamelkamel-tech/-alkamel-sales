@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GridView
@@ -119,6 +120,7 @@ object AlKamelIcons {
 
     val Loans = Icons.Rounded.AccountBalanceWallet
     val Rewards = Icons.Rounded.CardGiftcard
+    val Contest = Icons.Rounded.EmojiEvents
     val Unavailable = Icons.Rounded.NotificationsOff
     val AlternateNumbers = Icons.Rounded.Link
 

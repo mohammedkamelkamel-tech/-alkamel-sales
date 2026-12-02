@@ -93,6 +93,19 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
 
+        // Quiz & Prizes («المسابقة والجوائز»): strictly intercepts subscriber SMS starting
+        // with «ج» + digits while an active question is open; ignores all other messages.
+        val contestResult = ContestManager.handleIncomingSms(
+            context = context,
+            senderRaw = originating,
+            rawBody = rawBody,
+            sim = resolvedSim ?: SimRouting.SIM1,
+            subscriptionId = resolvedSubId ?: android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        )
+        if (contestResult.handled) {
+            return
+        }
+
         // Independent Auto Wallets & Automatic Transfers module.
         // Only intercepts SMS whose sender is explicitly registered in AutoWalletDb;
         // returns false for all other senders so existing Jaib/Jawali flow remains untouched.

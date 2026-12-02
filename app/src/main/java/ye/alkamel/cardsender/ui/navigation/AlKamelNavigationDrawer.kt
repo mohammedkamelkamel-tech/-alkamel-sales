@@ -252,6 +252,13 @@ fun AlKamelNavigationDrawerContent(
                 onClick = { onNavigateSubRoute(AppRoute.CollectAndWin) }
             )
             DrawerItem(
+                label = "المسابقة والجوائز",
+                icon = AlKamelIcons.Contest,
+                selected = isRouteSelected(AppRoute.Contests),
+                tag = "drawer_contests",
+                onClick = { onNavigateSubRoute(AppRoute.Contests) }
+            )
+            DrawerItem(
                 label = "الكروت غير المتوفرة",
                 icon = AlKamelIcons.Unavailable,
                 selected = isRouteSelected(AppRoute.UnavailableCards),

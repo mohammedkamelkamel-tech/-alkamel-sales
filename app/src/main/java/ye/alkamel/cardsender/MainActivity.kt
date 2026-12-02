@@ -129,6 +129,8 @@ class MainActivity : ComponentActivity() {
             runCatching { SimRouting.activeSimSlots(this) }
             AlKamelBackgroundService.syncWithServiceControl(this)
             CardQueueProcessor.process(this)
+            runCatching { ContestManager.evaluateAndSettleExpired(this) }
+            runCatching { ContestManager.scheduleBackgroundSettlement(this) }
         }
     }
 
@@ -146,6 +148,8 @@ class MainActivity : ComponentActivity() {
         }
         AlKamelBackgroundService.syncWithServiceControl(this)
         CardQueueProcessor.process(this)
+        runCatching { ContestManager.evaluateAndSettleExpired(this) }
+        runCatching { ContestManager.scheduleBackgroundSettlement(this) }
 
         val noticePrefs = getSharedPreferences(StorageConstants.PREF_BACKGROUND_NOTICE, MODE_PRIVATE)
         if (!noticePrefs.getBoolean("shown", false)) {

@@ -17,6 +17,8 @@ class BootReceiver : BroadcastReceiver() {
                 if (ServiceControl.isEnabled(app)) {
                     CardQueueFlushWorker.schedule(app)
                 }
+                ContestManager.evaluateAndSettleExpired(app)
+                ContestManager.scheduleBackgroundSettlement(app)
             }
             Log.i("AlKamelCardSender", "Device rebooted; background service and SMS receiver are ready.")
         }

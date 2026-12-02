@@ -146,6 +146,7 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
                         operation.cardNumber,
                         operation.sim
                     )
+                    SaleCounter.recordConfirmed(app, operation.subscriberPhone)
                     val remaining = CardStore.count(app, operation.cardCategory, operation.sim)
                     StockNotification.notifyIfLow(app, operation.cardCategory, remaining, operation.sim)
                 }

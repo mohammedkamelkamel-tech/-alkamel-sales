@@ -20,6 +20,7 @@ object StorageConstants {
     const val OPERATIONS_LOG_FILE = "alkamel_sales_operations.log"
     const val LOANS_LEDGER_FILE = "alkamel_sales_loans.csv"
     const val CREDITS_LEDGER_FILE = "alkamel_sales_credits.csv"
+    const val CONTEST_DATA_FILE = "alkamel_sales_contests.json"
 
     // Independent SQLite database for read-only SMS archive
     const val SMS_ARCHIVE_DB_NAME = "alkamel_sales_sms_archive.db"
@@ -41,6 +42,7 @@ object StorageConstants {
     const val WORK_SMS_ARCHIVE_BACKUP = "alkamel_sales_sms_archive_backup"
     const val WORK_QUEUE_FLUSH = "alkamel_sales_queue_flush"
     const val WORK_BACKGROUND_WATCHDOG = "alkamel_sales_bg_watchdog"
+    const val WORK_CONTEST_SETTLEMENT = "alkamel_sales_contest_settlement"
 
     // Independent SharedPreferences names
     const val PREF_LICENSE = "alkamel_sales_license"
@@ -69,4 +71,5 @@ object StorageConstants {
     const val PREF_SMS_ARCHIVE_STATUS = "alkamel_sales_archive_status"
     const val PREF_BACKGROUND_NOTICE = "alkamel_sales_bg_notice"
     const val PREF_SIM_ROUTING_CACHE = "alkamel_sales_sim_routing_cache"
+    const val PREF_CONTEST_SMS_PARTS = "alkamel_sales_contest_sms_parts"
 }

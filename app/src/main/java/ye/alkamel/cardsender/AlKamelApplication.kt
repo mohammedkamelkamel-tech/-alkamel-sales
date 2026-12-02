@@ -17,6 +17,8 @@ class AlKamelApplication : Application() {
             if (AlKamelBackgroundService.shouldRun(this)) {
                 CardQueueFlushWorker.ensureWatchdogScheduled(this)
             }
+            ContestManager.evaluateAndSettleExpired(this)
+            ContestManager.scheduleBackgroundSettlement(this)
         }.onFailure { err ->
             Log.w("AlKamelApp", "Background bootstrap skipped: ${err.message}")
         }
