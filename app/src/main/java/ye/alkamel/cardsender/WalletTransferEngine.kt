@@ -37,6 +37,7 @@ object WalletTransferEngine {
         val cardCategory: Int,
         val cardNumber: String,
         val cardSim: Int,
+        val resolvedSubscriptionId: Int,
         val operationUid: String,
         val noticeMessage: String? = null,
         val messageSuffix: String = ""
@@ -198,6 +199,34 @@ object WalletTransferEngine {
                         )
                         return true
                     }
+                    val noticeRoute = SimRouting.resolveForSending(app, sim, subscriptionId)
+                    if (!noticeRoute.isValid) {
+                        db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = 0,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = sim,
+                                status = WalletOperationStatus.FAILED,
+                                failureReason = noticeRoute.errorMessage
+                                    ?: "تعذر تحديد الشريحة الصحيحة للإرسال؛ لم يتم خصم السلفة",
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        return true
+                    }
                     val noteSummary = if (loanRemainingAfterPlanned > 0) {
                         "خصم $loanDeductedPlanned ريال من السلفة • المتبقي: $loanRemainingAfterPlanned ريال"
                     } else {
@@ -220,7 +249,7 @@ object WalletTransferEngine {
                             remainingBalance = parsed.remainingBalance.orEmpty(),
                             senderAddress = senderDisplay,
                             rawMessage = rawBody,
-                            sim = sim,
+                            sim = noticeRoute.sim,
                             status = WalletOperationStatus.PENDING,
                             failureReason = noteSummary,
                             timestamp = effectiveTimestamp
@@ -236,7 +265,7 @@ object WalletTransferEngine {
                         refId = "wallet:$transferUid",
                         purchaseAmount = loanDeductedPlanned
                     )
-                    val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", sim)
+                    val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", noticeRoute.sim)
                     OperationLog.finish(app, opLogId, true, noteSummary)
                     PendingDispatch(
                         walletName = wallet.name,
@@ -244,7 +273,8 @@ object WalletTransferEngine {
                         subscriberPhone = subscriber.phone,
                         cardCategory = 0,
                         cardNumber = "",
-                        cardSim = sim,
+                        cardSim = noticeRoute.sim,
+                        resolvedSubscriptionId = noticeRoute.subscriptionId,
                         operationUid = operationUid,
                         noticeMessage = LoanManager.buildDeductionNoticeSms(outcome.deductedAmount, outcome.remainingAmount)
                     )
@@ -376,11 +406,47 @@ object WalletTransferEngine {
                         return true
                     }
 
-                    // 9. Atomically claim transfer UID + reserve card IN_FLIGHT + insert PENDING operation
-                    //    in a single SQLite transaction. If a candidate is already reserved, roll back and try next.
+                    // 9. Validate SIM route BEFORE reserving any card or mutating loan/credit balances,
+                    //    then atomically claim transfer UID + reserve card IN_FLIGHT + insert PENDING operation.
+                    val routeCache = mutableMapOf<Int, SimResolutionResult>()
+                    val routableCandidates = candidates.mapNotNull { (cardNumber, cardSim) ->
+                        val resolved = routeCache.getOrPut(cardSim) {
+                            SimRouting.resolveForSending(app, cardSim, subscriptionId)
+                        }
+                        if (resolved.isValid) Triple(cardNumber, resolved.sim, resolved.subscriptionId) else null
+                    }
+                    if (routableCandidates.isEmpty()) {
+                        val routeError = routeCache.values.firstOrNull { !it.errorMessage.isNullOrBlank() }?.errorMessage
+                            ?: "تعذر تحديد الشريحة الصحيحة للإرسال؛ بقي الكرت في المخزون ولم يتم تعديل الرصيد"
+                        db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = deliveryCategory,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = candidates.first().second,
+                                status = WalletOperationStatus.FAILED,
+                                failureReason = routeError,
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        return true
+                    }
+
                     val leftoverCredit = if (inCreditFlow) (availablePool - deliveryCategory).coerceAtLeast(0) else 0
                     var claimedDispatch: PendingDispatch? = null
-                    for ((cardNumber, cardSim) in candidates) {
+                    for ((cardNumber, cardSim, resolvedSubId) in routableCandidates) {
                         val claim = db.claimAndPreparePendingOperation(
                             walletId = wallet.id,
                             transferUid = transferUid,
@@ -459,6 +525,7 @@ object WalletTransferEngine {
                                     cardCategory = deliveryCategory,
                                     cardNumber = cardNumber,
                                     cardSim = cardSim,
+                                    resolvedSubscriptionId = resolvedSubId,
                                     operationUid = operationUid,
                                     messageSuffix = suffix
                                 )
@@ -508,15 +575,12 @@ object WalletTransferEngine {
 
         // Phase 2: Dispatch card SMS OUTSIDE AutoWalletGate.lock so SmsManager IPC never blocks other receivers.
         val sendResult = try {
-            val sendRoute = SimRouting.resolveForSending(app, dispatch.cardSim, subscriptionId)
-            if (!sendRoute.isValid) {
-                CardSendResult(false, sendRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال؛ بقي الكرت في المخزون")
-            } else if (!dispatch.noticeMessage.isNullOrBlank()) {
+            if (!dispatch.noticeMessage.isNullOrBlank()) {
                 WalletSmsSender.sendNotice(
                     context = app,
                     phone = dispatch.subscriberPhone,
                     message = dispatch.noticeMessage,
-                    subscriptionId = sendRoute.subscriptionId,
+                    subscriptionId = dispatch.resolvedSubscriptionId,
                     operationUid = dispatch.operationUid
                 )
             } else {
@@ -526,7 +590,7 @@ object WalletTransferEngine {
                     card = dispatch.cardNumber,
                     amount = dispatch.cardCategory,
                     sim = dispatch.cardSim,
-                    subscriptionId = sendRoute.subscriptionId,
+                    subscriptionId = dispatch.resolvedSubscriptionId,
                     operationUid = dispatch.operationUid,
                     messageSuffix = dispatch.messageSuffix
                 )

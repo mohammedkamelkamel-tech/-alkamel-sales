@@ -169,7 +169,7 @@ object CardStore {
     fun moveCardsBetween(context: Context, fromAmount: Int, toAmount: Int, raw: String, fromSim: Int, toSim: Int): Int = lock.withLock {
         initializeFiles(context)
         if (fromSim !in 1..2 || toSim !in 1..2 || (fromAmount == toAmount && fromSim == toSim)) return 0
-        if (!categories(context).contains(fromAmount) || !categories(context).contains(toAmount)) return 0
+        if (!categories(context, fromSim).contains(fromAmount) || !categories(context, toSim).contains(toAmount)) return 0
         val requested = raw.lines().map { it.trim() }.filter { it.isNotEmpty() && it.all(Char::isDigit) }.distinct()
         if (requested.isEmpty()) return 0
         val src = file(context, fromAmount, fromSim); val dst = file(context, toAmount, toSim)
@@ -177,11 +177,12 @@ object CardStore {
         val oldSrc = src.readText(); val oldDst = if (dst.exists()) dst.readText() else ""
         val source = oldSrc.lines().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
         val destination = oldDst.lines().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
-        val allDestinationCards = categories(context).filter { !(fromSim == toSim && it == fromAmount) }.flatMap { cards(context, it, toSim) }.toSet()
+        val lockedCards = AutoWalletCardLock.allLockedCards(context)
+        val allDestinationCards = categories(context, toSim).filter { !(fromSim == toSim && it == fromAmount) }.flatMap { cards(context, it, toSim) }.toSet()
         val moved = mutableListOf<String>()
         requested.forEach { card ->
             val ix = source.indexOf(card)
-            if (ix >= 0 && card !in allDestinationCards && card !in destination && card !in moved) {
+            if (ix >= 0 && card !in lockedCards && card !in allDestinationCards && card !in destination && card !in moved) {
                 source.removeAt(ix); destination.add(card); moved.add(card)
             }
         }
@@ -205,7 +206,7 @@ object CardStore {
         initializeFiles(context)
         if (sim !in 1..2) return 0
         if (fromAmount == toAmount) return 0
-        if (!categories(context).contains(fromAmount) || !categories(context).contains(toAmount)) return 0
+        if (!categories(context, sim).contains(fromAmount) || !categories(context, sim).contains(toAmount)) return 0
 
         val requested = raw.lines()
             .map { it.trim() }
@@ -220,11 +221,12 @@ object CardStore {
         val destinationExisting = if (destinationFile.exists()) {
             destinationFile.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         } else emptySet()
+        val lockedCards = AutoWalletCardLock.allLockedCards(context)
         val movedCards = mutableListOf<String>()
 
         requested.forEach { card ->
             val index = sourceCards.indexOf(card)
-            if (index >= 0 && !destinationExisting.contains(card) && !movedCards.contains(card)) {
+            if (index >= 0 && card !in lockedCards && !destinationExisting.contains(card) && !movedCards.contains(card)) {
                 sourceCards.removeAt(index)
                 movedCards.add(card)
             }
@@ -273,7 +275,8 @@ object CardStore {
     }
 
     fun deleteCards(context: Context, amount: Int, selectedCards: Collection<String>, sim: Int = 1): Int = lock.withLock {
-        val selected = selectedCards.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        val lockedCards = AutoWalletCardLock.allLockedCards(context)
+        val selected = selectedCards.map { it.trim() }.filter { it.isNotBlank() && it !in lockedCards }.toSet()
         if (selected.isEmpty()) return 0
         val f = file(context, amount, sim)
         if (!f.exists()) return 0
@@ -290,10 +293,18 @@ object CardStore {
         if (quantity <= 0) return 0
         val f = file(context, amount, sim)
         if (!f.exists()) return 0
-        val lines = f.readLines().filter { it.trim().isNotEmpty() }
-        val removed = minOf(quantity, lines.size)
+        val lockedCards = AutoWalletCardLock.allLockedCards(context)
+        val lines = f.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+        var removed = 0
+        val remaining = mutableListOf<String>()
+        for (line in lines) {
+            if (removed < quantity && line !in lockedCards) {
+                removed++
+            } else {
+                remaining.add(line)
+            }
+        }
         if (removed <= 0) return 0
-        val remaining = lines.drop(removed)
         f.writeText(if (remaining.isEmpty()) "" else remaining.joinToString("\n") + "\n")
         removed
     }

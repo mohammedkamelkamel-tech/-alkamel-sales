@@ -97,6 +97,10 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
                 if (sendResultCode != Activity.RESULT_OK) {
                     val hadConfirmedParts = previouslyConfirmedParts.isNotEmpty()
                     tracker.edit().remove(partsKey).commit()
+                    val isDefiniteNonTransmission = sendResultCode == SmsManager.RESULT_ERROR_NO_SERVICE ||
+                        sendResultCode == SmsManager.RESULT_ERROR_RADIO_OFF ||
+                        sendResultCode == SmsManager.RESULT_ERROR_NULL_PDU
+                    val safeToReleaseLock = !hadConfirmedParts && isDefiniteNonTransmission
                     val baseReason = when (sendResultCode) {
                         SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "فشل إرسال SMS (خطأ عام في الشبكة)"
                         SmsManager.RESULT_ERROR_NO_SERVICE -> "فشل إرسال SMS: لا توجد خدمة شبكة"
@@ -104,21 +108,24 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
                         SmsManager.RESULT_ERROR_RADIO_OFF -> "فشل إرسال SMS: الشبكة/وضع الطيران متوقف"
                         else -> "فشل إرسال SMS (رمز الخطأ $sendResultCode)"
                     }
-                    val reason = if (hadConfirmedParts) {
-                        "$baseReason — تم إرسال جزء سابق من الرسالة؛ بقي الكرت في المخزون وتم تجميده لمنع تكرار استخدامه"
-                    } else {
-                        baseReason
+                    val reason = when {
+                        hadConfirmedParts ->
+                            "$baseReason — تم إرسال جزء سابق من الرسالة؛ بقي الكرت في المخزون وتم تجميده لمنع تكرار استخدامه"
+                        !isDefiniteNonTransmission ->
+                            "$baseReason — نتيجة الشبكة غير حاسمة؛ تم تجميد الكرت لمنع إرساله لمشترك آخر"
+                        else -> baseReason
                     }
                     // Card is NEVER deleted from CardStore on failure.
-                    // Release lock only if zero parts were confirmed; otherwise keep AMBIGUOUS_LOCKED.
+                    // Release lock ONLY on definite pre-transmission errors with zero confirmed parts;
+                    // keep AMBIGUOUS_LOCKED on generic/unknown errors or partial multipart delivery.
                     db.finalizeOperationFailure(
                         operationUid = operationUid,
                         failureReason = reason,
-                        releaseCardLock = !hadConfirmedParts
+                        releaseCardLock = safeToReleaseLock
                     )
                     Log.w(
                         TAG,
-                        "Wallet SMS send failed for $operationUid: $reason (card preserved in stock, releaseLock=${!hadConfirmedParts})"
+                        "Wallet SMS send failed for $operationUid: $reason (card preserved in stock, releaseLock=$safeToReleaseLock)"
                     )
                     return
                 }

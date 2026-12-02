@@ -38,14 +38,15 @@ class UnavailableNoticeSentReceiver : BroadcastReceiver() {
     }
 
     private fun handleSentCallback(context: Context, id: String, index: Int, count: Int, sendResultCode: Int) {
+        val prefs = context.getSharedPreferences(StorageConstants.PREF_UNAVAILABLE_SMS_PARTS, Context.MODE_PRIVATE)
+        val key = "parts_$id"
         if (sendResultCode != Activity.RESULT_OK || count < 1 || index !in 0 until count) {
+            prefs.edit().remove(key).commit()
             UnavailableCardManager.finish(context, id, false)
             return
         }
-        val prefs = context.getSharedPreferences(StorageConstants.PREF_UNAVAILABLE_SMS_PARTS, Context.MODE_PRIVATE)
-        val key = "parts_$id"
         val received = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
-        received.add(index.toString())
+        if (!received.add(index.toString())) return
         if (received.size >= count) {
             prefs.edit().remove(key).commit()
             UnavailableCardManager.finish(context, id, true)

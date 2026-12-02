@@ -19,7 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -27,13 +26,14 @@ import java.io.File
 import java.util.zip.ZipFile
 
 /**
- * Exhaustive Robolectric tests for the 5-message outgoing Card/Loan SMS Archive specification:
+ * Exhaustive Robolectric tests for the per-recipient 5-message outgoing Card/Loan SMS Archive:
  * 1. Exact pattern parsing for both card & loan templates + rejection of non-matching messages.
  * 2. Outgoing-only filtering (never saves incoming SMS).
- * 3. Strict 5-message rolling cap (6th deletes 1st -> keeps 2,3,4,5,6 newest-first).
+ * 3. Strict 5-message rolling cap PER RECIPIENT (6th for person A deletes ONLY person A's oldest,
+ *    never touching person B or person C; +967/00967/077 formats normalize to the same person).
  * 4. Deduplication by card number (no duplicate entries).
- * 5. Read-only phone SMS sync (never deletes or modifies phone SMS provider).
- * 6. Compact backups & legacy DB upgrade pruning to max 5 matching records.
+ * 5. Read-only phone SMS sync (never deletes or modifies phone SMS provider) keeping latest 5 per person.
+ * 6. Compact backups & legacy DB upgrade pruning to max 5 matching records per recipient.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -88,9 +88,13 @@ class SmsArchiveLatestFiveRobolectricTest {
     }
 
     @Test
-    fun `archive keeps strictly latest 5 matching outgoing messages and auto-deletes oldest on 6th`() {
+    fun `archive keeps latest 5 per recipient independently and never evicts other recipients`() {
         SmsArchiveDb(context).use { db ->
-            // Insert 1..5
+            val personA = "771111111"
+            val personB = "772222222"
+            val personC = "773333333"
+
+            // Insert 5 messages for Person A
             for (i in 1..5) {
                 val body = if (i % 2 == 0) {
                     "شبكة الكامل - سلفة ${i * 100} ريال - رقم الكرت👇\n410000000$i"
@@ -101,8 +105,8 @@ class SmsArchiveLatestFiveRobolectricTest {
                     listOf(
                         ArchivedSms(
                             id = i.toLong(),
-                            threadId = i.toLong(),
-                            address = "77000000$i",
+                            threadId = 10L,
+                            address = personA,
                             body = body,
                             date = 1_700_000_000_000L + i * 60_000L,
                             type = Telephony.Sms.MESSAGE_TYPE_SENT
@@ -111,7 +115,41 @@ class SmsArchiveLatestFiveRobolectricTest {
                 )
             }
             assertEquals(5, db.count())
-            assertEquals(listOf(5L, 4L, 3L, 2L, 1L), db.latestMessages().map { it.id })
+            assertEquals(1, db.recipientCount())
+            assertEquals(listOf(5L, 4L, 3L, 2L, 1L), db.messagesForRecipient(personA).map { it.id })
+
+            // Insert 5 messages for Person B and 3 messages for Person C -> ALL 13 must be retained!
+            val batchBC = mutableListOf<ArchivedSms>()
+            for (i in 1..5) {
+                batchBC.add(
+                    ArchivedSms(
+                        id = 20L + i,
+                        threadId = 20L,
+                        address = personB,
+                        body = "شبكة الكامل - كرت 200 ريال\nرقم الكرت👈420000000$i",
+                        date = 1_700_001_000_000L + i * 60_000L,
+                        type = Telephony.Sms.MESSAGE_TYPE_SENT
+                    )
+                )
+            }
+            for (i in 1..3) {
+                batchBC.add(
+                    ArchivedSms(
+                        id = 30L + i,
+                        threadId = 30L,
+                        address = personC,
+                        body = "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈430000000$i",
+                        date = 1_700_002_000_000L + i * 60_000L,
+                        type = Telephony.Sms.MESSAGE_TYPE_SENT
+                    )
+                )
+            }
+            db.upsertBatch(batchBC)
+            assertEquals(13, db.count())
+            assertEquals(3, db.recipientCount())
+            assertEquals(5, db.messagesForRecipient(personA).size)
+            assertEquals(5, db.messagesForRecipient(personB).size)
+            assertEquals(3, db.messagesForRecipient(personC).size)
 
             // Non-matching outgoing & incoming matching messages MUST be ignored
             db.upsertBatch(
@@ -120,94 +158,116 @@ class SmsArchiveLatestFiveRobolectricTest {
                     ArchivedSms(100L, 100L, "778888888", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈9999999999", 1_700_009_500_000L, Telephony.Sms.MESSAGE_TYPE_INBOX)
                 )
             )
-            assertEquals(5, db.count())
-            assertEquals(listOf(5L, 4L, 3L, 2L, 1L), db.latestMessages().map { it.id })
+            assertEquals(13, db.count())
 
-            // Insert 6th matching outgoing message -> 1st MUST be deleted, leaving 6,5,4,3,2 (newest -> oldest)
+            // Insert 6th message for Person A using +967 prefix -> deletes ONLY Person A's oldest (#1),
+            // leaving Person A with [6,5,4,3,2] and Person B (5) & Person C (3) completely untouched!
             db.upsertBatch(
                 listOf(
                     ArchivedSms(
                         id = 6L,
-                        threadId = 6L,
-                        address = "770000006",
+                        threadId = 10L,
+                        address = "+967$personA",
                         body = "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈4100000006",
-                        date = 1_700_000_000_000L + 6 * 60_000L,
+                        date = 1_700_003_000_000L,
                         type = Telephony.Sms.MESSAGE_TYPE_SENT
                     )
                 )
             )
-            val afterSixth = db.latestMessages()
-            assertEquals(5, db.count())
-            assertEquals(listOf(6L, 5L, 4L, 3L, 2L), afterSixth.map { it.id })
-            assertEquals("4100000006", afterSixth.first().cardNumber)
-            assertEquals(250, afterSixth.first().amount)
-            assertEquals("770000006", afterSixth.first().address)
-            assertFalse(afterSixth.first().isLoan)
-            assertTrue(afterSixth[2].isLoan) // id 4 was loan
+            assertEquals(13, db.count())
+            assertEquals(3, db.recipientCount())
+            val personAMsgs = db.messagesForRecipient(personA)
+            assertEquals(listOf(6L, 5L, 4L, 3L, 2L), personAMsgs.map { it.id })
+            assertEquals("4100000006", personAMsgs.first().cardNumber)
+            assertEquals(250, personAMsgs.first().amount)
+            assertFalse(personAMsgs.first().isLoan)
+            assertTrue(personAMsgs[2].isLoan) // id 4 was loan
+            // Person B and C untouched
+            assertEquals(listOf(25L, 24L, 23L, 22L, 21L), db.messagesForRecipient(personB).map { it.id })
+            assertEquals(listOf(33L, 32L, 31L), db.messagesForRecipient(personC).map { it.id })
 
             // Duplicate card number MUST NOT duplicate rows or evict another message
             db.upsertBatch(
                 listOf(
                     ArchivedSms(
                         id = 60L,
-                        threadId = 6L,
-                        address = "770000006",
+                        threadId = 10L,
+                        address = "00967$personA",
                         body = "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈4100000006",
-                        date = 1_700_000_000_000L + 6 * 60_000L + 1000L,
+                        date = 1_700_003_001_000L,
                         type = Telephony.Sms.MESSAGE_TYPE_SENT
                     )
                 )
             )
-            assertEquals(5, db.count())
-            assertEquals(listOf("4100000006", "4100000005", "4100000004", "4100000003", "4100000002"), db.latestMessages().map { it.cardNumber })
+            assertEquals(13, db.count())
+            assertEquals(
+                listOf("4100000006", "4100000005", "4100000004", "4100000003", "4100000002"),
+                db.messagesForRecipient(personA).map { it.cardNumber }
+            )
         }
     }
 
     @Test
-    fun `sync reads outgoing SMS read-only never deletes from phone SMS provider and caps at 5`() {
+    fun `sync reads outgoing SMS read-only never deletes from phone SMS provider and caps at 5 per recipient`() {
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
 
-        val fakeRows = mutableListOf<FakeSmsRow>(
-            // Incoming SMS (must be ignored)
+        val fakeRows = mutableListOf(
+            // Incoming & non-matching outgoing (must be ignored)
             FakeSmsRow(1, 1, "Jawali", "تم استلام 100 ريال", 1_700_000_001_000L, Telephony.Sms.MESSAGE_TYPE_INBOX),
-            // Outgoing non-matching SMS (must be ignored)
             FakeSmsRow(2, 2, "771000000", "أهلاً بك", 1_700_000_002_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
-            // 6 matching outgoing card/loan SMS
-            FakeSmsRow(3, 3, "771111111", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈1111111111", 1_700_000_010_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
-            FakeSmsRow(4, 4, "772222222", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n2222222222", 1_700_000_020_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
-            FakeSmsRow(5, 5, "773333333", "شبكة الكامل - كرت 200 ريال\nرقم الكرت👈3333333333", 1_700_000_030_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
-            FakeSmsRow(6, 6, "774444444", "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈4444444444", 1_700_000_040_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
-            FakeSmsRow(7, 7, "775555555", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n5555555555", 1_700_000_050_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
-            FakeSmsRow(8, 8, "776666666", "شبكة الكامل - كرت 500 ريال\nرقم الكرت👈6666666666", 1_700_000_060_000L, Telephony.Sms.MESSAGE_TYPE_SENT)
+            // Person A: 7 matching outgoing SMS -> archive keeps latest 5 (A3..A7)
+            FakeSmsRow(11, 10, "771111111", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈1111111001", 1_700_000_011_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(12, 10, "771111111", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈1111111002", 1_700_000_012_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(13, 10, "771111111", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈1111111003", 1_700_000_013_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(14, 10, "+967771111111", "شبكة الكامل - كرت 200 ريال\nرقم الكرت👈1111111004", 1_700_000_014_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(15, 10, "771111111", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n1111111005", 1_700_000_015_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(16, 10, "771111111", "شبكة الكامل - كرت 250 ريال\nرقم الكرت👈1111111006", 1_700_000_016_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(17, 10, "771111111", "شبكة الكامل - كرت 500 ريال\nرقم الكرت👈1111111007", 1_700_000_017_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            // Person B: 6 matching outgoing SMS -> archive keeps latest 5 (B2..B6)
+            FakeSmsRow(21, 20, "772222222", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈2222222001", 1_700_000_021_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(22, 20, "772222222", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈2222222002", 1_700_000_022_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(23, 20, "772222222", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈2222222003", 1_700_000_023_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(24, 20, "772222222", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈2222222004", 1_700_000_024_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(25, 20, "772222222", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈2222222005", 1_700_000_025_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(26, 20, "772222222", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈2222222006", 1_700_000_026_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            // Person C: 2 matching outgoing SMS -> keeps both (C1..C2)
+            FakeSmsRow(31, 30, "773333333", "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈3333333001", 1_700_000_031_000L, Telephony.Sms.MESSAGE_TYPE_SENT),
+            FakeSmsRow(32, 30, "773333333", "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n3333333002", 1_700_000_032_000L, Telephony.Sms.MESSAGE_TYPE_SENT)
         )
 
         val provider = FakeSmsContentProvider(fakeRows)
         org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("sms", provider)
 
         val imported1 = SmsArchiveSync.run(context)
-        assertEquals(5, imported1)
+        assertEquals(12, imported1) // 5 (A) + 5 (B) + 2 (C)
         assertEquals(0, provider.deleteCalls)
         assertEquals(0, provider.updateCalls)
-        assertEquals(8, fakeRows.size) // Phone SMS untouched!
+        assertEquals(17, fakeRows.size) // Phone SMS untouched!
 
         SmsArchiveDb(context).use { db ->
-            val saved = db.latestMessages()
-            assertEquals(5, saved.size)
+            assertEquals(12, db.count())
+            assertEquals(3, db.recipientCount())
             assertEquals(
-                listOf("6666666666", "5555555555", "4444444444", "3333333333", "2222222222"),
-                saved.map { it.cardNumber }
+                listOf("1111111007", "1111111006", "1111111005", "1111111004", "1111111003"),
+                db.messagesForRecipient("771111111").map { it.cardNumber }
             )
-            assertEquals(500, saved[0].amount)
-            assertEquals("كرت", saved[0].typeLabelAr)
-            assertEquals("سلفة", saved[1].typeLabelAr)
+            assertEquals(
+                listOf("2222222006", "2222222005", "2222222004", "2222222003", "2222222002"),
+                db.messagesForRecipient("772222222").map { it.cardNumber }
+            )
+            assertEquals(
+                listOf("3333333002", "3333333001"),
+                db.messagesForRecipient("773333333").map { it.cardNumber }
+            )
         }
 
-        // Now a 7th matching outgoing SMS arrives on the phone -> archive auto-deletes oldest ("2222222222")
+        // New 8th message arrives for Person A -> evicts ONLY Person A's oldest ("1111111003"),
+        // leaving Person B (5) and Person C (2) untouched!
         fakeRows.add(
             FakeSmsRow(
-                9, 9, "777777777",
-                "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈7777777777",
-                1_700_000_070_000L,
+                33, 10, "771111111",
+                "شبكة الكامل - كرت 100 ريال\nرقم الكرت👈1111111008",
+                1_700_000_040_000L,
                 Telephony.Sms.MESSAGE_TYPE_SENT
             )
         )
@@ -215,20 +275,22 @@ class SmsArchiveLatestFiveRobolectricTest {
         assertEquals(1, imported2)
         assertEquals(0, provider.deleteCalls)
         assertEquals(0, provider.updateCalls)
-        assertEquals(9, fakeRows.size) // Phone SMS STILL completely untouched!
+        assertEquals(18, fakeRows.size) // Phone SMS STILL completely untouched!
 
         SmsArchiveDb(context).use { db ->
-            val saved = db.latestMessages()
-            assertEquals(5, saved.size)
+            assertEquals(12, db.count())
+            assertEquals(3, db.recipientCount())
             assertEquals(
-                listOf("7777777777", "6666666666", "5555555555", "4444444444", "3333333333"),
-                saved.map { it.cardNumber }
+                listOf("1111111008", "1111111007", "1111111006", "1111111005", "1111111004"),
+                db.messagesForRecipient("771111111").map { it.cardNumber }
             )
+            assertEquals(5, db.messagesForRecipient("772222222").size)
+            assertEquals(2, db.messagesForRecipient("773333333").size)
         }
     }
 
     @Test
-    fun `legacy v1 database upgrade and backup strictly prune to latest 5 matching outgoing SMS`() {
+    fun `legacy v1 database upgrade and backup strictly prune to latest 5 matching outgoing SMS per recipient`() {
         val dbFile = context.getDatabasePath(StorageConstants.SMS_ARCHIVE_DB_NAME)
         dbFile.parentFile?.mkdirs()
         val raw = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
@@ -236,17 +298,25 @@ class SmsArchiveLatestFiveRobolectricTest {
             raw.execSQL(
                 "CREATE TABLE sms_archive(id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL, address TEXT NOT NULL, body TEXT NOT NULL, date INTEGER NOT NULL, type INTEGER NOT NULL)"
             )
-            // Insert 50 noise rows + 10 matching outgoing card rows
+            // Insert 50 noise rows
             for (i in 1..50) {
                 raw.execSQL(
                     "INSERT INTO sms_archive VALUES ($i, $i, 'Jawali', 'رسالة حوالة قديمة رقم $i', ${1_700_000_000_000L + i}, 1)"
                 )
             }
-            for (i in 1..10) {
+            // Insert 7 matching rows for Person A and 6 matching rows for Person B
+            for (i in 1..7) {
                 val id = 100 + i
                 val body = "شبكة الكامل - كرت ${i * 50} ريال\nرقم الكرت👈50000000${i.toString().padStart(2, '0')}"
                 raw.execSQL(
-                    "INSERT INTO sms_archive VALUES ($id, $id, '7710000$i', '$body', ${1_700_001_000_000L + i * 1000L}, 2)"
+                    "INSERT INTO sms_archive VALUES ($id, 10, '771000001', '$body', ${1_700_001_000_000L + i * 1000L}, 2)"
+                )
+            }
+            for (i in 1..6) {
+                val id = 200 + i
+                val body = "شبكة الكامل - كرت ${i * 50} ريال\nرقم الكرت👈60000000${i.toString().padStart(2, '0')}"
+                raw.execSQL(
+                    "INSERT INTO sms_archive VALUES ($id, 20, '772000002', '$body', ${1_700_002_000_000L + i * 1000L}, 2)"
                 )
             }
             raw.version = 1
@@ -254,16 +324,21 @@ class SmsArchiveLatestFiveRobolectricTest {
             raw.close()
         }
 
-        // Opening SmsArchiveDb triggers v1 -> v2 upgrade and prunes everything down to latest 5
+        // Opening SmsArchiveDb triggers v1 -> v3 upgrade and prunes EACH recipient down to latest 5 (5 + 5 = 10)
         SmsArchiveDb(context).use { db ->
-            assertEquals(5, db.count())
+            assertEquals(10, db.count())
+            assertEquals(2, db.recipientCount())
             assertEquals(
-                listOf("5000000010", "5000000009", "5000000008", "5000000007", "5000000006"),
-                db.latestMessages().map { it.cardNumber }
+                listOf("5000000007", "5000000006", "5000000005", "5000000004", "5000000003"),
+                db.messagesForRecipient("771000001").map { it.cardNumber }
+            )
+            assertEquals(
+                listOf("6000000006", "6000000005", "6000000004", "6000000003", "6000000002"),
+                db.messagesForRecipient("772000002").map { it.cardNumber }
             )
         }
 
-        // Creating standalone archive backup ZIP verifies strictly <= 5 rows inside ZIP
+        // Creating standalone archive backup ZIP verifies strictly <= 5 rows PER RECIPIENT inside ZIP (10 total)
         val zipFile = SmsArchiveBackup.create(context)
         assertTrue(zipFile.exists() && zipFile.length() > 0L)
         val extracted = File(context.cacheDir, "verified_compact.db").apply { delete() }
@@ -276,7 +351,15 @@ class SmsArchiveLatestFiveRobolectricTest {
         try {
             check.rawQuery("SELECT COUNT(*) FROM sms_archive", null).use { c ->
                 assertTrue(c.moveToFirst())
-                assertEquals(5, c.getInt(0))
+                assertEquals(10, c.getInt(0))
+            }
+            check.rawQuery("SELECT recipient_key, COUNT(*) FROM sms_archive GROUP BY recipient_key", null).use { c ->
+                var groups = 0
+                while (c.moveToNext()) {
+                    groups++
+                    assertEquals(5, c.getInt(1))
+                }
+                assertEquals(2, groups)
             }
         } finally {
             check.close()

@@ -182,9 +182,12 @@ class AlKamelBackgroundService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         super.onTimeout(startId, fgsType)
         val app = applicationContext
-        Log.w(TAG, "Foreground service reached system dataSync timeout; scheduling worker and stopping safely")
+        Log.w(TAG, "Foreground service reached system dataSync timeout; handing off to WorkManager and stopping safely")
+        cancelContestExpiryWake()
         if (shouldRun(app)) {
+            CardQueueFlushWorker.ensureWatchdogScheduled(app)
             CardQueueFlushWorker.schedule(app)
+            runCatching { ContestManager.scheduleBackgroundSettlement(app) }
         }
         stopSelf(startId)
     }
@@ -303,6 +306,7 @@ class CardQueueFlushWorker(
 
     override fun doWork(): Result {
         val app = applicationContext
+        val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:queue_worker", 30_000L)
         return try {
             CardStore.initializeFiles(app)
             runCatching { SimRouting.activeSimSlots(app) }
@@ -313,6 +317,8 @@ class CardQueueFlushWorker(
         } catch (e: Exception) {
             Log.e(TAG, "Background queue flush worker failed", e)
             Result.retry()
+        } finally {
+            BackgroundWakeLock.release(wakeLock)
         }
     }
 }

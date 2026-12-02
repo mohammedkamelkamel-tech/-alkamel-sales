@@ -241,7 +241,7 @@ class Phase9QaDataMigrationIndependenceTest {
             }
             assertEquals(100, OperationLog.recent(context, 100).size)
 
-            // 500 candidate SMS messages processed -> archive stays strictly capped at latest 5 matching outgoing messages
+            // 500 candidate SMS across 50 distinct recipients (10 each) -> strictly latest 5 PER RECIPIENT (50 * 5 = 250)
             val archiveDb = SmsArchiveDb(context)
             val rows = (1..500).map { idx ->
                 ArchivedSms(
@@ -254,7 +254,9 @@ class Phase9QaDataMigrationIndependenceTest {
                 )
             }
             archiveDb.upsertBatch(rows)
-            assertEquals(5, archiveDb.count())
+            assertEquals(250, archiveDb.count())
+            assertEquals(50, archiveDb.recipientCount())
+            assertEquals(5, archiveDb.messagesForRecipient("773000000").size)
             assertEquals(1, archiveDb.search("66000500").size)
             assertEquals("66000500", archiveDb.latestMessages().first().cardNumber)
             archiveDb.close()

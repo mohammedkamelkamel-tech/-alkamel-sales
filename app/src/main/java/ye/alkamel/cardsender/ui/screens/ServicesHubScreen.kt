@@ -351,7 +351,7 @@ fun ServicesHubScreen(
             item {
                 FeatureActionCard(
                     title = stringResource(R.string.action_open_sms_archive),
-                    subtitle = "أرشيف أحدث 5 رسائل صادرة مطابقة لصيغة إرسال الكروت",
+                    subtitle = "أرشيف أحدث 5 رسائل صادرة لكل شخص مطابقة لصيغة إرسال الكروت",
                     icon = AlKamelIcons.SmsArchive,
                     accentColor = AlkamelColors.BrandOrangeBright,
                     onClick = { context.startActivity(Intent(context, SmsArchiveActivity::class.java)) },

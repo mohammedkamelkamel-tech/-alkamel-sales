@@ -11,6 +11,8 @@ import java.util.concurrent.Executors
 
 class LoanSmsSentReceiver : BroadcastReceiver() {
     companion object {
+        const val EXTRA_PART_INDEX = "loan_part_index"
+        const val EXTRA_PART_COUNT = "loan_part_count"
         private val executor = Executors.newSingleThreadExecutor()
     }
 
@@ -20,19 +22,21 @@ class LoanSmsSentReceiver : BroadcastReceiver() {
         val card = intent.getStringExtra("loan_card").orEmpty()
         val sim = intent.getIntExtra("loan_sim", 1)
         val amount = intent.getIntExtra("loan_amount", LoanManager.LOAN_AMOUNT).takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+        val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
+        val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
         val sendResultCode = resultCode
         val app = context.applicationContext
         val pendingResult = goAsync()
         if (pendingResult == null) {
             CardStore.initializeFiles(app)
-            handleSentCallback(app, id, phone, card, sim, amount, sendResultCode)
+            handleSentCallback(app, id, phone, card, sim, amount, sendResultCode, partIndex, partCount)
             return
         }
         executor.execute {
             val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:loan_sms_sent", 15_000L)
             try {
                 CardStore.initializeFiles(app)
-                handleSentCallback(app, id, phone, card, sim, amount, sendResultCode)
+                handleSentCallback(app, id, phone, card, sim, amount, sendResultCode, partIndex, partCount)
             } catch (e: Exception) {
                 Log.e("AlKamelLoan", "LoanSmsSentReceiver callback error", e)
             } finally {
@@ -49,16 +53,34 @@ class LoanSmsSentReceiver : BroadcastReceiver() {
         card: String,
         sim: Int,
         amount: Int,
-        sendResultCode: Int
+        sendResultCode: Int,
+        partIndex: Int = 0,
+        partCount: Int = 1
     ) {
-        if (!LoanManager.isPendingRequest(context, id)) return
-        if (sendResultCode == Activity.RESULT_OK) {
-            LoanManager.finishRequest(context, id, true)
-            Log.i("AlKamelLoan", "Loan SMS confirmed for $phone (amount=$amount)")
-        } else {
-            if (card.isNotBlank()) CardStore.returnCard(context, amount, card, sim)
-            LoanManager.finishRequest(context, id, false)
-            Log.w("AlKamelLoan", "Loan SMS failed for $phone; card returned to stock (amount=$amount, result=$sendResultCode)")
+        val prefs = context.getSharedPreferences(StorageConstants.PREF_SMS_SENT_PARTS, Context.MODE_PRIVATE)
+        val key = "loan_parts_$id"
+        if (!LoanManager.isPendingRequest(context, id)) {
+            prefs.edit().remove(key).commit()
+            return
         }
+        if (sendResultCode != Activity.RESULT_OK || partCount < 1 || partIndex !in 0 until partCount) {
+            prefs.edit().remove(key).commit()
+            LoanManager.finishRequest(context, id, false)
+            Log.w("AlKamelLoan", "Loan SMS failed for $phone; card stays locked in global ledger (amount=$amount, result=$sendResultCode)")
+            return
+        }
+        if (partCount > 1) {
+            val received = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+            if (!received.add(partIndex.toString())) return
+            if (received.size < partCount) {
+                prefs.edit().putStringSet(key, received).commit()
+                return
+            }
+            prefs.edit().remove(key).commit()
+        } else {
+            prefs.edit().remove(key).commit()
+        }
+        LoanManager.finishRequest(context, id, true)
+        Log.i("AlKamelLoan", "Loan SMS confirmed for $phone (amount=$amount)")
     }
 }

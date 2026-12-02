@@ -278,41 +278,57 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
         val sendRoute = SimRouting.resolveForSending(context, sim, subscriptionId)
-        val effectiveSubId = if (sendRoute.isValid) sendRoute.subscriptionId else subscriptionId
-        val loanId = LoanManager.createPending(context, phone, sim)
-        if (loanId == null) {
-            sendPlainReply(context, sender, sim, effectiveSubId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
+        if (!sendRoute.isValid) {
+            Log.w(TAG, "Loan request skipped before card draw: ${sendRoute.errorMessage}")
             return
         }
-        val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, sim)
+        val effectiveSim = sendRoute.sim
+        val effectiveSubId = sendRoute.subscriptionId
+        val loanId = LoanManager.createPending(context, phone, effectiveSim)
+        if (loanId == null) {
+            sendPlainReply(context, sender, effectiveSim, effectiveSubId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
+            return
+        }
+        val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, effectiveSim)
         if (card.isNullOrBlank()) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, sim, effectiveSubId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
+            sendPlainReply(context, sender, effectiveSim, effectiveSubId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
             return
         }
         LoanManager.attachCard(context, loanId, card)
         try {
-            if (!sendRoute.isValid) {
-                throw IllegalStateException(sendRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة لإرسال السلفة")
-            }
             val message = "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n$card"
             val manager = SimRouting.smsManagerForSubscription(context, effectiveSubId)
-            val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
-                action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId"
-                putExtra("loan_id", loanId)
-                putExtra("loan_phone", phone)
-                putExtra("loan_card", card)
-                putExtra("loan_sim", sim)
+            val parts = manager.divideMessage(message)
+            val sentIntents = ArrayList<android.app.PendingIntent>(parts.size)
+            parts.indices.forEach { partIndex ->
+                val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
+                    action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId.$partIndex"
+                    putExtra("loan_id", loanId)
+                    putExtra("loan_phone", phone)
+                    putExtra("loan_card", card)
+                    putExtra("loan_sim", effectiveSim)
+                    putExtra("loan_amount", LoanManager.LOAN_AMOUNT)
+                    putExtra(LoanSmsSentReceiver.EXTRA_PART_INDEX, partIndex)
+                    putExtra(LoanSmsSentReceiver.EXTRA_PART_COUNT, parts.size)
+                }
+                sentIntents.add(
+                    android.app.PendingIntent.getBroadcast(
+                        context,
+                        ("$loanId:$partIndex").hashCode(),
+                        callback,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
             }
-            val pending = android.app.PendingIntent.getBroadcast(
-                context, loanId.hashCode(), callback,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-            )
-            manager.sendTextMessage(sender, null, message, pending, null)
+            if (parts.size == 1) {
+                manager.sendTextMessage(sender, null, message, sentIntents[0], null)
+            } else {
+                manager.sendMultipartTextMessage(sender, null, ArrayList(parts), sentIntents, null)
+            }
         } catch (e: Exception) {
-            CardStore.returnCard(context, LoanManager.LOAN_AMOUNT, card, sim)
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, sim, effectiveSubId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
+            sendPlainReply(context, sender, effectiveSim, effectiveSubId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
             Log.e(TAG, "Loan send submission failed", e)
         }
     }

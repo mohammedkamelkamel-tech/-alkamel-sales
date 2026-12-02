@@ -44,7 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alkamel.sales.ui.graphics3d.Interactive3DBentoCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import ye.alkamel.cardsender.CardStore
 import ye.alkamel.cardsender.ContestEntryStatus
 import ye.alkamel.cardsender.ContestManager
@@ -106,17 +108,21 @@ fun ContestScreen(
         questions.any { it.status == ContestQuestionStatus.ACTIVE }
     }
 
-    // Live 1-second countdown ticker while any question is active; auto-settles on expiry!
+    // Live 1-second countdown ticker while any question is active; auto-settles off the main thread on expiry!
     LaunchedEffect(hasActiveQuestions) {
         if (!hasActiveQuestions) return@LaunchedEffect
         while (true) {
             val current = System.currentTimeMillis()
             nowMillis = current
-            if (ContestManager.hasExpiredUnsettledQuestions(context, current)) {
-                val summary = ContestManager.evaluateAndSettleExpired(context, current)
-                if (summary.questionsEvaluated > 0) {
-                    onDataChanged()
+            val evaluatedCount = withContext(Dispatchers.IO) {
+                if (ContestManager.hasExpiredUnsettledQuestions(context, current)) {
+                    ContestManager.evaluateAndSettleExpired(context, current).questionsEvaluated
+                } else {
+                    0
                 }
+            }
+            if (evaluatedCount > 0) {
+                onDataChanged()
             }
             delay(1_000L)
         }

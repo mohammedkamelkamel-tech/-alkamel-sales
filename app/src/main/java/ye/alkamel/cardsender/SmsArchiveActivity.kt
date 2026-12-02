@@ -134,6 +134,8 @@ class SmsArchiveActivity : ComponentActivity() {
         var showRestoreConfirm by remember { mutableStateOf(false) }
 
         var messages by remember { mutableStateOf<List<ArchivedSms>>(emptyList()) }
+        var totalArchivedCount by remember { mutableIntStateOf(0) }
+        var totalRecipientsCount by remember { mutableIntStateOf(0) }
         var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var loadingMessages by remember { mutableStateOf(true) }
 
@@ -143,11 +145,11 @@ class SmsArchiveActivity : ComponentActivity() {
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 if (showToast) {
-                    Toast.makeText(this@SmsArchiveActivity, "اسمح للتطبيق بقراءة SMS لمزامنة آخر 5 رسائل", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@SmsArchiveActivity, "اسمح للتطبيق بقراءة SMS لمزامنة أحدث 5 رسائل لكل شخص", Toast.LENGTH_LONG).show()
                 }
                 return
             }
-            if (showToast) busyMessage = "جارٍ مزامنة أحدث 5 رسائل كروت صادرة…"
+            if (showToast) busyMessage = "جارٍ مزامنة أحدث 5 رسائل كروت صادرة لكل شخص…"
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
                     runCatching { SmsArchiveSync.run(this@SmsArchiveActivity, forceFullScan = forceFull) }
@@ -160,7 +162,7 @@ class SmsArchiveActivity : ComponentActivity() {
                         .apply()
                     refreshKey++
                     if (showToast) {
-                        Toast.makeText(this@SmsArchiveActivity, "تم تحديث أرشيف أحدث 5 رسائل بنجاح", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@SmsArchiveActivity, "تم تحديث أرشيف الرسائل (أحدث 5 لكل شخص) بنجاح", Toast.LENGTH_SHORT).show()
                     }
                 }.onFailure { e ->
                     if (showToast) {
@@ -181,7 +183,7 @@ class SmsArchiveActivity : ComponentActivity() {
             contract = ActivityResultContracts.OpenDocument()
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            busyMessage = "جارٍ التحقق من قاعدة البيانات واستعادة أرشيف آخر 5 رسائل…"
+            busyMessage = "جارٍ التحقق من قاعدة البيانات واستعادة أرشيف أحدث 5 رسائل لكل شخص…"
             scope.launch {
                 val failure = withContext(Dispatchers.IO) {
                     try {
@@ -198,7 +200,7 @@ class SmsArchiveActivity : ComponentActivity() {
                 busyMessage = null
                 refreshKey++
                 if (failure == null) {
-                    Toast.makeText(this@SmsArchiveActivity, "تمت استعادة أرشيف أحدث 5 رسائل بنجاح", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@SmsArchiveActivity, "تمت استعادة أرشيف أحدث 5 رسائل لكل شخص بنجاح", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this@SmsArchiveActivity, failure.message ?: "فشلت الاستعادة", Toast.LENGTH_LONG).show()
                 }
@@ -222,16 +224,22 @@ class SmsArchiveActivity : ComponentActivity() {
 
         LaunchedEffect(refreshKey, searchQuery) {
             loadingMessages = true
-            val (loaded, names) = withContext(Dispatchers.IO) {
+            val (loaded, names, totalMsgs, totalRecipients) = withContext(Dispatchers.IO) {
                 val list = runCatching { db.latestMessages(searchQuery) }.getOrDefault(emptyList())
+                val countAll = runCatching { db.count() }.getOrDefault(list.size)
+                val recipientsAll = runCatching { db.recipientCount() }.getOrDefault(
+                    list.map { it.effectiveRecipientKey }.distinct().size
+                )
                 val resolved = mutableMapOf<String, String>()
                 list.asSequence().map { it.address }.distinct().forEach { addr ->
                     contactName(addr)?.let { resolved[addr] = it }
                 }
-                list to resolved
+                ArchiveLoadResult(list, resolved, countAll, recipientsAll)
             }
             messages = loaded
             contactNames = names
+            totalArchivedCount = totalMsgs
+            totalRecipientsCount = totalRecipients
             loadingMessages = false
         }
 
@@ -250,7 +258,7 @@ class SmsArchiveActivity : ComponentActivity() {
         val backupLine = if (lastBackup > 0L) {
             "آخر نسخة للأرشيف: ${ArabicTextFormat.ltr(formatDate(lastBackup))}"
         } else {
-            "النسخ الاحتياطي للأرشيف يحفظ أحدث 5 رسائل فقط لتقليل الحجم"
+            "النسخ الاحتياطي للأرشيف يحفظ أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل لكل شخص لتقليل الحجم"
         }
         val hasReadSms = ContextCompat.checkSelfPermission(
             this@SmsArchiveActivity, Manifest.permission.READ_SMS
@@ -272,10 +280,15 @@ class SmsArchiveActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 AlKamelTopBar(
-                    title = "أرشيف رسائل الكروت (أحدث 5)",
-                    subtitle = "الرسائل الصادرة المطابقة فقط • لا يحذف من الهاتف",
+                    title = "أرشيف رسائل الكروت",
+                    subtitle = "أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل لكل شخص • لا يحذف من الهاتف",
                     onBack = { finish() }
                 )
+
+                val perRecipientTotals = remember(messages) {
+                    messages.groupingBy { it.effectiveRecipientKey }.eachCount()
+                }
+                val shownRecipientsCount = remember(perRecipientTotals) { perRecipientTotals.size }
 
                 LazyColumn(
                     modifier = Modifier
@@ -299,11 +312,11 @@ class SmsArchiveActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "سعة الأرشيف المحدودة",
+                                    text = "أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل لكل شخص",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 AlKamelBadge(
-                                    label = "${ArabicTextFormat.number(messages.size)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES}",
+                                    label = "${ArabicTextFormat.number(totalArchivedCount)} رسالة • ${ArabicTextFormat.number(totalRecipientsCount)} مستلم",
                                     tone = BadgeTone.INFO,
                                     showDot = false
                                 )
@@ -322,13 +335,13 @@ class SmsArchiveActivity : ComponentActivity() {
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "عند وصول رسالة جديدة يُحذف الأقدم من قاعدة بيانات التطبيق فقط دون المساس برسائل الهاتف.",
+                                text = "عند وصول رسالة جديدة لشخص معيّن تُحذف الرسالة الأقدم الخاصة به فقط إذا تجاوزت ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل، دون حذف رسائل الآخرين ودون المساس برسائل الهاتف.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
                             AlKamelPrimaryButton(
-                                text = "مزامنة أحدث 5 رسائل الآن",
+                                text = "مزامنة أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل لكل شخص",
                                 icon = AlKamelIcons.Refresh,
                                 enabled = busyMessage == null,
                                 modifier = Modifier.fillMaxWidth(),
@@ -393,21 +406,21 @@ class SmsArchiveActivity : ComponentActivity() {
 
                     item {
                         SectionHeader(
-                            title = "أحدث الرسائل الصادرة المطابقة (${ArabicTextFormat.number(messages.size)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES})"
+                            title = "الرسائل المحفوظة (${ArabicTextFormat.number(messages.size)} رسالة • ${ArabicTextFormat.number(shownRecipientsCount)} مستلم • بحد ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} لكل شخص)"
                         )
                     }
 
                     if (loadingMessages && messages.isEmpty()) {
-                        item { AlKamelLoadingIndicator(message = "جارٍ تحميل أحدث 5 رسائل…") }
+                        item { AlKamelLoadingIndicator(message = "جارٍ تحميل أرشيف أحدث 5 رسائل لكل شخص…") }
                     } else if (messages.isEmpty()) {
                         item {
                             AlKamelEmptyState(
                                 icon = AlKamelIcons.SmsArchive,
                                 title = if (hasReadSms) "لا توجد رسائل كروت مطابقة محفوظة بعد" else "يلزم إذن قراءة رسائل SMS",
                                 description = if (hasReadSms) {
-                                    "يحفظ هذا الأرشيف أحدث 5 رسائل صادرة تطابق صيغة كرت أو سلفة شبكة الكامل فقط."
+                                    "يحفظ هذا الأرشيف أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل صادرة لكل شخص تطابق صيغة كرت أو سلفة شبكة الكامل فقط."
                                 } else {
-                                    "اسمح للتطبيق بقراءة الرسائل لعرض أحدث 5 رسائل كروت صادرة."
+                                    "اسمح للتطبيق بقراءة الرسائل لعرض أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل كروت صادرة لكل شخص."
                                 },
                                 actionLabel = if (hasReadSms) "مزامنة الآن" else null,
                                 onAction = if (hasReadSms) ({ triggerSync(forceFull = true, showToast = true) }) else null
@@ -421,6 +434,7 @@ class SmsArchiveActivity : ComponentActivity() {
                             } else {
                                 ArabicTextFormat.ltr(msg.address)
                             }
+                            val personSavedCount = perRecipientTotals[msg.effectiveRecipientKey] ?: 1
                             AlKamelCard(
                                 modifier = Modifier
                                     .testTag("archive_msg_card_${msg.id}")
@@ -457,11 +471,23 @@ class SmsArchiveActivity : ComponentActivity() {
 
                                 Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
 
-                                Text(
-                                    text = "المستلم: $recipientDisplay",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "المستلم: $recipientDisplay",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AlKamelBadge(
+                                        label = "${ArabicTextFormat.number(personSavedCount)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT}",
+                                        tone = BadgeTone.NEUTRAL,
+                                        showDot = false
+                                    )
+                                }
 
                                 Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
 
@@ -515,8 +541,8 @@ class SmsArchiveActivity : ComponentActivity() {
 
         if (showRestoreConfirm) {
             AlKamelConfirmDialog(
-                title = "استعادة أرشيف آخر 5 رسائل",
-                message = "سيتم التحقق من سلامة قاعدة البيانات واستعادة أحدث 5 رسائل مطابقة فقط دون المساس بالمخزون أو المبيعات أو رسائل الهاتف.",
+                title = "استعادة أرشيف رسائل الكروت",
+                message = "سيتم التحقق من سلامة قاعدة البيانات واستعادة أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل مطابقة لكل شخص فقط دون المساس بالمخزون أو المبيعات أو رسائل الهاتف.",
                 confirmLabel = "اختيار ملف ZIP",
                 isDestructive = true,
                 onConfirm = {
@@ -609,4 +635,11 @@ class SmsArchiveActivity : ComponentActivity() {
 
     private fun formatDate(time: Long): String =
         SimpleDateFormat("yyyy/MM/dd  hh:mm a", Locale.US).format(Date(time))
+
+    private data class ArchiveLoadResult(
+        val messages: List<ArchivedSms>,
+        val contactNames: Map<String, String>,
+        val totalMessages: Int,
+        val totalRecipients: Int
+    )
 }

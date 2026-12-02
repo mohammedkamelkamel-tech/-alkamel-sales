@@ -104,7 +104,7 @@ object PendingQueue {
     fun markRetryable(context:Context,id:String,error:String=""):Boolean=lock.withLock{
         val rows=read(context)
         if(rows.none{it.id==id}) return false
-        val clean=error.replace("|"," ").replace("\\n"," ").replace("\\r"," ")
+        val clean=error.replace("|"," ").replace("\n"," ").replace("\r"," ")
         write(context,rows.map{if(it.id==id)it.copy(state="RETRYABLE",error=clean)else it})
         true
     }

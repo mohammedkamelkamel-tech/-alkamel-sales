@@ -331,10 +331,12 @@ object QuickCardDispatcher {
         }
         val bucket = nowMillis / 10_000L
         val fingerprint = "credit_spend_${safeSim}_${cardAmount}_${phone}_$bucket"
-        if (SmsDedup.wasProcessed(context, fingerprint)) {
+        if (SmsDedup.wasProcessed(context, fingerprint) ||
+            PendingQueue.pending(context).any { it.fingerprint == fingerprint }
+        ) {
             return DispatchOutcome(
                 success = false,
-                message = "تم تنفيذ هذا الصرف مسبقاً؛ مُنع التكرار تلقائياً",
+                message = "تم تنفيذ هذا الصرف مسبقاً أو ما زال في طابور الإرسال؛ مُنع التكرار تلقائياً",
                 duplicateBlocked = true
             )
         }
@@ -397,6 +399,9 @@ object QuickCardDispatcher {
         if (phone.length < 7) {
             return DispatchOutcome(false, "أدخل رقم جوال صحيحاً (7 أرقام على الأقل)")
         }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return DispatchOutcome(false, "يلزم منح صلاحية إرسال الرسائل SMS قبل صرف السلفة")
+        }
         val safeSim = SimRouting.normalizeSim(sim)
         val available = CardStore.count(context, amount, safeSim)
         if (available <= 0) {
@@ -427,26 +432,37 @@ object QuickCardDispatcher {
         return try {
             val message = "شبكة الكامل - سلفة $amount ريال - رقم الكرت👇\n$card"
             val manager = SimRouting.smsManagerForSubscription(context, simResolution.subscriptionId)
-            val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
-                action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId"
-                putExtra("loan_id", loanId)
-                putExtra("loan_phone", phone)
-                putExtra("loan_card", card)
-                putExtra("loan_sim", safeSim)
-                putExtra("loan_amount", amount)
+            val parts = manager.divideMessage(message)
+            val sentIntents = ArrayList<PendingIntent>(parts.size)
+            parts.indices.forEach { partIndex ->
+                val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
+                    action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId.$partIndex"
+                    putExtra("loan_id", loanId)
+                    putExtra("loan_phone", phone)
+                    putExtra("loan_card", card)
+                    putExtra("loan_sim", safeSim)
+                    putExtra("loan_amount", amount)
+                    putExtra(LoanSmsSentReceiver.EXTRA_PART_INDEX, partIndex)
+                    putExtra(LoanSmsSentReceiver.EXTRA_PART_COUNT, parts.size)
+                }
+                sentIntents.add(
+                    PendingIntent.getBroadcast(
+                        context,
+                        ("$loanId:$partIndex").hashCode(),
+                        callback,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
             }
-            val pending = PendingIntent.getBroadcast(
-                context,
-                loanId.hashCode(),
-                callback,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            manager.sendTextMessage(phone, null, message, pending, null)
+            if (parts.size == 1) {
+                manager.sendTextMessage(phone, null, message, sentIntents[0], null)
+            } else {
+                manager.sendMultipartTextMessage(phone, null, ArrayList(parts), sentIntents, null)
+            }
             DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone")
         } catch (e: Exception) {
-            CardStore.returnCard(context, amount, card, safeSim)
             LoanManager.finishRequest(context, loanId, false)
-            DispatchOutcome(false, "تعذر إرسال رسالة السلفة وأُعيد الكرت للمخزون: ${e.message.orEmpty()}")
+            DispatchOutcome(false, "تعذر إرسال رسالة السلفة وتم تجميد الكرت في دفتر التخصيص لمنع تكرار صرفه: ${e.message.orEmpty()}")
         }
     }
 }

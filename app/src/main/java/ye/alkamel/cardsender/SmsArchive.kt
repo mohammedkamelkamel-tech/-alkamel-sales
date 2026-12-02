@@ -53,7 +53,7 @@ object CardSmsArchiveParser {
         return ParsedCardSms(kind = kind, amount = amount, cardNumber = cardNumber)
     }
 
-    private fun normalizeDigits(input: String): String = buildString(input.length) {
+    internal fun normalizeDigits(input: String): String = buildString(input.length) {
         input.forEach { ch ->
             when (ch) {
                 in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
@@ -66,7 +66,7 @@ object CardSmsArchiveParser {
 
 /**
  * Isolated read-only SMS archive record storing ONLY the latest 5 matching outgoing
- * AlKamel card/loan SMS messages. Never modifies the phone's native SMS provider.
+ * AlKamel card/loan SMS messages PER RECIPIENT. Never modifies the phone's native SMS provider.
  */
 data class ArchivedSms(
     val id: Long,
@@ -77,18 +77,45 @@ data class ArchivedSms(
     val type: Int,
     val amount: Int = 0,
     val cardNumber: String = "",
-    val messageKind: String = CardSmsArchiveParser.KIND_CARD
+    val messageKind: String = CardSmsArchiveParser.KIND_CARD,
+    val recipientKey: String = ""
 ) {
     val isLoan: Boolean get() = messageKind == CardSmsArchiveParser.KIND_LOAN
     val typeLabelAr: String get() = if (isLoan) "سلفة" else "كرت"
+    val effectiveRecipientKey: String
+        get() = recipientKey.ifBlank { SmsArchiveDb.normalizeRecipientKey(address, threadId) }
 }
 
 class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
     context.applicationContext, StorageConstants.SMS_ARCHIVE_DB_NAME, null, DB_VERSION
 ) {
     companion object {
-        const val DB_VERSION = 2
-        const val MAX_ARCHIVED_MESSAGES = 5
+        const val DB_VERSION = 3
+        const val MAX_ARCHIVED_MESSAGES_PER_RECIPIENT = 5
+        /** Alias kept for compatibility; represents the per-recipient retention limit (5 per person). */
+        const val MAX_ARCHIVED_MESSAGES = MAX_ARCHIVED_MESSAGES_PER_RECIPIENT
+
+        /**
+         * Canonical recipient identifier so formatting differences (+967 / 00967 / 0 / spaces / dashes)
+         * for the same person share the same 5-message rolling bucket.
+         */
+        fun normalizeRecipientKey(rawAddress: String, fallbackThreadId: Long = -1L): String {
+            val trimmed = CardSmsArchiveParser.normalizeDigits(rawAddress).trim()
+            val digits = trimmed.filter(Char::isDigit)
+            if (digits.isNotEmpty()) {
+                val yemeni = when {
+                    digits.startsWith("00967") && digits.length == 14 && digits[5] == '7' -> digits.substring(5)
+                    digits.startsWith("967") && digits.length == 12 && digits[3] == '7' -> digits.substring(3)
+                    digits.startsWith("0") && digits.length == 10 && digits[1] == '7' -> digits.substring(1)
+                    digits.length == 9 && digits.startsWith("7") -> digits
+                    else -> null
+                }
+                if (yemeni != null) return yemeni
+                if (digits.length >= 5) return digits.trimStart('0').ifEmpty { digits }
+            }
+            if (trimmed.isNotEmpty()) return trimmed.lowercase(Locale.US)
+            return "thread:$fallbackThreadId"
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -102,13 +129,15 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
                 type INTEGER NOT NULL,
                 amount INTEGER NOT NULL DEFAULT 0,
                 card_number TEXT NOT NULL DEFAULT '',
-                message_kind TEXT NOT NULL DEFAULT 'CARD'
+                message_kind TEXT NOT NULL DEFAULT 'CARD',
+                recipient_key TEXT NOT NULL DEFAULT ''
             )"""
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_thread_date ON sms_archive(thread_id,date)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_address ON sms_archive(address)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_date_id ON sms_archive(date DESC, id DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_card_number ON sms_archive(card_number)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_recipient_date ON sms_archive(recipient_key, date DESC, id DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -144,38 +173,57 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
         if ("message_kind" !in columns) {
             db.execSQL("ALTER TABLE sms_archive ADD COLUMN message_kind TEXT NOT NULL DEFAULT 'CARD'")
         }
+        if ("recipient_key" !in columns) {
+            db.execSQL("ALTER TABLE sms_archive ADD COLUMN recipient_key TEXT NOT NULL DEFAULT ''")
+        }
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_date_id ON sms_archive(date DESC, id DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_card_number ON sms_archive(card_number)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_archive_recipient_date ON sms_archive(recipient_key, date DESC, id DESC)")
     }
 
     /**
      * Inserts ONLY matching outgoing card/loan SMS messages, avoids duplicates by card number,
-     * and automatically deletes the oldest entries so the archive NEVER exceeds 5 rows.
+     * and trims EACH affected recipient independently so every person retains at most their latest 5 messages
+     * without ever deleting messages belonging to other recipients.
      */
     fun upsertBatch(items: List<ArchivedSms>): Int {
         if (items.isEmpty()) return 0
 
-        val normalized = items
+        val parsedUnique = items
             .asSequence()
             .filter { it.type == Telephony.Sms.MESSAGE_TYPE_SENT }
             .mapNotNull { item ->
                 val parsed = CardSmsArchiveParser.parse(item.body) ?: return@mapNotNull null
+                val key = normalizeRecipientKey(item.address, item.threadId)
                 item.copy(
                     amount = parsed.amount,
                     cardNumber = parsed.cardNumber,
-                    messageKind = parsed.kind
+                    messageKind = parsed.kind,
+                    recipientKey = key
                 )
             }
             .sortedWith(compareByDescending<ArchivedSms> { it.date }.thenByDescending { it.id })
             .distinctBy { it.cardNumber }
-            .take(MAX_ARCHIVED_MESSAGES)
             .toList()
+
+        if (parsedUnique.isEmpty()) return 0
+
+        val perRecipientBatchCounts = HashMap<String, Int>()
+        val normalized = ArrayList<ArchivedSms>(parsedUnique.size)
+        for (item in parsedUnique) {
+            val count = perRecipientBatchCounts[item.recipientKey] ?: 0
+            if (count >= MAX_ARCHIVED_MESSAGES_PER_RECIPIENT) continue
+            perRecipientBatchCounts[item.recipientKey] = count + 1
+            normalized.add(item)
+        }
 
         if (normalized.isEmpty()) return 0
 
+        val affectedRecipients = LinkedHashSet<String>()
         val db = writableDatabase
         db.beginTransaction()
         try {
+            ensureSchemaColumns(db)
             normalized.forEach { item ->
                 // Never keep duplicate rows for the same card number
                 db.delete("sms_archive", "card_number = ? AND id != ?", arrayOf(item.cardNumber, item.id.toString()))
@@ -189,10 +237,14 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
                     put("amount", item.amount)
                     put("card_number", item.cardNumber)
                     put("message_kind", item.messageKind)
+                    put("recipient_key", item.recipientKey)
                 }
                 db.insertWithOnConflict("sms_archive", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                affectedRecipients.add(item.recipientKey)
             }
-            trimToLatestFiveLocked(db)
+            affectedRecipients.forEach { recipientKey ->
+                trimRecipientToLatestFiveLocked(db, recipientKey)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -202,7 +254,8 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
 
     /**
      * Purges any non-matching or non-outgoing rows (e.g., after restoring an older backup),
-     * deduplicates by card number, trims to the latest 5 messages, and compacts the SQLite file.
+     * deduplicates by card number, backfills recipient_key, trims EACH recipient independently
+     * to their latest 5 messages, and compacts the SQLite file.
      */
     fun pruneAndCompact() {
         val db = writableDatabase
@@ -231,25 +284,37 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
                 if (type != Telephony.Sms.MESSAGE_TYPE_SENT) continue
                 val body = c.getString(3) ?: ""
                 val parsed = CardSmsArchiveParser.parse(body) ?: continue
+                val threadId = c.getLong(1)
+                val address = c.getString(2) ?: ""
                 valid.add(
                     ArchivedSms(
                         id = c.getLong(0),
-                        threadId = c.getLong(1),
-                        address = c.getString(2) ?: "",
+                        threadId = threadId,
+                        address = address,
                         body = body,
                         date = c.getLong(4),
                         type = Telephony.Sms.MESSAGE_TYPE_SENT,
                         amount = parsed.amount,
                         cardNumber = parsed.cardNumber,
-                        messageKind = parsed.kind
+                        messageKind = parsed.kind,
+                        recipientKey = normalizeRecipientKey(address, threadId)
                     )
                 )
             }
         }
-        val keep = valid
+
+        val perRecipientCounts = HashMap<String, Int>()
+        val keep = ArrayList<ArchivedSms>()
+        valid
             .sortedWith(compareByDescending<ArchivedSms> { it.date }.thenByDescending { it.id })
             .distinctBy { it.cardNumber }
-            .take(MAX_ARCHIVED_MESSAGES)
+            .forEach { item ->
+                val count = perRecipientCounts[item.recipientKey] ?: 0
+                if (count < MAX_ARCHIVED_MESSAGES_PER_RECIPIENT) {
+                    perRecipientCounts[item.recipientKey] = count + 1
+                    keep.add(item)
+                }
+            }
 
         db.delete("sms_archive", null, null)
         keep.forEach { item ->
@@ -263,19 +328,23 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
                 put("amount", item.amount)
                 put("card_number", item.cardNumber)
                 put("message_kind", item.messageKind)
+                put("recipient_key", item.recipientKey)
             }
             db.insertWithOnConflict("sms_archive", null, v, SQLiteDatabase.CONFLICT_REPLACE)
         }
     }
 
-    private fun trimToLatestFiveLocked(db: SQLiteDatabase) {
+    private fun trimRecipientToLatestFiveLocked(db: SQLiteDatabase, recipientKey: String) {
         db.execSQL(
             """DELETE FROM sms_archive
-               WHERE id NOT IN (
-                   SELECT id FROM sms_archive
-                   ORDER BY date DESC, id DESC
-                   LIMIT $MAX_ARCHIVED_MESSAGES
-               )"""
+               WHERE recipient_key = ?
+                 AND id NOT IN (
+                     SELECT id FROM sms_archive
+                     WHERE recipient_key = ?
+                     ORDER BY date DESC, id DESC
+                     LIMIT $MAX_ARCHIVED_MESSAGES_PER_RECIPIENT
+                 )""",
+            arrayOf(recipientKey, recipientKey)
         )
     }
 
@@ -283,19 +352,25 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
         "SELECT COUNT(*) FROM sms_archive", null
     ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
+    /** Number of distinct recipients currently stored in the archive. */
+    fun recipientCount(): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(DISTINCT CASE WHEN recipient_key != '' THEN recipient_key ELSE address END) FROM sms_archive",
+        null
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
     fun maxArchivedId(): Long = readableDatabase.rawQuery(
         "SELECT COALESCE(MAX(id),0) FROM sms_archive", null
     ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
 
     /**
-     * Returns up to the latest 5 matching outgoing card/loan SMS messages ordered newest -> oldest.
+     * Returns all archived matching outgoing card/loan SMS messages (capped at latest 5 per recipient)
+     * ordered newest -> oldest, optionally filtered by [query].
      */
     fun latestMessages(query: String = ""): List<ArchivedSms> {
         val out = mutableListOf<ArchivedSms>()
-        val sql = """SELECT id, thread_id, address, body, date, type, amount, card_number, message_kind
+        val sql = """SELECT id, thread_id, address, body, date, type, amount, card_number, message_kind, recipient_key
             FROM sms_archive
-            ORDER BY date DESC, id DESC
-            LIMIT $MAX_ARCHIVED_MESSAGES"""
+            ORDER BY date DESC, id DESC"""
         readableDatabase.rawQuery(sql, null).use { c ->
             while (c.moveToNext()) out.add(read(c))
         }
@@ -303,11 +378,17 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
         if (q.isEmpty()) return out
         return out.filter { msg ->
             msg.address.contains(q, ignoreCase = true) ||
+                msg.effectiveRecipientKey.contains(q, ignoreCase = true) ||
                 msg.cardNumber.contains(q, ignoreCase = true) ||
                 msg.amount.toString().contains(q) ||
                 msg.body.contains(q, ignoreCase = true) ||
                 msg.typeLabelAr.contains(q, ignoreCase = true)
         }
+    }
+
+    fun messagesForRecipient(rawAddress: String): List<ArchivedSms> {
+        val key = normalizeRecipientKey(rawAddress)
+        return latestMessages().filter { it.effectiveRecipientKey == key }
     }
 
     fun conversations(): List<ArchivedSms> = latestMessages()
@@ -318,23 +399,27 @@ class SmsArchiveDb(context: Context) : SQLiteOpenHelper(
     fun search(query: String): List<ArchivedSms> = latestMessages(query)
 
     private fun read(c: Cursor): ArchivedSms {
+        val threadId = c.getLong(1)
+        val address = c.getString(2) ?: ""
         val body = c.getString(3) ?: ""
         val storedAmount = if (c.columnCount > 6) c.getInt(6) else 0
         val storedCard = if (c.columnCount > 7) c.getString(7).orEmpty() else ""
         val storedKind = if (c.columnCount > 8) c.getString(8).orEmpty() else ""
+        val storedRecipientKey = if (c.columnCount > 9) c.getString(9).orEmpty() else ""
         val parsed = if (storedAmount <= 0 || storedCard.isBlank() || storedKind.isBlank()) {
             CardSmsArchiveParser.parse(body)
         } else null
         return ArchivedSms(
             id = c.getLong(0),
-            threadId = c.getLong(1),
-            address = c.getString(2) ?: "",
+            threadId = threadId,
+            address = address,
             body = body,
             date = c.getLong(4),
             type = c.getInt(5),
             amount = if (storedAmount > 0) storedAmount else (parsed?.amount ?: 0),
             cardNumber = storedCard.ifBlank { parsed?.cardNumber.orEmpty() },
-            messageKind = storedKind.ifBlank { parsed?.kind ?: CardSmsArchiveParser.KIND_CARD }
+            messageKind = storedKind.ifBlank { parsed?.kind ?: CardSmsArchiveParser.KIND_CARD },
+            recipientKey = storedRecipientKey.ifBlank { normalizeRecipientKey(address, threadId) }
         )
     }
 }
@@ -346,13 +431,13 @@ object SmsArchiveGate {
 
 object SmsArchiveSync {
     private const val KEY_LAST_PROVIDER_ID = "last_provider_id"
-    private const val KEY_V2_SEEDED = "archive_v2_seeded"
+    private const val KEY_V3_PER_RECIPIENT_SEEDED = "archive_v3_per_recipient_seeded"
 
     /**
      * Reads ONLY outgoing sent SMS from the phone's SMS provider (strictly read-only:
      * never modifies or deletes any message in the phone's SMS app), filters for the two
-     * AlKamel card/loan formats, and keeps at most the latest 5 matching messages in the
-     * app's archive DB.
+     * AlKamel card/loan formats, and keeps at most the latest 5 matching messages PER RECIPIENT
+     * in the app's archive DB.
      */
     fun run(context: Context, forceFullScan: Boolean = false): Int = synchronized(SmsArchiveGate.lock) {
         if (androidx.core.content.ContextCompat.checkSelfPermission(
@@ -361,9 +446,9 @@ object SmsArchiveSync {
         ) return -1
 
         val prefs = context.getSharedPreferences(StorageConstants.PREF_SMS_ARCHIVE_SYNC, Context.MODE_PRIVATE)
-        val alreadySeeded = prefs.getBoolean(KEY_V2_SEEDED, false)
+        val alreadySeeded = prefs.getBoolean(KEY_V3_PER_RECIPIENT_SEEDED, false)
         val db = SmsArchiveDb(context)
-        val shouldScanAll = forceFullScan || !alreadySeeded || db.count() < SmsArchiveDb.MAX_ARCHIVED_MESSAGES
+        val shouldScanAll = forceFullScan || !alreadySeeded
         val lastId = if (shouldScanAll) 0L else prefs.getLong(KEY_LAST_PROVIDER_ID, 0L)
 
         val projection = arrayOf("_id", "thread_id", "address", "body", "date", "type")
@@ -373,7 +458,7 @@ object SmsArchiveSync {
             val selection = if (lastId > 0L) "type = ? AND _id > ?" else "type = ?"
             val selectionArgs = if (lastId > 0L) arrayOf(sentType, lastId.toString()) else arrayOf(sentType)
 
-            // Read newest outgoing messages first so we stop as soon as we collect 5 unique matching messages.
+            // Read newest outgoing messages first and collect up to 5 unique matching messages PER RECIPIENT.
             val cursor = context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
                 projection,
@@ -382,8 +467,9 @@ object SmsArchiveSync {
                 "date DESC, _id DESC"
             ) ?: error("تعذر الوصول إلى سجل رسائل SMS")
 
-            val matches = ArrayList<ArchivedSms>(SmsArchiveDb.MAX_ARCHIVED_MESSAGES)
-            val seenCards = HashSet<String>(SmsArchiveDb.MAX_ARCHIVED_MESSAGES)
+            val matches = ArrayList<ArchivedSms>()
+            val seenCards = HashSet<String>()
+            val perRecipientCounts = HashMap<String, Int>()
             var highestSeenId = lastId
 
             cursor.use { c ->
@@ -405,20 +491,30 @@ object SmsArchiveSync {
                     val parsed = CardSmsArchiveParser.parse(body) ?: continue
                     if (!seenCards.add(parsed.cardNumber)) continue
 
+                    val threadId = c.getLong(threadIdx)
+                    val address = c.getString(addressIdx) ?: ""
+                    val recipientKey = SmsArchiveDb.normalizeRecipientKey(address, threadId)
+                    val recipientCount = perRecipientCounts[recipientKey] ?: 0
+                    if (recipientCount >= SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT) {
+                        // Already collected the latest 5 messages for this person; continue for other recipients.
+                        continue
+                    }
+                    perRecipientCounts[recipientKey] = recipientCount + 1
+
                     matches.add(
                         ArchivedSms(
                             id = providerId,
-                            threadId = c.getLong(threadIdx),
-                            address = c.getString(addressIdx) ?: "",
+                            threadId = threadId,
+                            address = address,
                             body = body,
                             date = c.getLong(dateIdx),
                             type = Telephony.Sms.MESSAGE_TYPE_SENT,
                             amount = parsed.amount,
                             cardNumber = parsed.cardNumber,
-                            messageKind = parsed.kind
+                            messageKind = parsed.kind,
+                            recipientKey = recipientKey
                         )
                     )
-                    if (matches.size >= SmsArchiveDb.MAX_ARCHIVED_MESSAGES) break
                 }
             }
 
@@ -443,7 +539,7 @@ object SmsArchiveSync {
 
             prefs.edit()
                 .putLong(KEY_LAST_PROVIDER_ID, highestSeenId)
-                .putBoolean(KEY_V2_SEEDED, true)
+                .putBoolean(KEY_V3_PER_RECIPIENT_SEEDED, true)
                 .commit()
 
             return imported
@@ -502,7 +598,7 @@ object SmsArchiveBackup {
         val db = context.getDatabasePath(StorageConstants.SMS_ARCHIVE_DB_NAME)
         if (!db.exists()) error("لا توجد قاعدة بيانات للأرشيف حتى الآن")
 
-        // Enforce strict 5-message limit and VACUUM before packaging so backups stay minimal.
+        // Enforce strict per-recipient 5-message limit and VACUUM before packaging so backups stay compact.
         SmsArchiveDb(context).use { it.pruneAndCompact() }
 
         val temp = File(dir, target.name + ".tmp")
@@ -515,7 +611,7 @@ object SmsArchiveBackup {
                 db.inputStream().buffered().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
-            // Verify both ZIP readability, SQLite integrity, and strict 5-message cap before publishing.
+            // Verify ZIP readability, SQLite integrity, and strict per-recipient 5-message cap before publishing.
             java.util.zip.ZipFile(temp).use { z ->
                 val entries = z.entries()
                 require(entries.hasMoreElements()) { "ملف النسخة الاحتياطية فارغ" }
@@ -530,10 +626,15 @@ object SmsArchiveBackup {
                 verify.rawQuery("PRAGMA quick_check", null).use { c ->
                     if (!c.moveToFirst() || c.getString(0) != "ok") error("قاعدة بيانات النسخة الاحتياطية غير سليمة")
                 }
-                verify.rawQuery("SELECT COUNT(*) FROM sms_archive", null).use { c ->
-                    if (!c.moveToFirst()) error("تعذر قراءة محتويات النسخة الاحتياطية")
-                    if (c.getInt(0) > SmsArchiveDb.MAX_ARCHIVED_MESSAGES) {
-                        error("عدد رسائل النسخة الاحتياطية يتجاوز الحد المسموح (5)")
+                verify.rawQuery(
+                    """SELECT recipient_key, COUNT(*) AS cnt
+                       FROM sms_archive
+                       GROUP BY recipient_key
+                       HAVING cnt > ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT}""",
+                    null
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        error("عدد رسائل أحد المستلمين في النسخة الاحتياطية يتجاوز الحد المسموح (5 رسائل لكل شخص)")
                     }
                 }
             } finally {

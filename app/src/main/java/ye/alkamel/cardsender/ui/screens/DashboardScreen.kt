@@ -349,8 +349,8 @@ fun DashboardScreen(
                         )
                         BentoQuickShortcutTile(
                             title = "أرشيف SMS",
-                            value = "أحدث 5 رسائل",
-                            subtitle = "رسائل الكروت الصادرة",
+                            value = "5 رسائل/شخص",
+                            subtitle = "أحدث رسائل الكروت الصادرة",
                             icon = AlKamelIcons.SmsArchive,
                             accentColor = AlkamelColors.BrandOrangeBright,
                             modifier = Modifier.weight(1f),

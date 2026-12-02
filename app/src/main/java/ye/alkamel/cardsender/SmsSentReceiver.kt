@@ -52,7 +52,10 @@ class SmsSentReceiver : BroadcastReceiver() {
         drainSynchronously: Boolean = false
     ) {
         val app = context.applicationContext
+        val tracker = app.getSharedPreferences(StorageConstants.PREF_SMS_SENT_PARTS, Context.MODE_PRIVATE)
+        val key = "parts_$queueId"
         if (partCount < 1 || partIndex !in 0 until partCount) {
+            tracker.edit().remove(key).commit()
             val reason = "تعذر التحقق من أجزاء رسالة SMS؛ تحقق من الرسائل قبل إعادة المحاولة"
             PendingQueue.markForReview(app, queueId, reason)
             OperationLog.markQueueReview(app, queueId, reason)
@@ -60,6 +63,7 @@ class SmsSentReceiver : BroadcastReceiver() {
             return
         }
         if (sendResultCode != android.app.Activity.RESULT_OK) {
+            tracker.edit().remove(key).commit()
             val reason = when (sendResultCode) {
                 SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "فشل إرسال SMS (خطأ عام)"
                 SmsManager.RESULT_ERROR_NO_SERVICE -> "فشل إرسال SMS: لا توجد خدمة شبكة"
@@ -81,8 +85,6 @@ class SmsSentReceiver : BroadcastReceiver() {
         // Multipart SMS can produce one successful callback per part. Complete only
         // after every part has succeeded; never label a successfully sent multipart
         // message as failed merely because it contains multiple parts.
-        val tracker = app.getSharedPreferences(StorageConstants.PREF_SMS_SENT_PARTS, Context.MODE_PRIVATE)
-        val key = "parts_$queueId"
         val received = tracker.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
         if (!received.add(partIndex.toString())) return // duplicate callback: idempotent
         if (received.size < partCount) {

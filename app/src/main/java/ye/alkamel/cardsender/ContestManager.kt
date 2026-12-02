@@ -720,8 +720,8 @@ object ContestManager {
                 )
             } else {
                 failedSubmissions++
-                // Immediate submission error before telephony queued the SMS -> return card safely to stock.
-                CardStore.returnCard(context, dispatch.prizeCategory, dispatch.card, dispatch.sim)
+                // Card was already drawn from stock & recorded in the global allocation ledger.
+                // Never return it to stock or clear prizeCard so the winner can never receive a second card automatically.
                 markSubmissionFailed(
                     context = context,
                     questionId = dispatch.questionId,
@@ -833,13 +833,18 @@ object ContestManager {
                 if (entry.id != entryId) {
                     entry
                 } else {
+                    val detailedNote = if (entry.prizeCard.isNotBlank()) {
+                        "$error • تم تجميد الكرت (${entry.prizeCard}) في دفتر التخصيص لمنع صرفه مرتين؛ راجع الأرشيف قبل أي إجراء يدوي"
+                    } else {
+                        error
+                    }
                     if (entry.operationLogId.isNotBlank()) {
-                        OperationLog.finish(context, entry.operationLogId, false, "جائزة المسابقة: $error")
+                        OperationLog.finish(context, entry.operationLogId, false, "جائزة المسابقة: $detailedNote")
                     }
                     entry.copy(
                         status = ContestEntryStatus.WINNER_SEND_FAILED,
-                        prizeCard = "",
-                        note = error
+                        prizeCard = entry.prizeCard,
+                        note = detailedNote
                     )
                 }
             }
@@ -887,18 +892,23 @@ object ContestManager {
                     note = note
                 )
             } else {
-                val reason = errorReason.ifBlank { "فشل تأكيد إرسال رسالة جائزة المسابقة" }
-                val keepCardLocked = hadEarlierConfirmedParts
-                if (!keepCardLocked && entry.prizeCard.isNotBlank()) {
-                    CardStore.returnCard(app, q.prizeCategory, entry.prizeCard, entry.prizeSim)
+                val baseReason = errorReason.ifBlank { "فشل تأكيد إرسال رسالة جائزة المسابقة" }
+                // Card was already removed from stock & locked in the global allocation ledger upon draw.
+                // Always retain entry.prizeCard so retryPendingWinnerPrizes can NEVER issue a second card
+                // to the same winner after an ambiguous carrier/telephony failure.
+                val detailedReason = if (entry.prizeCard.isNotBlank()) {
+                    val partNote = if (hadEarlierConfirmedParts) " (أُرسلت أجزاء سابقة من الرسالة)" else ""
+                    "$baseReason$partNote • الكرت (${entry.prizeCard}) مجمّد في دفتر التخصيص لمنع التكرار"
+                } else {
+                    baseReason
                 }
                 if (entry.operationLogId.isNotBlank()) {
-                    OperationLog.finish(app, entry.operationLogId, false, "جائزة المسابقة: $reason")
+                    OperationLog.finish(app, entry.operationLogId, false, "جائزة المسابقة: $detailedReason")
                 }
                 entry.copy(
                     status = ContestEntryStatus.WINNER_SEND_FAILED,
-                    prizeCard = if (keepCardLocked) entry.prizeCard else "",
-                    note = reason
+                    prizeCard = entry.prizeCard,
+                    note = detailedReason
                 )
             }
 
@@ -1099,13 +1109,17 @@ class ContestSettlementWorker(
 
     override fun doWork(): Result {
         val app = applicationContext
+        val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:contest_worker", 30_000L)
         return try {
             CardStore.initializeFiles(app)
+            runCatching { SimRouting.activeSimSlots(app) }
             ContestManager.evaluateAndSettleExpired(app)
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "ContestSettlementWorker failed", e)
             Result.retry()
+        } finally {
+            BackgroundWakeLock.release(wakeLock)
         }
     }
 }

@@ -306,25 +306,28 @@ class ContactsAndNotificationsRobolectricTest {
     }
 
     @Test
-    fun `LoanSmsSentReceiver returns failed custom denomination card to exact category stock`() {
+    fun `LoanSmsSentReceiver keeps allocated custom denomination card locked out of stock on SMS failure`() {
+        CardStore.addCards(context, 250, "250887766", 1)
         val before250 = CardStore.count(context, 250, 1)
         val before100 = CardStore.count(context, 100, 1)
 
         val loanId = LoanManager.createManualPending(context, "772072056", 1, 250)!!
-        LoanManager.attachCard(context, loanId, "250887766")
+        val drawnCard = CardStore.takeFirstCard(context, 250, 1)!!
+        LoanManager.attachCard(context, loanId, drawnCard)
 
         // Default BroadcastReceiver resultCode is 0 (RESULT_CANCELED != Activity.RESULT_OK), simulating SMS send failure
         val receiver = LoanSmsSentReceiver()
         val intent = android.content.Intent(context, LoanSmsSentReceiver::class.java).apply {
             putExtra("loan_id", loanId)
             putExtra("loan_phone", "772072056")
-            putExtra("loan_card", "250887766")
+            putExtra("loan_card", drawnCard)
             putExtra("loan_sim", 1)
             putExtra("loan_amount", 250)
         }
         receiver.onReceive(context, intent)
 
-        assertEquals(before250 + 1, CardStore.count(context, 250, 1))
+        // Strict non-duplication guarantee: once drawn & submitted to Telephony, the card is NEVER returned to stock.
+        assertEquals(before250 - 1, CardStore.count(context, 250, 1))
         assertEquals(before100, CardStore.count(context, 100, 1))
         assertEquals(null, LoanManager.active(context, "772072056"))
     }
