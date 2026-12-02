@@ -397,4 +397,135 @@ class DelayedTransfersRobolectricTest {
             )
         )
     }
+
+    @Test
+    fun `afterRejectEvenWithMultiplePriorGuardsSubsequentNewTransferAutoDispensesNormally`() {
+        CardStore.addCards(context, 200, "2006660001\n2006660002\n2006660003", SimRouting.SIM1)
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("جيب", "JAIB", walletTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "772072056", walletTemplate)
+        }
+
+        val now = System.currentTimeMillis()
+        // Even if the operator had 2 prior active manual dispatches for the same subscriber:
+        val firstManual = DelayedTransferManager.dispatchManualCard(
+            context = context,
+            rawPhone = "772072056",
+            amount = 200,
+            sim = SimRouting.SIM1,
+            nowMillis = now - 5 * 60 * 60_000L
+        )
+        val secondManual = DelayedTransferManager.dispatchManualCard(
+            context = context,
+            rawPhone = "772072056",
+            amount = 200,
+            sim = SimRouting.SIM1,
+            nowMillis = now - 2 * 60 * 60_000L
+        )
+        assertTrue(firstManual.success)
+        assertTrue(secondManual.success)
+        assertEquals(2, DelayedTransferManager.activeGuardsCount(context))
+
+        // Delayed notification arrives -> blocked, no auto-dispense
+        val delayedSms = "استلمت 200.00\nمن محمد كامل\nرصيدك 1,000.00 ر.ي"
+        assertTrue(
+            WalletTransferEngine.handleIncomingSms(
+                context = context,
+                originating = "JAIB",
+                displayOriginating = "JAIB",
+                rawBody = delayedSms,
+                smsTimestamp = now,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11
+            )
+        )
+        assertTrue(sentWalletOps.isEmpty())
+        val alert = DelayedTransferManager.pendingAlerts(context).single()
+
+        // Operator chooses «رفض إرسال كرت ثاني»
+        val rejectOutcome = DelayedTransferManager.rejectAlert(context, alert.id)
+        assertTrue(rejectOutcome.success)
+        assertEquals(0, DelayedTransferManager.activeGuardsCount(context))
+        assertTrue(DelayedTransferManager.pendingAlerts(context).isEmpty())
+
+        // Now the SAME subscriber sends a brand NEW transfer later -> MUST auto-dispense without blocking or popup!
+        val newTransferSms = "استلمت 200.00\nمن محمد كامل\nرصيدك 1,200.00 ر.ي"
+        assertTrue(
+            WalletTransferEngine.handleIncomingSms(
+                context = context,
+                originating = "JAIB",
+                displayOriginating = "JAIB",
+                rawBody = newTransferSms,
+                smsTimestamp = now + 10 * 60_000L,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11
+            )
+        )
+        assertEquals(1, sentWalletOps.size)
+        assertTrue(DelayedTransferManager.pendingAlerts(context).isEmpty())
+        assertEquals(1, DelayedTransferManager.alerts(context).size) // No second delayed alert created!
+    }
+
+    @Test
+    fun `afterAllowGuardClosesImmediatelyAndSubsequentNewTransferAutoDispensesNormally`() {
+        CardStore.addCards(context, 200, "2007770001\n2007770002\n2007770003", SimRouting.SIM1)
+        AutoWalletDb(context).use { db ->
+            val wId = db.insertWallet("جيب", "JAIB", walletTemplate, enabled = true)
+            db.insertSubscriber(wId, "محمد كامل", "771998877", walletTemplate)
+        }
+
+        val now = System.currentTimeMillis()
+        val manual = DelayedTransferManager.dispatchManualCard(
+            context = context,
+            rawPhone = "771998877",
+            amount = 200,
+            sim = SimRouting.SIM1,
+            nowMillis = now - 90 * 60_000L
+        )
+        assertTrue(manual.success)
+        assertEquals(1, DelayedTransferManager.activeGuardsCount(context))
+
+        // Delayed notification arrives -> blocked
+        val delayedSms = "استلمت 200.00\nمن محمد كامل\nرصيدك 2,000.00 ر.ي"
+        assertTrue(
+            WalletTransferEngine.handleIncomingSms(
+                context = context,
+                originating = "JAIB",
+                displayOriginating = "JAIB",
+                rawBody = delayedSms,
+                smsTimestamp = now,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11
+            )
+        )
+        assertTrue(sentWalletOps.isEmpty())
+        val alert = DelayedTransferManager.pendingAlerts(context).single()
+
+        // Operator chooses «سماح» -> dispatches card AND immediately closes guard!
+        val allowOutcome = DelayedTransferManager.allowSecondCard(context, alert.id)
+        assertTrue(allowOutcome.success)
+        assertEquals("2007770002", allowOutcome.card)
+        assertEquals(0, DelayedTransferManager.activeGuardsCount(context))
+        assertEquals(
+            DelayedGuardStatus.MATCHED_ALLOWED,
+            DelayedTransferManager.manualDispatches(context).first().guardStatus
+        )
+
+        // Subsequent NEW transfer from same subscriber -> MUST auto-dispense normally without popup!
+        val nextTransferSms = "استلمت 200.00\nمن محمد كامل\nرصيدك 2,200.00 ر.ي"
+        assertTrue(
+            WalletTransferEngine.handleIncomingSms(
+                context = context,
+                originating = "JAIB",
+                displayOriginating = "JAIB",
+                rawBody = nextTransferSms,
+                smsTimestamp = now + 5 * 60_000L,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11
+            )
+        )
+        assertEquals(1, sentWalletOps.size)
+        assertTrue(DelayedTransferManager.pendingAlerts(context).isEmpty())
+        assertEquals(1, DelayedTransferManager.alerts(context).size)
+    }
 }

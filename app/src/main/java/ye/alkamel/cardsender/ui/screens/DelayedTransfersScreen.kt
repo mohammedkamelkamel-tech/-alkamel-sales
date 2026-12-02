@@ -632,7 +632,8 @@ private fun DelayedManualDispatchCard(
     val guardActive = dispatch.isGuardActive()
     val guardTone = when {
         guardActive -> BadgeTone.WARNING
-        dispatch.guardStatus == DelayedGuardStatus.MATCHED_REJECTED -> BadgeTone.SUCCESS
+        dispatch.guardStatus == DelayedGuardStatus.MATCHED_REJECTED ||
+            dispatch.guardStatus == DelayedGuardStatus.MATCHED_ALLOWED -> BadgeTone.SUCCESS
         else -> BadgeTone.NEUTRAL
     }
     val sendTone = when (dispatch.sendStatus) {

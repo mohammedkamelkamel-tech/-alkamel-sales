@@ -31,8 +31,9 @@ enum class DelayedSendStatus(val storageKey: String, val arabicLabel: String) {
 
 enum class DelayedGuardStatus(val storageKey: String, val arabicLabel: String) {
     ACTIVE("ACTIVE", "حماية نشطة ضد الإشعار المتأخر"),
-    MATCHED_REJECTED("MATCHED_REJECTED", "وصل إشعار متأخر وتم الرفض"),
-    CLOSED("CLOSED", "مغلقة يدوياً");
+    MATCHED_REJECTED("MATCHED_REJECTED", "تم الرفض وإغلاق الحماية"),
+    MATCHED_ALLOWED("MATCHED_ALLOWED", "تم السماح وإغلاق الحماية"),
+    CLOSED("CLOSED", "مغلقة");
 
     companion object {
         fun fromKey(raw: String?): DelayedGuardStatus =
@@ -382,9 +383,17 @@ object DelayedTransferManager {
                 return@withLock true
             }
 
-            // Look for an ACTIVE manual guard for this subscriber (preferring same amount if multiple exist).
+            // Look for an ACTIVE manual guard for this subscriber (ignoring any dispatch already resolved).
+            val resolvedDispatchIds = state.alerts
+                .filter { it.decision != DelayedAlertDecision.PENDING_DECISION && it.manualDispatchId.isNotBlank() }
+                .map { it.manualDispatchId }
+                .toSet()
             val activeForPhone = state.dispatches
-                .filter { it.phone == normalizedPhone && it.isGuardActive(nowMillis) }
+                .filter {
+                    normalizePhone(it.phone) == normalizedPhone &&
+                        it.isGuardActive(nowMillis) &&
+                        it.id !in resolvedDispatchIds
+                }
                 .sortedByDescending { it.dispatchedAtMillis }
             if (activeForPhone.isEmpty()) {
                 return@withLock false
@@ -441,24 +450,40 @@ object DelayedTransferManager {
             val state = readState(app)
             val target = state.alerts.firstOrNull { it.id == alertId }
                 ?: return@withLock null
-            if (target.decision != DelayedAlertDecision.PENDING_DECISION) {
-                return@withLock target
+            val normalizedTargetPhone = normalizePhone(target.phone)
+            val nextAlerts = if (target.decision == DelayedAlertDecision.PENDING_DECISION) {
+                state.alerts.map { a ->
+                    if (a.id == alertId) {
+                        a.copy(
+                            decision = DelayedAlertDecision.REJECTED,
+                            decidedAtMillis = nowMillis,
+                            decisionNote = "تم رفض إرسال كرت ثاني وحسم الحوالة المتأخرة (تعود التحويلات الجديدة للصرف التلقائي)"
+                        )
+                    } else a
+                }
+            } else {
+                state.alerts
             }
-            val nextAlerts = state.alerts.map { a ->
-                if (a.id == alertId) {
-                    a.copy(
-                        decision = DelayedAlertDecision.REJECTED,
-                        decidedAtMillis = nowMillis,
-                        decisionNote = "تم رفض إرسال كرت ثاني (إشعار متأخر لحوالة تم صرف كرتها يدوياً)"
-                    )
-                } else a
-            }
+            // Close the matched manual guard AND any other active manual guards for this subscriber
+            // so all subsequent NEW transfers immediately resume automatic card dispensing.
             val nextDispatches = state.dispatches.map { d ->
-                if (d.id == target.manualDispatchId && d.guardStatus == DelayedGuardStatus.ACTIVE) {
-                    d.copy(guardStatus = DelayedGuardStatus.MATCHED_REJECTED)
+                val isSameSubscriber = normalizedTargetPhone.isNotBlank() &&
+                    normalizePhone(d.phone) == normalizedTargetPhone
+                if (d.guardStatus == DelayedGuardStatus.ACTIVE &&
+                    (d.id == target.manualDispatchId || isSameSubscriber)
+                ) {
+                    d.copy(
+                        guardStatus = if (d.id == target.manualDispatchId) {
+                            DelayedGuardStatus.MATCHED_REJECTED
+                        } else {
+                            DelayedGuardStatus.CLOSED
+                        }
+                    )
                 } else d
             }
-            writeState(app, LedgerState(dispatches = nextDispatches, alerts = nextAlerts))
+            if (nextAlerts != state.alerts || nextDispatches != state.dispatches) {
+                writeState(app, LedgerState(dispatches = nextDispatches, alerts = nextAlerts))
+            }
             target
         } ?: return DelayedActionOutcome(false, "لم يتم العثور على التنبيه")
 
@@ -524,6 +549,7 @@ object DelayedTransferManager {
                 queueId = "delayed_allow:$alertId",
                 sim = route.sim
             )
+            val normalizedCurrentPhone = normalizePhone(current.phone)
             val nextAlerts = state.alerts.map { a ->
                 if (a.id == alertId) {
                     a.copy(
@@ -533,11 +559,28 @@ object DelayedTransferManager {
                         decidedAtMillis = nowMillis,
                         secondCard = card,
                         secondOperationLogId = opId,
-                        decisionNote = "سمح المشغّل بصرف كرت لحوالة جديدة منفصلة • جاري الإرسال"
+                        decisionNote = "سمح المشغّل بصرف كرت لحوالة جديدة منفصلة وتم إغلاق الحماية • جاري الإرسال"
                     )
                 } else a
             }
-            writeState(app, state.copy(alerts = nextAlerts))
+            // Immediately close the matched manual guard AND any other active manual guards for
+            // this subscriber so future NEW transfers automatically dispense without blocking.
+            val nextDispatches = state.dispatches.map { d ->
+                val isSameSubscriber = normalizedCurrentPhone.isNotBlank() &&
+                    normalizePhone(d.phone) == normalizedCurrentPhone
+                if (d.guardStatus == DelayedGuardStatus.ACTIVE &&
+                    (d.id == current.manualDispatchId || isSameSubscriber)
+                ) {
+                    d.copy(
+                        guardStatus = if (d.id == current.manualDispatchId) {
+                            DelayedGuardStatus.MATCHED_ALLOWED
+                        } else {
+                            DelayedGuardStatus.CLOSED
+                        }
+                    )
+                } else d
+            }
+            writeState(app, LedgerState(dispatches = nextDispatches, alerts = nextAlerts))
             true
         }
 
@@ -727,7 +770,25 @@ object DelayedTransferManager {
             val alerts = (0 until aArr.length()).mapNotNull { i ->
                 aArr.optJSONObject(i)?.let(::parseAlert)
             }
-            LedgerState(dispatches = dispatches, alerts = alerts)
+            // Auto-reconcile any guard whose alert was already resolved in an earlier build
+            val resolvedByDispatchId = alerts
+                .filter { it.decision != DelayedAlertDecision.PENDING_DECISION && it.manualDispatchId.isNotBlank() }
+                .associateBy { it.manualDispatchId }
+            val reconciledDispatches = dispatches.map { d ->
+                if (d.guardStatus == DelayedGuardStatus.ACTIVE) {
+                    val resolvedAlert = resolvedByDispatchId[d.id]
+                    if (resolvedAlert != null) {
+                        d.copy(
+                            guardStatus = if (resolvedAlert.decision == DelayedAlertDecision.REJECTED) {
+                                DelayedGuardStatus.MATCHED_REJECTED
+                            } else {
+                                DelayedGuardStatus.MATCHED_ALLOWED
+                            }
+                        )
+                    } else d
+                } else d
+            }
+            LedgerState(dispatches = reconciledDispatches, alerts = alerts)
         } catch (e: Exception) {
             Log.e(TAG, "Failed reading delayed transfers ledger", e)
             LedgerState()
