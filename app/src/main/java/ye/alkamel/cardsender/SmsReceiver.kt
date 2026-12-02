@@ -194,6 +194,32 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
 
+        // فحص التكرار أولاً بعد التطبيع وتحديد الشريحة والمستفيد حتى لا يُعاد
+        // معالجة أو تنبيه رسالة مكررة من الشبكة.
+        if (wasAlreadyProcessed(context, fingerprint)) {
+            Log.w(TAG, "Duplicate SMS ignored: $fingerprint")
+            return
+        }
+
+        // Isolated Delayed-Transfers guard («الحوالات المتأخرة»):
+        // Only intercepts when this subscriber already has an active manual card dispatch
+        // recorded in «الحوالات المتأخرة». Does nothing at all for all other subscribers.
+        if (DelayedTransferManager.interceptIfGuarded(
+                context = context,
+                phone = destination,
+                amount = amount,
+                sim = sim,
+                subscriptionId = subscriptionId,
+                senderLabel = if (isJaib) "محفظة جيب (Jaib)" else "محفظة جوالي (Jawali)",
+                rawBody = rawBody,
+                fingerprint = "sms:$fingerprint",
+                receivedAtMillis = if (smsTimestamp > 0L) smsTimestamp else System.currentTimeMillis()
+            )
+        ) {
+            SmsDedup.markProcessed(context, fingerprint)
+            return
+        }
+
         // A low-value transfer for which this SIM has no matching denomination
         // or no card in stock receives one configurable notice per resolved mobile,
         // EXCEPT when the subscriber has an active loan or a saved credit balance
@@ -212,7 +238,6 @@ class SmsReceiver : BroadcastReceiver() {
         // the queue processor settles debt, saves any surplus as credit without pending/SMS,
         // or combines saved credit + transfer to deliver the completed card automatically.
         if (!stockAvailable && activeLoan == null && savedCredit <= 0) {
-            if (SmsDedup.wasProcessed(context, fingerprint)) return
             if (amount < 500 && UnavailableCardManager.isEnabled(context)) {
                 UnavailableCardManager.sendOnce(context, destination, amount, sim, subscriptionId, amount)
             } else {
@@ -221,13 +246,6 @@ class SmsReceiver : BroadcastReceiver() {
                 OperationLog.review(context, amount, destination, reason, body, sim)
             }
             SmsDedup.markProcessed(context, fingerprint)
-            return
-        }
-
-        // سجل الرسالة كمُعالجة فقط بعد التأكد أنها رسالة بيع صحيحة
-        // وتوفر رقم المشتري والفئة.
-        if (wasAlreadyProcessed(context, fingerprint)) {
-            Log.w(TAG, "Duplicate SMS ignored: $fingerprint")
             return
         }
 

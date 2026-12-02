@@ -21,6 +21,7 @@ object StorageConstants {
     const val LOANS_LEDGER_FILE = "alkamel_sales_loans.csv"
     const val CREDITS_LEDGER_FILE = "alkamel_sales_credits.csv"
     const val CONTEST_DATA_FILE = "alkamel_sales_contests.json"
+    const val DELAYED_TRANSFERS_FILE = "alkamel_sales_delayed_transfers.json"
 
     // Independent SQLite database for read-only SMS archive
     const val SMS_ARCHIVE_DB_NAME = "alkamel_sales_sms_archive.db"
@@ -37,6 +38,7 @@ object StorageConstants {
     // Independent Notification Channel & WorkManager unique work names
     const val CHANNEL_LOW_STOCK = "alkamel_sales_low_stock"
     const val CHANNEL_BACKGROUND_SERVICE = "alkamel_sales_bg_service"
+    const val CHANNEL_DELAYED_TRANSFERS = "alkamel_sales_delayed_transfers"
     const val WORK_FULL_BACKUP = "alkamel_sales_12h_backup"
     const val WORK_SMS_ARCHIVE_SYNC = "alkamel_sales_sms_archive_sync"
     const val WORK_SMS_ARCHIVE_BACKUP = "alkamel_sales_sms_archive_backup"
@@ -72,4 +74,5 @@ object StorageConstants {
     const val PREF_BACKGROUND_NOTICE = "alkamel_sales_bg_notice"
     const val PREF_SIM_ROUTING_CACHE = "alkamel_sales_sim_routing_cache"
     const val PREF_CONTEST_SMS_PARTS = "alkamel_sales_contest_sms_parts"
+    const val PREF_DELAYED_SMS_PARTS = "alkamel_sales_delayed_sms_parts"
 }

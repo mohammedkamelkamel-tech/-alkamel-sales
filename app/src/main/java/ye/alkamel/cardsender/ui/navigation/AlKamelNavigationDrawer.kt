@@ -27,17 +27,22 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ye.alkamel.cardsender.BuildConfig
+import ye.alkamel.cardsender.DelayedTransferManager
 import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.BadgeTone
@@ -60,6 +65,9 @@ fun AlKamelNavigationDrawerContent(
     onOpenBatterySettings: () -> Unit
 ) {
     val ext = AlKamelTheme.colors
+    val context = LocalContext.current
+    val delayedVersion by DelayedTransferManager.changes.collectAsStateWithLifecycle()
+    val delayedPendingCount = remember(delayedVersion) { DelayedTransferManager.pendingAlertsCount(context) }
 
     ModalDrawerSheet(
         modifier = Modifier.widthIn(min = 285.dp, max = 324.dp),
@@ -257,6 +265,15 @@ fun AlKamelNavigationDrawerContent(
                 selected = isRouteSelected(AppRoute.Contests),
                 tag = "drawer_contests",
                 onClick = { onNavigateSubRoute(AppRoute.Contests) }
+            )
+            DrawerItem(
+                label = "الحوالات المتأخرة",
+                icon = AlKamelIcons.Warning,
+                selected = isRouteSelected(AppRoute.DelayedTransfers),
+                badgeText = delayedPendingCount.takeIf { it > 0 }?.toString(),
+                badgeTone = BadgeTone.DANGER,
+                tag = "drawer_delayed_transfers",
+                onClick = { onNavigateSubRoute(AppRoute.DelayedTransfers) }
             )
             DrawerItem(
                 label = "الكروت غير المتوفرة",

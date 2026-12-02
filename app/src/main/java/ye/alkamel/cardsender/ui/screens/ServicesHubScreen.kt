@@ -37,12 +37,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.BuildConfig
 import ye.alkamel.cardsender.ContactMap
 import ye.alkamel.cardsender.ContestManager
 import ye.alkamel.cardsender.ContestQuestionStatus
+import ye.alkamel.cardsender.DelayedTransferManager
 import ye.alkamel.cardsender.LicenseManager
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.R
@@ -95,6 +97,9 @@ fun ServicesHubScreen(
         val awarded = qs.sumOf { it.awardedCount }
         Triple(qs.size, active, awarded)
     }
+    val delayedVersion by DelayedTransferManager.changes.collectAsStateWithLifecycle()
+    val delayedPendingAlerts = remember(reloadToken, delayedVersion) { DelayedTransferManager.pendingAlertsCount(context) }
+    val delayedActiveGuards = remember(reloadToken, delayedVersion) { DelayedTransferManager.activeGuardsCount(context) }
     val unavailableEnabled = remember(reloadToken) { UnavailableCardManager.isEnabled(context) }
     val mappedCount = remember(reloadToken) { ContactMap.all(context, 1).size + ContactMap.all(context, 2).size }
     val bgEnabled = remember(reloadToken) { BackgroundHelper.isIgnoringBatteryOptimizations(context) }
@@ -260,6 +265,26 @@ fun ServicesHubScreen(
                     accentColor = AlkamelColors.BrandOrangeBright,
                     onClick = { onNavigateSubRoute(AppRoute.Contests) },
                     tag = "services_contests_card"
+                )
+            }
+
+            item {
+                FeatureActionCard(
+                    title = "الحوالات المتأخرة",
+                    subtitle = when {
+                        delayedPendingAlerts > 0 -> "⚠️ ${ArabicTextFormat.number(delayedPendingAlerts)} إشعار متأخر بانتظار قرارك (سماح / رفض)"
+                        delayedActiveGuards > 0 -> "${ArabicTextFormat.number(delayedActiveGuards)} حماية نشطة ضد تكرار إشعار المحفظة المتأخر"
+                        else -> "صرف يدوي فوري وتنبيه تلقائي بالخلفية لمنع إرسال كرت ثاني عند تأخر الإشعار"
+                    },
+                    icon = AlKamelIcons.Warning,
+                    badgeText = when {
+                        delayedPendingAlerts > 0 -> "${ArabicTextFormat.number(delayedPendingAlerts)} تنبيه"
+                        delayedActiveGuards > 0 -> "${ArabicTextFormat.number(delayedActiveGuards)} محمي"
+                        else -> "جديد"
+                    },
+                    accentColor = if (delayedPendingAlerts > 0) AlkamelColors.BrandRed else AlkamelColors.BrandOrange,
+                    onClick = { onNavigateSubRoute(AppRoute.DelayedTransfers) },
+                    tag = "services_delayed_transfers_card"
                 )
             }
 

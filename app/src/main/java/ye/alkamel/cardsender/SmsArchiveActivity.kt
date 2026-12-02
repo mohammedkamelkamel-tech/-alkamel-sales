@@ -18,8 +18,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,12 +30,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,7 +59,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -130,10 +145,11 @@ class SmsArchiveActivity : ComponentActivity() {
 
         var refreshKey by remember { mutableIntStateOf(0) }
         var searchQuery by rememberSaveable { mutableStateOf("") }
+        var expandedRecipientKey by rememberSaveable { mutableStateOf<String?>(null) }
         var busyMessage by remember { mutableStateOf<String?>(null) }
         var showRestoreConfirm by remember { mutableStateOf(false) }
 
-        var messages by remember { mutableStateOf<List<ArchivedSms>>(emptyList()) }
+        var allMessages by remember { mutableStateOf<List<ArchivedSms>>(emptyList()) }
         var totalArchivedCount by remember { mutableIntStateOf(0) }
         var totalRecipientsCount by remember { mutableIntStateOf(0) }
         var contactNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -198,6 +214,7 @@ class SmsArchiveActivity : ComponentActivity() {
                     }
                 }
                 busyMessage = null
+                expandedRecipientKey = null
                 refreshKey++
                 if (failure == null) {
                     Toast.makeText(this@SmsArchiveActivity, "تمت استعادة أرشيف أحدث 5 رسائل لكل شخص بنجاح", Toast.LENGTH_LONG).show()
@@ -222,10 +239,10 @@ class SmsArchiveActivity : ComponentActivity() {
             }
         }
 
-        LaunchedEffect(refreshKey, searchQuery) {
+        LaunchedEffect(refreshKey) {
             loadingMessages = true
             val (loaded, names, totalMsgs, totalRecipients) = withContext(Dispatchers.IO) {
-                val list = runCatching { db.latestMessages(searchQuery) }.getOrDefault(emptyList())
+                val list = runCatching { db.latestMessages("") }.getOrDefault(emptyList())
                 val countAll = runCatching { db.count() }.getOrDefault(list.size)
                 val recipientsAll = runCatching { db.recipientCount() }.getOrDefault(
                     list.map { it.effectiveRecipientKey }.distinct().size
@@ -236,7 +253,7 @@ class SmsArchiveActivity : ComponentActivity() {
                 }
                 ArchiveLoadResult(list, resolved, countAll, recipientsAll)
             }
-            messages = loaded
+            allMessages = loaded
             contactNames = names
             totalArchivedCount = totalMsgs
             totalRecipientsCount = totalRecipients
@@ -285,15 +302,58 @@ class SmsArchiveActivity : ComponentActivity() {
                     onBack = { finish() }
                 )
 
-                val perRecipientTotals = remember(messages) {
-                    messages.groupingBy { it.effectiveRecipientKey }.eachCount()
+                val recipientGroups = remember(allMessages, contactNames, searchQuery) {
+                    val q = searchQuery.trim()
+                    val grouped = allMessages
+                        .groupBy { it.effectiveRecipientKey }
+                        .map { (key, list) ->
+                            val sortedMsgs = list
+                                .sortedWith(compareByDescending<ArchivedSms> { it.date }.thenByDescending { it.id })
+                                .take(SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT)
+                            val latest = sortedMsgs.first()
+                            val resolvedName = sortedMsgs.firstNotNullOfOrNull { contactNames[it.address] }
+                            RecipientArchiveGroup(
+                                recipientKey = key,
+                                displayAddress = latest.address.ifBlank { key },
+                                contactName = resolvedName,
+                                messages = sortedMsgs,
+                                latestDate = latest.date
+                            )
+                        }
+                        .sortedWith(compareByDescending<RecipientArchiveGroup> { it.latestDate }.thenBy { it.recipientKey })
+
+                    if (q.isEmpty()) {
+                        grouped
+                    } else {
+                        grouped.mapNotNull { group ->
+                            val subscriberMatches =
+                                group.contactName?.contains(q, ignoreCase = true) == true ||
+                                    group.displayAddress.contains(q, ignoreCase = true) ||
+                                    group.recipientKey.contains(q, ignoreCase = true)
+                            if (subscriberMatches) {
+                                group
+                            } else {
+                                val matchingMsgs = group.messages.filter { msg ->
+                                    msg.address.contains(q, ignoreCase = true) ||
+                                        msg.effectiveRecipientKey.contains(q, ignoreCase = true) ||
+                                        msg.cardNumber.contains(q, ignoreCase = true) ||
+                                        msg.amount.toString().contains(q) ||
+                                        msg.body.contains(q, ignoreCase = true) ||
+                                        msg.typeLabelAr.contains(q, ignoreCase = true)
+                                }
+                                if (matchingMsgs.isEmpty()) null else group.copy(messages = matchingMsgs)
+                            }
+                        }
+                    }
                 }
-                val shownRecipientsCount = remember(perRecipientTotals) { perRecipientTotals.size }
+                val shownMessagesCount = remember(recipientGroups) { recipientGroups.sumOf { it.messages.size } }
+                val shownRecipientsCount = recipientGroups.size
 
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 760.dp),
+                        .widthIn(max = 760.dp)
+                        .testTag("archive_list"),
                     contentPadding = PaddingValues(
                         horizontal = AlKamelSpacing.screenHorizontal,
                         vertical = AlKamelSpacing.sm
@@ -399,20 +459,20 @@ class SmsArchiveActivity : ComponentActivity() {
                         AlKamelSearchBar(
                             query = searchQuery,
                             onQueryChange = { searchQuery = it },
-                            placeholder = "ابحث برقم المستلم أو رقم الكرت أو الفئة أو النوع (كرت/سلفة)…",
+                            placeholder = "ابحث باسم المشترك أو رقمه أو رقم الكرت أو الفئة (كرت/سلفة)…",
                             tag = "archive_global_search"
                         )
                     }
 
                     item {
                         SectionHeader(
-                            title = "الرسائل المحفوظة (${ArabicTextFormat.number(messages.size)} رسالة • ${ArabicTextFormat.number(shownRecipientsCount)} مستلم • بحد ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} لكل شخص)"
+                            title = "المشتركون في الأرشيف (${ArabicTextFormat.number(shownRecipientsCount)} مشترك • ${ArabicTextFormat.number(shownMessagesCount)} رسالة • اضغط على المشترك لعرض أحدث ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT} رسائل)"
                         )
                     }
 
-                    if (loadingMessages && messages.isEmpty()) {
+                    if (loadingMessages && recipientGroups.isEmpty()) {
                         item { AlKamelLoadingIndicator(message = "جارٍ تحميل أرشيف أحدث 5 رسائل لكل شخص…") }
-                    } else if (messages.isEmpty()) {
+                    } else if (recipientGroups.isEmpty()) {
                         item {
                             AlKamelEmptyState(
                                 icon = AlKamelIcons.SmsArchive,
@@ -427,109 +487,227 @@ class SmsArchiveActivity : ComponentActivity() {
                             )
                         }
                     } else {
-                        items(messages, key = { it.id }) { msg ->
-                            val contactLabel = contactNames[msg.address]
-                            val recipientDisplay = if (!contactLabel.isNullOrBlank()) {
-                                "$contactLabel (${ArabicTextFormat.ltr(msg.address)})"
-                            } else {
-                                ArabicTextFormat.ltr(msg.address)
-                            }
-                            val personSavedCount = perRecipientTotals[msg.effectiveRecipientKey] ?: 1
+                        items(recipientGroups, key = { it.recipientKey }) { group ->
+                            val isExpanded = expandedRecipientKey == group.recipientKey
+                            val latestMsg = group.messages.first()
+                            val primaryTitle = group.contactName?.takeIf { it.isNotBlank() }
+                                ?: ArabicTextFormat.ltr(group.displayAddress)
+
                             AlKamelCard(
-                                modifier = Modifier
-                                    .testTag("archive_msg_card_${msg.id}")
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = { copyText("نص الرسالة", msg.body) }
-                                    )
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                // Entire subscriber header + collapsed preview is clickable (min 52dp touch target)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(AlKamelRadius.sm))
+                                        .clickable {
+                                            expandedRecipientKey = if (isExpanded) null else group.recipientKey
+                                        }
+                                        .testTag("archive_recipient_card_${group.recipientKey}")
+                                        .padding(vertical = 2.dp)
                                 ) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
                                     ) {
-                                        AlKamelBadge(
-                                            label = msg.typeLabelAr,
-                                            tone = if (msg.isLoan) BadgeTone.WARNING else BadgeTone.SUCCESS
-                                        )
-                                        AlKamelBadge(
-                                            label = ArabicTextFormat.riyal(msg.amount),
-                                            tone = BadgeTone.INFO,
-                                            showDot = false
-                                        )
-                                    }
-                                    Text(
-                                        text = ArabicTextFormat.ltr(formatDate(msg.date)),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = "مشترك",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
 
-                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "المستلم: $recipientDisplay",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AlKamelBadge(
-                                        label = "${ArabicTextFormat.number(personSavedCount)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT}",
-                                        tone = BadgeTone.NEUTRAL,
-                                        showDot = false
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
-
-                                Surface(
-                                    shape = RoundedCornerShape(AlKamelRadius.sm),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = AlKamelSpacing.sm, vertical = AlKamelSpacing.xs),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "رقم الكرت",
+                                                text = primaryTitle,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!group.contactName.isNullOrBlank()) {
+                                                Text(
+                                                    text = ArabicTextFormat.ltr(group.displayAddress),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = "آخر رسالة: ${ArabicTextFormat.ltr(formatDate(group.latestDate))}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            Text(
-                                                text = ArabicTextFormat.ltr(msg.cardNumber),
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.primary
+                                        }
+
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            AlKamelBadge(
+                                                label = "${ArabicTextFormat.number(group.messages.size)} / ${SmsArchiveDb.MAX_ARCHIVED_MESSAGES_PER_RECIPIENT}",
+                                                tone = BadgeTone.INFO,
+                                                showDot = false
+                                            )
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = if (isExpanded) "إخفاء رسائل المشترك" else "عرض أحدث 5 رسائل للمشترك",
+                                                tint = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                        AlKamelIconActionButton(
-                                            icon = AlKamelIcons.Copy,
-                                            contentDescription = "نسخ رقم الكرت",
-                                            onClick = { copyText("رقم الكرت", msg.cardNumber) }
-                                        )
+                                    }
+
+                                    if (!isExpanded) {
+                                        Spacer(modifier = Modifier.height(AlKamelSpacing.xxs))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                AlKamelBadge(
+                                                    label = latestMsg.typeLabelAr,
+                                                    tone = if (latestMsg.isLoan) BadgeTone.WARNING else BadgeTone.SUCCESS
+                                                )
+                                                AlKamelBadge(
+                                                    label = ArabicTextFormat.riyal(latestMsg.amount),
+                                                    tone = BadgeTone.NEUTRAL,
+                                                    showDot = false
+                                                )
+                                                Text(
+                                                    text = ArabicTextFormat.ltr(latestMsg.cardNumber),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            Text(
+                                                text = "اضغط للعرض",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ext.info
+                                            )
+                                        }
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                                if (isExpanded) {
+                                    Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                                    Text(
+                                        text = "أحدث ${ArabicTextFormat.number(group.messages.size)} رسائل لهذا المشترك (اضغط مطولاً على الرسالة لنسخ النص)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
 
-                                Text(
-                                    text = msg.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
+                                    ) {
+                                        group.messages.forEach { msg ->
+                                            Surface(
+                                                shape = RoundedCornerShape(AlKamelRadius.md),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("archive_msg_card_${msg.id}")
+                                                    .combinedClickable(
+                                                        onClick = {},
+                                                        onLongClick = { copyText("نص الرسالة", msg.body) }
+                                                    )
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(AlKamelSpacing.sm)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            AlKamelBadge(
+                                                                label = msg.typeLabelAr,
+                                                                tone = if (msg.isLoan) BadgeTone.WARNING else BadgeTone.SUCCESS
+                                                            )
+                                                            AlKamelBadge(
+                                                                label = ArabicTextFormat.riyal(msg.amount),
+                                                                tone = BadgeTone.INFO,
+                                                                showDot = false
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = ArabicTextFormat.ltr(formatDate(msg.date)),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+
+                                                    Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+
+                                                    Surface(
+                                                        shape = RoundedCornerShape(AlKamelRadius.sm),
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = AlKamelSpacing.sm, vertical = AlKamelSpacing.xs),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = "رقم الكرت",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                                Text(
+                                                                    text = ArabicTextFormat.ltr(msg.cardNumber),
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    color = MaterialTheme.colorScheme.primary
+                                                                )
+                                                            }
+                                                            AlKamelIconActionButton(
+                                                                icon = AlKamelIcons.Copy,
+                                                                contentDescription = "نسخ رقم الكرت",
+                                                                onClick = { copyText("رقم الكرت", msg.cardNumber) }
+                                                            )
+                                                        }
+                                                    }
+
+                                                    Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+
+                                                    Text(
+                                                        text = msg.body,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -641,5 +819,13 @@ class SmsArchiveActivity : ComponentActivity() {
         val contactNames: Map<String, String>,
         val totalMessages: Int,
         val totalRecipients: Int
+    )
+
+    private data class RecipientArchiveGroup(
+        val recipientKey: String,
+        val displayAddress: String,
+        val contactName: String?,
+        val messages: List<ArchivedSms>,
+        val latestDate: Long
     )
 }

@@ -71,6 +71,14 @@
             android:exported="false" />
 
         <receiver
+            android:name=".DelayedTransferSentReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".DelayedTransferActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>

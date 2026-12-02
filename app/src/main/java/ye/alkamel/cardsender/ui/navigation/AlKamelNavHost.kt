@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
 import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.SmsArchiveActivity
+import ye.alkamel.cardsender.ui.components.DelayedTransferMandatoryDialogHost
 import ye.alkamel.cardsender.ui.components.PremiumScreenBackground
 import ye.alkamel.cardsender.ui.components.QuickSendCardBottomSheet
 import ye.alkamel.cardsender.ui.screens.AddCardsScreen
@@ -87,6 +88,7 @@ import ye.alkamel.cardsender.ui.screens.CollectAndWinScreen
 import ye.alkamel.cardsender.ui.screens.ContestScreen
 import ye.alkamel.cardsender.ui.screens.CustomWalletFormatsScreen
 import ye.alkamel.cardsender.ui.screens.DashboardScreen
+import ye.alkamel.cardsender.ui.screens.DelayedTransfersScreen
 import ye.alkamel.cardsender.ui.screens.DesignSystemPreviewScreen
 import ye.alkamel.cardsender.ui.screens.InventoryScreen
 import ye.alkamel.cardsender.ui.screens.LoansScreen
@@ -527,6 +529,18 @@ fun AlKamelNavHost(
                                     )
                                 }
 
+                                composable<AppRoute.DelayedTransfers>(
+                                    enterTransition = { AlKamelMotion.pageEnter() },
+                                    exitTransition = { AlKamelMotion.pageExit() },
+                                    popEnterTransition = { AlKamelMotion.pagePopEnter() },
+                                    popExitTransition = { AlKamelMotion.pagePopExit() }
+                                ) {
+                                    DelayedTransfersScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onDataChanged = ::notifyDashboardDataChanged
+                                    )
+                                }
+
                                 composable<AppRoute.UnavailableCards>(
                                     enterTransition = { AlKamelMotion.pageEnter() },
                                     exitTransition = { AlKamelMotion.pageExit() },
@@ -617,6 +631,11 @@ fun AlKamelNavHost(
                         onDispatched = { notifyDashboardDataChanged() }
                     )
                 }
+
+                // Mandatory blocking popup for intercepted delayed wallet notifications («الحوالات المتأخرة»)
+                DelayedTransferMandatoryDialogHost(
+                    onDataChanged = ::notifyDashboardDataChanged
+                )
             }
         }
     }

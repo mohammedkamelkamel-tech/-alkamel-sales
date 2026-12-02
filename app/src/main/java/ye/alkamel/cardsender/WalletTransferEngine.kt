@@ -159,6 +159,24 @@ object WalletTransferEngine {
                     return true
                 }
 
+                // 6.2 Isolated Delayed-Transfers guard («الحوالات المتأخرة»):
+                // Only intercepts if the operator ALREADY sent a manual card for this subscriber
+                // via «الحوالات المتأخرة». Returns false immediately with zero side effects otherwise.
+                if (DelayedTransferManager.interceptIfGuarded(
+                        context = app,
+                        phone = subscriber.phone,
+                        amount = cardCategory,
+                        sim = sim,
+                        subscriptionId = subscriptionId,
+                        senderLabel = wallet.name,
+                        rawBody = rawBody,
+                        fingerprint = "wallet:$transferUid",
+                        receivedAtMillis = effectiveTimestamp
+                    )
+                ) {
+                    return true
+                }
+
                 // 6.5 Check if this subscriber has an active loan (manual or auto) or saved credit balance.
                 val activeLoan = LoanManager.active(app, subscriber.phone)
                 val priorCredit = SubscriberCreditManager.balance(app, subscriber.phone)
