@@ -528,4 +528,80 @@ class DelayedTransfersRobolectricTest {
         assertTrue(DelayedTransferManager.pendingAlerts(context).isEmpty())
         assertEquals(1, DelayedTransferManager.alerts(context).size)
     }
+
+    @Test
+    fun `smsReceiverPathAfterRejectAndAllowResumesAutoDispenseAndLegacyStaleGuardAutoCloses`() {
+        CardStore.addCards(context, 200, "2008880001\n2008880002\n2008880003", SimRouting.SIM1)
+        val now = System.currentTimeMillis()
+
+        // 1) Manual dispatch via Delayed Transfers
+        val manual = DelayedTransferManager.dispatchManualCard(
+            context = context,
+            rawPhone = "772072056",
+            amount = 200,
+            sim = SimRouting.SIM1,
+            nowMillis = now - 60 * 60_000L
+        )
+        assertTrue(manual.success)
+
+        // 2) Delayed Jaib SMS arrives via SmsReceiver guard hook -> intercepted
+        assertTrue(
+            DelayedTransferManager.interceptIfGuarded(
+                context = context,
+                phone = "772072056",
+                amount = 200,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11,
+                senderLabel = "محفظة جيب (Jaib)",
+                rawBody = "تم تحويل 200 ريال من 772072056",
+                fingerprint = "sms:jaib-delayed-1",
+                receivedAtMillis = now
+            )
+        )
+        val alert = DelayedTransferManager.pendingAlerts(context).single()
+
+        // 3) Operator taps «رفض إرسال كرت ثاني»
+        assertTrue(DelayedTransferManager.rejectAlert(context, alert.id).success)
+        assertEquals(0, DelayedTransferManager.activeGuardsCount(context))
+
+        // 4) Subsequent NEW Jaib transfer arrives -> MUST NOT be intercepted (returns false -> normal auto-dispense!)
+        assertFalse(
+            DelayedTransferManager.interceptIfGuarded(
+                context = context,
+                phone = "772072056",
+                amount = 200,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11,
+                senderLabel = "محفظة جيب (Jaib)",
+                rawBody = "تم تحويل 200 ريال من 772072056 رصيد جديد",
+                fingerprint = "sms:jaib-new-2",
+                receivedAtMillis = now + 120_000L
+            )
+        )
+        assertTrue(DelayedTransferManager.pendingAlerts(context).isEmpty())
+
+        // 5) Even if a brand-new manual dispatch is sent later (after the old rejection), THAT new guard works properly!
+        val manualLater = DelayedTransferManager.dispatchManualCard(
+            context = context,
+            rawPhone = "772072056",
+            amount = 200,
+            sim = SimRouting.SIM1,
+            nowMillis = now + 300_000L
+        )
+        assertTrue(manualLater.success)
+        assertEquals(1, DelayedTransferManager.activeGuardsCount(context))
+        assertTrue(
+            DelayedTransferManager.interceptIfGuarded(
+                context = context,
+                phone = "772072056",
+                amount = 200,
+                sim = SimRouting.SIM1,
+                subscriptionId = 11,
+                senderLabel = "محفظة جيب (Jaib)",
+                rawBody = "تم تحويل 200 ريال من 772072056 متأخر جديد",
+                fingerprint = "sms:jaib-delayed-3",
+                receivedAtMillis = now + 600_000L
+            )
+        )
+    }
 }

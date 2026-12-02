@@ -770,22 +770,38 @@ object DelayedTransferManager {
             val alerts = (0 until aArr.length()).mapNotNull { i ->
                 aArr.optJSONObject(i)?.let(::parseAlert)
             }
-            // Auto-reconcile any guard whose alert was already resolved in an earlier build
-            val resolvedByDispatchId = alerts
-                .filter { it.decision != DelayedAlertDecision.PENDING_DECISION && it.manualDispatchId.isNotBlank() }
+            // Auto-reconcile any guard whose alert was already resolved (including older guards
+            // for the same subscriber created before that decision was made in an earlier build).
+            val resolvedAlerts = alerts.filter { it.decision != DelayedAlertDecision.PENDING_DECISION }
+            val resolvedByDispatchId = resolvedAlerts
+                .filter { it.manualDispatchId.isNotBlank() }
                 .associateBy { it.manualDispatchId }
+            val latestResolvedCutoffByPhone = HashMap<String, Long>()
+            resolvedAlerts.forEach { a ->
+                val p = normalizePhone(a.phone)
+                if (p.isNotBlank()) {
+                    val cutoff = maxOf(a.decidedAtMillis, a.receivedAtMillis)
+                    val prev = latestResolvedCutoffByPhone[p] ?: 0L
+                    if (cutoff > prev) latestResolvedCutoffByPhone[p] = cutoff
+                }
+            }
             val reconciledDispatches = dispatches.map { d ->
                 if (d.guardStatus == DelayedGuardStatus.ACTIVE) {
                     val resolvedAlert = resolvedByDispatchId[d.id]
-                    if (resolvedAlert != null) {
-                        d.copy(
+                    val phoneCutoff = latestResolvedCutoffByPhone[normalizePhone(d.phone)] ?: 0L
+                    when {
+                        resolvedAlert != null -> d.copy(
                             guardStatus = if (resolvedAlert.decision == DelayedAlertDecision.REJECTED) {
                                 DelayedGuardStatus.MATCHED_REJECTED
                             } else {
                                 DelayedGuardStatus.MATCHED_ALLOWED
                             }
                         )
-                    } else d
+                        phoneCutoff > 0L && d.dispatchedAtMillis <= phoneCutoff -> d.copy(
+                            guardStatus = DelayedGuardStatus.CLOSED
+                        )
+                        else -> d
+                    }
                 } else d
             }
             LedgerState(dispatches = reconciledDispatches, alerts = alerts)
