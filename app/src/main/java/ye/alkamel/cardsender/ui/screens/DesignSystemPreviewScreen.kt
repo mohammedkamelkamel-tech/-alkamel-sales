@@ -252,7 +252,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                                 Text("عنوان قسم — Cairo SemiBold (17sp)", style = MaterialTheme.typography.titleMedium)
                                 Text("نص أساسي — IBM Plex Sans Arabic (14sp) لراحة القراءة في الشاشات التجارية.", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "تنسيق مختلط RTL/LTR: العميل ${ArabicTextFormat.ltr("774776373")} • الفئة ${ArabicTextFormat.riyal(250)} • ${ArabicTextFormat.simLabel(2)}",
+                                    text = "تنسيق مختلط RTL/LTR: العميل ${ArabicTextFormat.ltr("772072056")} • الفئة ${ArabicTextFormat.riyal(250)} • ${ArabicTextFormat.simLabel(2)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant
                                 )
