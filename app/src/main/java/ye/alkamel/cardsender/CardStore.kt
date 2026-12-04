@@ -40,10 +40,21 @@ object CardStore {
             prefs.edit().putStringSet(key, stored!!.toSet()).apply()
         }
         val fromPrefs = stored!!.mapNotNull { it.toIntOrNull() }.filter { it > 0 }.toMutableSet()
-        val dir = File(File(context.filesDir, StorageConstants.CARDS_ROOT_DIR), if (sim == 2) "sim2" else "sim1")
-        if (dir.isDirectory) {
-            dir.listFiles()?.forEach { f ->
-                if (f.isFile && f.name.endsWith(".txt") && f.length() > 0L) {
+        val cardsRoot = File(context.filesDir, StorageConstants.CARDS_ROOT_DIR)
+        val simDir = File(cardsRoot, if (sim == 2) "sim2" else "sim1")
+        if (simDir.isDirectory) {
+            simDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".txt")) {
+                    val amount = f.name.removeSuffix(".txt").toIntOrNull()
+                    if (amount != null && amount > 0) {
+                        fromPrefs.add(amount)
+                    }
+                }
+            }
+        }
+        if (sim != 2 && cardsRoot.isDirectory) {
+            cardsRoot.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".txt")) {
                     val amount = f.name.removeSuffix(".txt").toIntOrNull()
                     if (amount != null && amount > 0) {
                         fromPrefs.add(amount)

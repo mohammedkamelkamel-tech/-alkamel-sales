@@ -6,11 +6,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
 import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -167,27 +170,89 @@ object QuickCardDispatcher {
 
     /**
      * Extracts and cleans a mobile number from a contact picker Intent result.
-     * Supports Phone data URIs, Contacts/Lookup URIs (MIUI/HyperOS/Samsung/Pixel), tel: URIs,
-     * and OEM Intent extras, scanning all numbers on the contact and preferring valid 9-digit Yemeni mobiles.
+     * Supports Phone data URIs, Contacts/Lookup/RawContacts URIs (MIUI/HyperOS/Samsung/Pixel),
+     * clipData URIs/text, tel: URIs, and OEM Intent extras, scanning all numbers on the contact
+     * and preferring valid 9-digit Yemeni mobiles (77/78/71/73/70).
      */
+    @Suppress("DEPRECATION")
     fun extractPhoneFromPickerResult(context: Context, data: Intent?): String? {
         if (data == null) return null
-        val uri = data.data
-        if (uri != null) {
-            extractPhoneFromContactUri(context, uri)?.let { return it }
+        val uriCandidates = mutableListOf<Uri>()
+        data.data?.let(uriCandidates::add)
+
+        val clip = data.clipData
+        val textCandidates = mutableListOf<String>()
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                val item = clip.getItemAt(i)
+                item.uri?.let(uriCandidates::add)
+                item.text?.toString()?.takeIf { it.isNotBlank() }?.let(textCandidates::add)
+            }
         }
-        val extraCandidates = listOfNotNull(
+
+        // Known string extras first
+        listOfNotNull(
             data.getStringExtra(ContactsContract.Intents.Insert.PHONE),
+            data.getStringExtra(Intent.EXTRA_PHONE_NUMBER),
             data.getStringExtra("phone"),
             data.getStringExtra("number"),
-            data.getStringExtra("phone_number")
-        )
-        return pickBestPhoneCandidate(extraCandidates)
+            data.getStringExtra("phone_number"),
+            data.getStringExtra("selected_number")
+        ).forEach(textCandidates::add)
+
+        // Scan any additional OEM extras (Uri or String / List)
+        data.extras?.let { bundle ->
+            for (key in bundle.keySet()) {
+                val value = runCatching { bundle.get(key) }.getOrNull() ?: continue
+                when (value) {
+                    is Uri -> uriCandidates.add(value)
+                    is CharSequence -> {
+                        val str = value.toString().trim()
+                        if (str.startsWith("content://") || str.startsWith("tel:")) {
+                            runCatching { Uri.parse(str) }.getOrNull()?.let(uriCandidates::add)
+                        } else if (str.isNotBlank()) {
+                            textCandidates.add(str)
+                        }
+                    }
+                    is ArrayList<*> -> {
+                        value.forEach { elem ->
+                            when (elem) {
+                                is Uri -> uriCandidates.add(elem)
+                                is CharSequence -> elem.toString().takeIf { it.isNotBlank() }?.let(textCandidates::add)
+                            }
+                        }
+                    }
+                    is Array<*> -> {
+                        value.forEach { elem ->
+                            when (elem) {
+                                is Uri -> uriCandidates.add(elem)
+                                is CharSequence -> elem.toString().takeIf { it.isNotBlank() }?.let(textCandidates::add)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        var securityError: SecurityException? = null
+        for (uri in uriCandidates.distinct()) {
+            try {
+                extractPhoneFromContactUri(context, uri)?.let { return it }
+            } catch (se: SecurityException) {
+                securityError = se
+            } catch (_: Exception) {
+                // Continue trying remaining URIs or extras
+            }
+        }
+
+        pickBestPhoneCandidate(textCandidates)?.let { return it }
+        securityError?.let { throw it }
+        return null
     }
 
     /**
      * Extracts and cleans a mobile number from either a Phone data URI (ACTION_PICK Phone.CONTENT_URI),
-     * a Contacts / Lookup URI (ContactsContract.Contacts / PickContact / MIUI / HyperOS / Samsung),
+     * a Contacts / Lookup / RawContacts URI (ContactsContract.Contacts / PickContact / MIUI / HyperOS / Samsung),
      * or a tel: URI. Preserves LTR ASCII digits and strips country prefixes/symbols/spaces.
      */
     fun extractPhoneFromContactUri(context: Context, uri: Uri): String? {
@@ -198,45 +263,92 @@ object QuickCardDispatcher {
 
         val resolver = context.contentResolver
         val candidates = mutableListOf<String>()
+        val fallbackYemeniCandidates = mutableListOf<String>()
         var contactIdFromData: String? = null
         var contactIdFromContactsUri: String? = null
+        var rawContactId: String? = null
         var lookupKey: String? = null
+
         val mimeType = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
         val uriPath = uri.path.orEmpty().lowercase()
+        val segments = uri.pathSegments.orEmpty()
         val isPhoneDataUri = mimeType == ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ||
             uriPath.contains("/data") ||
             uriPath.contains("/phone")
+        val isRawContactUri = uriPath.contains("/raw_contacts")
         val isContactsUri = mimeType == ContactsContract.Contacts.CONTENT_ITEM_TYPE ||
             uriPath.contains("/contacts")
 
-        fun collectFromCursor(cursor: android.database.Cursor, allowIdAsContactId: Boolean) {
+        // Pre-extract lookupKey from .../contacts/lookup/{lookupKey}[/{id}] path if present
+        val lookupSegIdx = segments.indexOfFirst { it.equals("lookup", ignoreCase = true) }
+        if (lookupSegIdx >= 0 && lookupSegIdx + 1 < segments.size) {
+            segments[lookupSegIdx + 1].takeIf { it.isNotBlank() }?.let { lookupKey = it }
+        }
+        if (isRawContactUri) {
+            uri.lastPathSegment?.takeIf { it.all(Char::isDigit) }?.let { rawContactId = it }
+        }
+
+        fun safeGetString(cursor: Cursor, col: Int): String? {
+            if (col < 0) return null
+            return runCatching {
+                when (cursor.getType(col)) {
+                    Cursor.FIELD_TYPE_NULL, Cursor.FIELD_TYPE_BLOB -> null
+                    else -> cursor.getString(col)
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+
+        fun collectFromCursor(cursor: Cursor, allowIdAsContactId: Boolean) {
             val numberCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
             val normCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER)
             val genericNumberCol = cursor.getColumnIndex("number")
             val genericPhoneCol = cursor.getColumnIndex("phone")
             val contactIdCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+            val rawContactIdCol = cursor.getColumnIndex(ContactsContract.Data.RAW_CONTACT_ID)
             val idCol = cursor.getColumnIndex(ContactsContract.Contacts._ID)
             val lookupKeyCol = cursor.getColumnIndex(ContactsContract.Contacts.LOOKUP_KEY)
             val mimeCol = cursor.getColumnIndex(ContactsContract.Data.MIMETYPE)
+            val columnNames = runCatching { cursor.columnNames }.getOrNull().orEmpty()
 
             while (cursor.moveToNext()) {
-                val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                val mime = safeGetString(cursor, mimeCol)
                 val isPhoneRowOrUnknown = mime.isNullOrBlank() ||
                     mime == ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
                 if (isPhoneRowOrUnknown) {
-                    if (numberCol >= 0) cursor.getString(numberCol)?.takeIf { it.isNotBlank() }?.let(candidates::add)
-                    if (normCol >= 0) cursor.getString(normCol)?.takeIf { it.isNotBlank() }?.let(candidates::add)
-                    if (genericNumberCol >= 0) cursor.getString(genericNumberCol)?.takeIf { it.isNotBlank() }?.let(candidates::add)
-                    if (genericPhoneCol >= 0) cursor.getString(genericPhoneCol)?.takeIf { it.isNotBlank() }?.let(candidates::add)
+                    safeGetString(cursor, numberCol)?.let(candidates::add)
+                    safeGetString(cursor, normCol)?.let(candidates::add)
+                    safeGetString(cursor, genericNumberCol)?.let(candidates::add)
+                    safeGetString(cursor, genericPhoneCol)?.let(candidates::add)
                 }
-                if (contactIdFromData.isNullOrBlank() && contactIdCol >= 0) {
-                    contactIdFromData = cursor.getString(contactIdCol)?.takeIf { it.isNotBlank() }
+                // Scan any additional OEM-named phone/number columns or strict Yemeni mobile string values
+                for (i in columnNames.indices) {
+                    val colName = columnNames[i].lowercase()
+                    if (colName == "_id" || colName == "contact_id" || colName == "raw_contact_id" ||
+                        colName == "lookup" || colName == "mimetype" || colName == "photo_id" ||
+                        colName == "version" || colName == "times_contacted"
+                    ) {
+                        continue
+                    }
+                    val value = safeGetString(cursor, i) ?: continue
+                    val looksLikePhoneCol = colName == "data1" || colName == "data4" ||
+                        colName.contains("phone") || colName.contains("number") || colName.contains("tel")
+                    if (isPhoneRowOrUnknown && looksLikePhoneCol) {
+                        candidates.add(value)
+                    } else if (isValidYemeniMobile(normalizePhone(value))) {
+                        fallbackYemeniCandidates.add(value)
+                    }
                 }
-                if (allowIdAsContactId && contactIdFromContactsUri.isNullOrBlank() && idCol >= 0) {
-                    contactIdFromContactsUri = cursor.getString(idCol)?.takeIf { it.isNotBlank() }
+                if (contactIdFromData.isNullOrBlank()) {
+                    safeGetString(cursor, contactIdCol)?.let { contactIdFromData = it }
                 }
-                if (lookupKey.isNullOrBlank() && lookupKeyCol >= 0) {
-                    lookupKey = cursor.getString(lookupKeyCol)?.takeIf { it.isNotBlank() }
+                if (rawContactId.isNullOrBlank()) {
+                    safeGetString(cursor, rawContactIdCol)?.let { rawContactId = it }
+                }
+                if (allowIdAsContactId && contactIdFromContactsUri.isNullOrBlank()) {
+                    safeGetString(cursor, idCol)?.let { contactIdFromContactsUri = it }
+                }
+                if (lookupKey.isNullOrBlank()) {
+                    safeGetString(cursor, lookupKeyCol)?.let { lookupKey = it }
                 }
             }
         }
@@ -268,7 +380,7 @@ object QuickCardDispatcher {
             }
             pickBestPhoneCandidate(candidates)?.takeIf { isValidYemeniMobile(it) }?.let { return it }
         } else {
-            // 1b) General Contacts / Lookup / unknown URI: query metadata without requesting data1 first
+            // 1b) General Contacts / Lookup / RawContacts URI: query metadata without requesting data1 first
             val contactsProjections = listOf(
                 null,
                 arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.LOOKUP_KEY),
@@ -278,7 +390,7 @@ object QuickCardDispatcher {
             for (proj in contactsProjections) {
                 try {
                     resolver.query(uri, proj, null, null, null)?.use { cursor ->
-                        collectFromCursor(cursor, allowIdAsContactId = true)
+                        collectFromCursor(cursor, allowIdAsContactId = !isRawContactUri)
                     }
                     if (candidates.any { isValidYemeniMobile(normalizePhone(it)) } ||
                         !contactIdFromContactsUri.isNullOrBlank() ||
@@ -303,7 +415,7 @@ object QuickCardDispatcher {
             null
         } catch (_: Exception) {
             null
-        } ?: uri.takeIf { isContactsUri || !isPhoneDataUri }
+        } ?: uri.takeIf { isContactsUri || (!isPhoneDataUri && !isRawContactUri) }
 
         // 3) Extract CONTACT_ID and query ContactsContract.CommonDataKinds.Phone.CONTENT_URI for ALL numbers
         val resolvedContactId = contactIdFromData
@@ -311,7 +423,7 @@ object QuickCardDispatcher {
             ?: resolvedContactUri?.let { cUri ->
                 try {
                     resolver.query(cUri, arrayOf(ContactsContract.Contacts._ID), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
+                        if (c.moveToFirst()) safeGetString(c, 0) else null
                     }
                 } catch (se: SecurityException) {
                     securityError = se
@@ -320,7 +432,7 @@ object QuickCardDispatcher {
                     null
                 } ?: cUri.lastPathSegment?.takeIf { it.all(Char::isDigit) }
             }
-            ?: uri.lastPathSegment?.takeIf { !isPhoneDataUri && it.all(Char::isDigit) }
+            ?: uri.lastPathSegment?.takeIf { !isPhoneDataUri && !isRawContactUri && it.all(Char::isDigit) }
 
         if (!resolvedContactId.isNullOrBlank()) {
             try {
@@ -353,13 +465,58 @@ object QuickCardDispatcher {
                 } catch (se: SecurityException) {
                     securityError = se
                 } catch (_: Exception) {
-                    // Continue to sub-directory fallbacks
+                    // Continue to Data.CONTENT_URI fallback
                 }
+            }
+            pickBestPhoneCandidate(candidates)?.takeIf { isValidYemeniMobile(it) }?.let { return it }
+
+            // 3a) Query ContactsContract.Data.CONTENT_URI directly for Phone rows of this CONTACT_ID
+            try {
+                resolver.query(
+                    ContactsContract.Data.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER,
+                        ContactsContract.Data.MIMETYPE
+                    ),
+                    "${ContactsContract.Data.CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?",
+                    arrayOf(resolvedContactId, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE),
+                    null
+                )?.use { cursor ->
+                    collectFromCursor(cursor, allowIdAsContactId = false)
+                }
+            } catch (se: SecurityException) {
+                securityError = se
+            } catch (_: Exception) {
+                // Continue to LOOKUP_KEY / RawContact fallbacks
             }
             pickBestPhoneCandidate(candidates)?.takeIf { isValidYemeniMobile(it) }?.let { return it }
         }
 
-        // 3b) Fallback by LOOKUP_KEY if CONTACT_ID query returned no valid mobile
+        // 3b) Fallback by RAW_CONTACT_ID (for raw_contacts URIs)
+        if (!rawContactId.isNullOrBlank()) {
+            try {
+                resolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER
+                    ),
+                    "${ContactsContract.Data.RAW_CONTACT_ID} = ?",
+                    arrayOf(rawContactId),
+                    null
+                )?.use { cursor ->
+                    collectFromCursor(cursor, allowIdAsContactId = false)
+                }
+            } catch (se: SecurityException) {
+                securityError = se
+            } catch (_: Exception) {
+                // Continue to LOOKUP_KEY fallback
+            }
+            pickBestPhoneCandidate(candidates)?.takeIf { isValidYemeniMobile(it) }?.let { return it }
+        }
+
+        // 3c) Fallback by LOOKUP_KEY if CONTACT_ID query returned no valid mobile
         if (!lookupKey.isNullOrBlank()) {
             try {
                 resolver.query(
@@ -414,6 +571,7 @@ object QuickCardDispatcher {
         }
 
         pickBestPhoneCandidate(candidates)?.let { return it }
+        pickBestPhoneCandidate(fallbackYemeniCandidates)?.let { return it }
         securityError?.let { throw it }
         return null
     }
@@ -734,6 +892,10 @@ fun QuickSendCardBottomSheet(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        simRefreshTick++
+    }
+
     val categories = remember(selectedSim, simRefreshTick) {
         val loaded = CardStore.categories(context, selectedSim)
         if (loaded.isNotEmpty()) loaded else listOf(100, 200, 250, 500)
@@ -913,8 +1075,8 @@ fun QuickSendCardBottomSheet(
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Centered Drag Handle
             Box(
@@ -963,6 +1125,7 @@ fun QuickSendCardBottomSheet(
                     onSelect = {
                         selectedSim = it
                         statusMessage = null
+                        statusIsError = false
                     },
                     includeAll = false
                 )
@@ -1029,6 +1192,7 @@ fun QuickSendCardBottomSheet(
                                 onValueChange = { input ->
                                     phoneText = input.filter { it.isDigit() || it == '+' }.take(14)
                                     statusMessage = null
+                                    statusIsError = false
                                 },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.titleMedium.copy(
@@ -1159,6 +1323,7 @@ fun QuickSendCardBottomSheet(
                                         .clickable {
                                             selectedCategory = amount
                                             statusMessage = null
+                                            statusIsError = false
                                         }
                                         .padding(vertical = 9.dp, horizontal = 4.dp),
                                     contentAlignment = Alignment.Center

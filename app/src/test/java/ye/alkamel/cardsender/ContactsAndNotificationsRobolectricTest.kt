@@ -381,8 +381,26 @@ class ContactsAndNotificationsRobolectricTest {
                             addRow(arrayOf("+۹۶۷ ۷۷۲-۰۷۲-۰۵۶", "+967772072056"))
                         }
                     }
+                    // 2b) Phone.CONTENT_URI queried by LOOKUP_KEY = 0r9-ONLYKEY (no numeric contact ID in URI)
+                    path == "/data/phones" && selection?.contains(android.provider.ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY) == true &&
+                        selectionArgs?.firstOrNull() == "0r9-ONLYKEY" -> {
+                        android.database.MatrixCursor(
+                            arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        ).apply {
+                            addRow(arrayOf("٠٠٩٦٧ ٧٠١ ٢٣٤ ٥٦٧"))
+                        }
+                    }
+                    // 2c) Phone.CONTENT_URI queried by RAW_CONTACT_ID = 77
+                    path == "/data/phones" && selection?.contains(android.provider.ContactsContract.Data.RAW_CONTACT_ID) == true &&
+                        selectionArgs?.firstOrNull() == "77" -> {
+                        android.database.MatrixCursor(
+                            arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        ).apply {
+                            addRow(arrayOf("+967 781-112-233"))
+                        }
+                    }
                     // 3) Simulate MIUI/HyperOS returning a Contacts lookup URI where data1 column throws!
-                    path.startsWith("/contacts/lookup/") -> {
+                    path.startsWith("/contacts/lookup/0r1-ABC") -> {
                         if (projection?.contains(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER) == true) {
                             throw IllegalArgumentException("Invalid column data1")
                         }
@@ -447,6 +465,14 @@ class ContactsAndNotificationsRobolectricTest {
         val contactsTableUri = android.net.Uri.parse("content://${android.provider.ContactsContract.AUTHORITY}/contacts/55")
         assertEquals("772072056", QuickCardDispatcher.extractPhoneFromContactUri(context, contactsTableUri))
 
+        // 2b) Lookup-only URI without numeric ID -> parses LOOKUP_KEY from path -> queries Phone.CONTENT_URI -> normalizes Arabic digits
+        val lookupOnlyUri = android.net.Uri.parse("content://${android.provider.ContactsContract.AUTHORITY}/contacts/lookup/0r9-ONLYKEY")
+        assertEquals("701234567", QuickCardDispatcher.extractPhoneFromContactUri(context, lookupOnlyUri))
+
+        // 2c) RawContacts URI -> extracts RAW_CONTACT_ID=77 -> queries Phone.CONTENT_URI
+        val rawContactUri = android.net.Uri.parse("content://${android.provider.ContactsContract.AUTHORITY}/raw_contacts/77")
+        assertEquals("781112233", QuickCardDispatcher.extractPhoneFromContactUri(context, rawContactUri))
+
         // 3) MIUI/HyperOS Contacts lookup URI -> resolves valid 71xxxxxxx mobile without failing!
         val lookupUri = android.net.Uri.parse("content://${android.provider.ContactsContract.AUTHORITY}/contacts/lookup/0r1-ABC/42")
         assertEquals("712345678", QuickCardDispatcher.extractPhoneFromContactUri(context, lookupUri))
@@ -459,7 +485,13 @@ class ContactsAndNotificationsRobolectricTest {
         val telUri = android.net.Uri.parse("tel:+967%20732-345-678")
         assertEquals("732345678", QuickCardDispatcher.extractPhoneFromContactUri(context, telUri))
 
-        // 6) Intent extra fallback
+        // 6) ClipData URI fallback (when data.data is null on OEM contact pickers)
+        val clipIntent = android.content.Intent().apply {
+            clipData = android.content.ClipData.newRawUri("contact", directPhoneUri)
+        }
+        assertEquals("734567890", QuickCardDispatcher.extractPhoneFromPickerResult(context, clipIntent))
+
+        // 7) Intent extra fallback
         val extraIntent = android.content.Intent().apply {
             putExtra("phone", "00967 702 345 678")
         }
@@ -473,11 +505,12 @@ class ContactsAndNotificationsRobolectricTest {
             CardStore.addCategory(context, cat, 1)
             CardStore.addCards(context, cat, "${cat}00001\n${cat}00002", 1)
         }
-        // Also simulate an on-disk stocked category file (1500.txt) not yet listed in SharedPreferences
-        val diskCategoryFile = File(File(File(context.filesDir, StorageConstants.CARDS_ROOT_DIR), "sim1"), "1500.txt")
-        diskCategoryFile.parentFile?.mkdirs()
-        diskCategoryFile.writeText("150099991\n150099992\n150099993\n")
-        val expectedCats = allCats + 1500
+        // Also simulate an on-disk stocked category file (1500.txt) and an empty on-disk category (2000.txt) not yet listed in SharedPreferences
+        val sim1Dir = File(File(context.filesDir, StorageConstants.CARDS_ROOT_DIR), "sim1")
+        sim1Dir.mkdirs()
+        File(sim1Dir, "1500.txt").writeText("150099991\n150099992\n150099993\n")
+        File(sim1Dir, "2000.txt").writeText("")
+        val expectedCats = allCats + listOf(1500, 2000)
 
         composeRule.setContent {
             AlKamelSalesTheme(darkTheme = true) {
@@ -492,7 +525,7 @@ class ContactsAndNotificationsRobolectricTest {
 
         composeRule.onNodeWithTag("quick_send_categories_grid").assertExists()
 
-        // ALL 13 categories MUST exist (none truncated at 8!), including 400, 500, 750, 1000, and on-disk 1500
+        // ALL 14 categories MUST exist (none truncated at 8!), including 400, 500, 750, 1000, on-disk 1500, and empty on-disk 2000
         expectedCats.forEach { cat ->
             composeRule.onNodeWithTag("quick_send_cat_$cat").performScrollTo().assertIsDisplayed()
         }
