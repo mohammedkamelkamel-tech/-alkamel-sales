@@ -118,15 +118,12 @@ fun DelayedTransfersScreen(
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data
-            if (uri != null) {
-                val extracted = QuickCardDispatcher.extractPhoneFromContactUri(context, uri)
-                if (!extracted.isNullOrBlank()) {
-                    phoneInput = extracted
-                } else {
-                    Toast.makeText(context, "لم يتم العثور على رقم صالح لجهة الاتصال", Toast.LENGTH_SHORT).show()
-                }
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val extracted = QuickCardDispatcher.extractPhoneFromPickerResult(context, result.data)
+            if (!extracted.isNullOrBlank()) {
+                phoneInput = extracted
+            } else {
+                Toast.makeText(context, "لم يتم العثور على رقم صالح لجهة الاتصال", Toast.LENGTH_SHORT).show()
             }
         }
     }

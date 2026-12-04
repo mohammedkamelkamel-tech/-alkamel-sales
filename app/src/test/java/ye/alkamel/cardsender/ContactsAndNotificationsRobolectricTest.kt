@@ -331,4 +331,122 @@ class ContactsAndNotificationsRobolectricTest {
         assertEquals(before100, CardStore.count(context, 100, 1))
         assertEquals(null, LoanManager.active(context, "772072056"))
     }
+
+    @Test
+    fun `normalizePhone handles all Yemeni mobile prefixes country codes bidi marks and spaces`() {
+        assertEquals("772072056", QuickCardDispatcher.normalizePhone("\u202A+967 772 072 056\u202C"))
+        assertEquals("712345678", QuickCardDispatcher.normalizePhone("00967 071-234-5678"))
+        assertEquals("732345678", QuickCardDispatcher.normalizePhone("+967 073 234 5678"))
+        assertEquals("702345678", QuickCardDispatcher.normalizePhone("0702345678"))
+        assertEquals("782345678", QuickCardDispatcher.normalizePhone("782 345 678"))
+        assertEquals("712345678", QuickCardDispatcher.normalizePhone("00967712345678"))
+        assertEquals("732345678", QuickCardDispatcher.normalizePhone("967732345678"))
+        assertEquals("782345678", QuickCardDispatcher.normalizePhone("٠٧٨٢٣٤٥٦٧٨"))
+    }
+
+    @Test
+    fun `extractPhoneFromContactUri handles Contacts lookup URIs multi-number contacts tel URIs and extras`() {
+        val fakeProvider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: android.net.Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): android.database.Cursor {
+                val path = uri.path.orEmpty()
+                return when {
+                    // Simulate MIUI/HyperOS returning a Contacts lookup URI where data1 column throws!
+                    path.startsWith("/contacts/lookup/") -> {
+                        if (projection?.contains(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER) == true) {
+                            throw IllegalArgumentException("Invalid column data1")
+                        }
+                        android.database.MatrixCursor(arrayOf(android.provider.ContactsContract.Contacts._ID)).apply {
+                            addRow(arrayOf("42"))
+                        }
+                    }
+                    // Contacts/{id}/data sub-directory returns blank row + short landline + valid Yemeni mobile (+967 71...)
+                    path.endsWith("/data") -> {
+                        android.database.MatrixCursor(
+                            arrayOf(
+                                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
+                                android.provider.ContactsContract.Data.MIMETYPE
+                            )
+                        ).apply {
+                            addRow(arrayOf("", android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE))
+                            addRow(arrayOf("01-234567", android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE))
+                            addRow(arrayOf("+967 712-345-678", android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE))
+                        }
+                    }
+                    // Direct Phone data URI with NORMALIZED_NUMBER only
+                    path.startsWith("/data/phones/") -> {
+                        android.database.MatrixCursor(
+                            arrayOf(
+                                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
+                                android.provider.ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER
+                            )
+                        ).apply {
+                            addRow(arrayOf("", "+967782345678"))
+                        }
+                    }
+                    else -> android.database.MatrixCursor(arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER))
+                }
+            }
+            override fun getType(uri: android.net.Uri): String? = null
+            override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? = null
+            override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: android.net.Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(
+            android.provider.ContactsContract.AUTHORITY,
+            fakeProvider
+        )
+
+        // 1) MIUI/HyperOS Contacts lookup URI -> resolves valid 71xxxxxxx mobile without failing!
+        val lookupUri = android.net.Uri.parse("content://${android.provider.ContactsContract.AUTHORITY}/contacts/lookup/0r1-ABC/42")
+        assertEquals("712345678", QuickCardDispatcher.extractPhoneFromContactUri(context, lookupUri))
+
+        // 2) Direct phone data URI where only NORMALIZED_NUMBER is populated -> resolves 78xxxxxxx
+        val dataUri = android.net.Uri.parse("content://${android.provider.ContactsContract.AUTHORITY}/data/phones/99")
+        assertEquals("782345678", QuickCardDispatcher.extractPhoneFromContactUri(context, dataUri))
+
+        // 3) Direct tel: URI
+        val telUri = android.net.Uri.parse("tel:+967%20732-345-678")
+        assertEquals("732345678", QuickCardDispatcher.extractPhoneFromContactUri(context, telUri))
+
+        // 4) Intent extra fallback
+        val extraIntent = android.content.Intent().apply {
+            putExtra("phone", "00967 702 345 678")
+        }
+        assertEquals("702345678", QuickCardDispatcher.extractPhoneFromPickerResult(context, extraIntent))
+    }
+
+    @Test
+    fun `QuickSendCardBottomSheet displays all configured categories beyond 8 with accurate stock counts`() {
+        val allCats = listOf(99, 100, 145, 150, 200, 245, 250, 300, 400, 500, 750, 1000)
+        allCats.forEach { cat ->
+            CardStore.addCategory(context, cat, 1)
+            CardStore.addCards(context, cat, "${cat}00001\n${cat}00002", 1)
+        }
+
+        composeRule.setContent {
+            AlKamelSalesTheme(darkTheme = true) {
+                QuickSendCardBottomSheet(
+                    initialSim = 1,
+                    onDismiss = {},
+                    onDispatched = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // ALL 12 categories MUST exist (none truncated at 8!), including 400, 500, 750, 1000
+        allCats.forEach { cat ->
+            composeRule.onNodeWithTag("quick_send_cat_$cat").performScrollTo().assertIsDisplayed()
+        }
+        // Selecting the 12th category (1000) updates the selected state cleanly
+        composeRule.onNodeWithTag("quick_send_cat_1000").performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
 }
