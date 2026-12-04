@@ -39,7 +39,19 @@ object CardStore {
             if (stored == null) stored = defaultAmounts.map { it.toString() }.toSet()
             prefs.edit().putStringSet(key, stored!!.toSet()).apply()
         }
-        return stored!!.mapNotNull { it.toIntOrNull() }.filter { it > 0 }.distinct().sorted()
+        val fromPrefs = stored!!.mapNotNull { it.toIntOrNull() }.filter { it > 0 }.toMutableSet()
+        val dir = File(File(context.filesDir, StorageConstants.CARDS_ROOT_DIR), if (sim == 2) "sim2" else "sim1")
+        if (dir.isDirectory) {
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".txt") && f.length() > 0L) {
+                    val amount = f.name.removeSuffix(".txt").toIntOrNull()
+                    if (amount != null && amount > 0) {
+                        fromPrefs.add(amount)
+                    }
+                }
+            }
+        }
+        return fromPrefs.sorted()
     }
 
     fun addCategory(context: Context, amount: Int): Boolean = addCategory(context, amount, 1)
