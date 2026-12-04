@@ -183,14 +183,14 @@ fun ServicesHubScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = AlkamelColors.BrandOrangeBright.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, AlkamelColors.BrandOrangeBright.copy(alpha = 0.36f))
+                            color = ext.brandOrange.copy(alpha = if (ext.isDark) 0.16f else 0.12f),
+                            border = BorderStroke(1.dp, ext.brandOrange.copy(alpha = if (ext.isDark) 0.36f else 0.48f))
                         ) {
                             Text(
                                 text = "مفعّل",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = AlkamelColors.BrandOrangeBright,
+                                color = ext.brandOrange,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -219,7 +219,7 @@ fun ServicesHubScreen(
                     },
                     icon = AlKamelIcons.Loans,
                     badgeText = if (totalWallets > 0) "${ArabicTextFormat.number(totalWallets)} محفظة" else "جديد",
-                    accentColor = AlkamelColors.BrandOrangeBright,
+                    accentColor = ext.brandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.AutoWallets) },
                     tag = "services_auto_wallets_card"
                 )
@@ -232,7 +232,7 @@ fun ServicesHubScreen(
                     else "صرف السلف الجديدة متوقف • التحصيل مستمر",
                     icon = AlKamelIcons.Collection,
                     badgeText = "${ArabicTextFormat.number(activeLoans)} نشطة",
-                    accentColor = AlkamelColors.BrandBlueBright,
+                    accentColor = ext.brandBlue,
                     onClick = { onNavigateSubRoute(AppRoute.Loans) },
                     tag = "services_loans_card"
                 )
@@ -245,7 +245,7 @@ fun ServicesHubScreen(
                     else "متوقف حالياً • ${ArabicTextFormat.number(rewardRules)} قاعدة محفوظة",
                     icon = AlKamelIcons.Rewards,
                     badgeText = if (rewardEnabled) "مفعّل" else "متوقف",
-                    accentColor = AlkamelColors.BrandOrange,
+                    accentColor = ext.brandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.CollectAndWin) },
                     tag = "services_rewards_card"
                 )
@@ -262,7 +262,7 @@ fun ServicesHubScreen(
                     },
                     icon = AlKamelIcons.Contest,
                     badgeText = if (activeContests > 0) "${ArabicTextFormat.number(activeContests)} نشط" else "جديد",
-                    accentColor = AlkamelColors.BrandOrangeBright,
+                    accentColor = ext.brandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.Contests) },
                     tag = "services_contests_card"
                 )
@@ -282,7 +282,7 @@ fun ServicesHubScreen(
                         delayedActiveGuards > 0 -> "${ArabicTextFormat.number(delayedActiveGuards)} محمي"
                         else -> "جديد"
                     },
-                    accentColor = if (delayedPendingAlerts > 0) AlkamelColors.BrandRed else AlkamelColors.BrandOrange,
+                    accentColor = if (delayedPendingAlerts > 0) ext.brandRed else ext.brandOrange,
                     onClick = { onNavigateSubRoute(AppRoute.DelayedTransfers) },
                     tag = "services_delayed_transfers_card"
                 )
@@ -295,7 +295,7 @@ fun ServicesHubScreen(
                     else "إشعار عدم التوفر متوقف حالياً",
                     icon = AlKamelIcons.Unavailable,
                     badgeText = if (unavailableEnabled) "مفعّل" else "متوقف",
-                    accentColor = AlkamelColors.BrandRed,
+                    accentColor = ext.brandRed,
                     onClick = { onNavigateSubRoute(AppRoute.UnavailableCards) },
                     tag = "services_unavailable_card"
                 )
@@ -307,7 +307,7 @@ fun ServicesHubScreen(
                     subtitle = "تحويل أرقام المحفظة تلقائياً لأرقام العملاء مع الملاحظات ونسخ الروابط",
                     icon = AlKamelIcons.AlternateNumbers,
                     badgeText = ArabicTextFormat.number(mappedCount),
-                    accentColor = AlkamelColors.BrandRed,
+                    accentColor = ext.brandRed,
                     onClick = { onNavigateSubRoute(AppRoute.AlternateNumbers) },
                     tag = "services_contacts_card"
                 )

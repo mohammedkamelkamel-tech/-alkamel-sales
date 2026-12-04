@@ -62,7 +62,7 @@ data class AlKamelExtendedColors(
     val isDark: Boolean
 )
 
-private val LightExtendedColors = AlKamelExtendedColors(
+internal val LightExtendedColors = AlKamelExtendedColors(
     success = StatusSuccessLight,
     successContainer = StatusSuccessBgLight,
     successStroke = StatusSuccessStrokeLight,
@@ -75,13 +75,13 @@ private val LightExtendedColors = AlKamelExtendedColors(
     info = StatusInfoLight,
     infoContainer = StatusInfoBgLight,
     infoStroke = StatusInfoStrokeLight,
-    gold = AlkamelColors.BrandOrange,
+    gold = AlkamelColors.BrandOrangeLightText,
     goldContainer = AlkamelColors.BrandOrangeSoft,
     sim1 = Sim1AccentLight,
     sim1Container = Sim1BgLight,
     sim2 = Sim2AccentLight,
     sim2Container = Sim2BgLight,
-    surfaceSubtle = AlkamelColors.LightSurfaceElevated,
+    surfaceSubtle = LightSurfaceSubtle,
     surfaceElevated = AlkamelColors.LightSurfaceElevated,
     recessedSurface = AlkamelColors.LightRecessed,
     bevelTop = AlkamelColors.LightBevelTop,
@@ -93,14 +93,14 @@ private val LightExtendedColors = AlKamelExtendedColors(
     heroEnd = AlkamelColors.BrandBlue,
     canvasTop = AlkamelColors.LightBackground,
     canvasMid = AlkamelColors.LightBackground,
-    canvasBottom = Color(0xFFEDF1F7),
+    canvasBottom = Color(0xFFE2E8F0),
     dockSurface = AlkamelColors.LightDockBg,
     amberStart = AlkamelColors.BrandOrangeBright,
     amberEnd = AlkamelColors.BrandOrange,
-    amberGlow = AlkamelColors.BrandOrange,
-    brandBlue = AlkamelColors.BrandBlueBright,
-    brandOrange = AlkamelColors.BrandOrangeBright,
-    brandRed = AlkamelColors.BrandRed,
+    amberGlow = AmberGoldGlow,
+    brandBlue = AlkamelColors.BrandBlue,
+    brandOrange = AlkamelColors.BrandOrangeLightText,
+    brandRed = AlkamelColors.BrandRedLightText,
     isDark = false
 )
 
@@ -175,16 +175,16 @@ private val AlkamelDarkColorScheme: ColorScheme = darkColorScheme(
     onErrorContainer = AlkamelColors.BrandRedSoft
 )
 
-private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
-    primary = AlkamelColors.BrandBlueBright,
+internal val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
+    primary = AlkamelColors.BrandBlue,
     onPrimary = Color.White,
     primaryContainer = AlkamelColors.BrandBlueSoft,
-    onPrimaryContainer = AlkamelColors.BrandBlue,
-    secondary = AlkamelColors.BrandOrangeBright,
+    onPrimaryContainer = AlkamelColors.BrandBlueDeep,
+    secondary = AlkamelColors.BrandOrangeLightText,
     onSecondary = Color.White,
     secondaryContainer = AlkamelColors.BrandOrangeSoft,
-    onSecondaryContainer = AlkamelColors.BrandOrange,
-    tertiary = AlkamelColors.BrandRed,
+    onSecondaryContainer = AlkamelColors.BrandOrangeDeep,
+    tertiary = AlkamelColors.BrandRedLightText,
     onTertiary = Color.White,
     tertiaryContainer = AlkamelColors.BrandRedSoft,
     onTertiaryContainer = AlkamelColors.BrandRedDark,
@@ -192,11 +192,11 @@ private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
     onBackground = AlkamelColors.LightTextPrimary,
     surface = AlkamelColors.LightSurface,
     onSurface = AlkamelColors.LightTextPrimary,
-    surfaceVariant = AlkamelColors.LightSurfaceElevated,
+    surfaceVariant = AlkamelColors.LightRecessed,
     onSurfaceVariant = AlkamelColors.LightTextSecondary,
     outline = AlkamelColors.LightBorder,
-    outlineVariant = AlkamelColors.LightBorder,
-    error = AlkamelColors.BrandRed,
+    outlineVariant = LightOutlineStrong,
+    error = AlkamelColors.BrandRedLightText,
     onError = Color.White,
     errorContainer = AlkamelColors.BrandRedSoft,
     onErrorContainer = AlkamelColors.BrandRedDark
@@ -209,7 +209,7 @@ fun bentoCardColors(
 ): CardColors {
     val container = when {
         accentColor != null && darkTheme -> accentColor.copy(alpha = 0.14f)
-        accentColor != null && !darkTheme -> accentColor.copy(alpha = 0.08f)
+        accentColor != null && !darkTheme -> accentColor.copy(alpha = 0.09f)
         darkTheme -> AlkamelColors.DarkSurface
         else -> AlkamelColors.LightSurface
     }
@@ -225,9 +225,9 @@ fun bentoCardBorder(
     darkTheme: Boolean = AlKamelTheme.colors.isDark,
     accentColor: Color? = null
 ): BorderStroke {
-    val borderColor = accentColor?.copy(alpha = if (darkTheme) 0.45f else 0.30f)
+    val borderColor = accentColor?.copy(alpha = if (darkTheme) 0.45f else 0.52f)
         ?: if (darkTheme) AlkamelColors.DarkBorder else AlkamelColors.LightBorder
-    return BorderStroke(width = 1.dp, color = borderColor)
+    return BorderStroke(width = if (!darkTheme && accentColor != null) 1.5.dp else 1.dp, color = borderColor)
 }
 
 @Composable

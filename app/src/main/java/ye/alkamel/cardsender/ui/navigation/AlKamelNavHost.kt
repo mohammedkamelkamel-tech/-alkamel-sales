@@ -306,9 +306,9 @@ fun AlKamelNavHost(
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = Color.White,
                                             selectedTextColor = ext.brandOrange,
-                                            indicatorColor = AlkamelColors.BrandOrangeBright,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            indicatorColor = ext.brandOrange,
+                                            unselectedIconColor = if (ext.isDark) MaterialTheme.colorScheme.onSurfaceVariant else ext.textMuted,
+                                            unselectedTextColor = if (ext.isDark) MaterialTheme.colorScheme.onSurfaceVariant else ext.textMuted
                                         ),
                                         icon = {
                                             TabIconWithBadge(
@@ -686,7 +686,7 @@ private fun FloatingPillBottomNavBar3D(
                 },
             shape = dockShape,
             color = ext.dockSurface,
-            border = BorderStroke(1.dp, ext.cardBorder)
+            border = BorderStroke(1.dp, if (ext.isDark) ext.cardBorder else ext.cardBorderStrong)
         ) {
             Row(
                 modifier = Modifier
@@ -701,7 +701,7 @@ private fun FloatingPillBottomNavBar3D(
                     val label = stringResource(tab.labelRes)
                     val interactionSource = remember { MutableInteractionSource() }
                     val iconTint by animateColorAsState(
-                        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        targetValue = if (selected) Color.White else if (ext.isDark) MaterialTheme.colorScheme.onSurfaceVariant else ext.textMuted,
                         label = "navIconTint"
                     )
 
@@ -785,7 +785,7 @@ private fun TabIconWithBadge(
         BadgedBox(
             badge = {
                 Badge(
-                    containerColor = AlkamelColors.BrandRed,
+                    containerColor = AlKamelTheme.colors.brandRed,
                     contentColor = Color.White
                 ) {
                     Text(if (badgeCount > 99) "99+" else badgeCount.toString())

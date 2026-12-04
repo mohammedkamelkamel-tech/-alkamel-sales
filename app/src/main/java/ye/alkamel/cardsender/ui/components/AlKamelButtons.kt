@@ -64,18 +64,15 @@ fun AlKamelPrimaryButton(
     accentBrush: Brush = AlkamelColors.OrangeRed3DGradient,
     tag: String = ""
 ) {
+    val ext = AlKamelTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val active = enabled && !loading
     val shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium)
+    val disabledBg = ext.recessedSurface
     val gradient = if (active) {
         accentBrush
     } else {
-        Brush.horizontalGradient(
-            listOf(
-                MaterialTheme.colorScheme.surfaceVariant,
-                MaterialTheme.colorScheme.surfaceVariant
-            )
-        )
+        Brush.horizontalGradient(listOf(disabledBg, disabledBg))
     }
 
     Button(
@@ -87,7 +84,7 @@ fun AlKamelPrimaryButton(
             containerColor = Color.Transparent,
             contentColor = Color.White,
             disabledContainerColor = Color.Transparent,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            disabledContentColor = ext.textMuted
         ),
         contentPadding = PaddingValues(0.dp),
         modifier = modifier
@@ -109,7 +106,7 @@ fun AlKamelPrimaryButton(
                 .background(gradient)
                 .border(
                     width = 1.dp,
-                    color = if (active) Color.White.copy(alpha = 0.24f) else AlKamelTheme.colors.cardBorder,
+                    color = if (active) Color.White.copy(alpha = 0.24f) else ext.cardBorderStrong,
                     shape = shape
                 )
                 .drawWithContent {
@@ -180,10 +177,10 @@ fun AlKamelSecondaryButton(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium),
         colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = ext.surfaceElevated,
+            containerColor = if (ext.isDark) ext.surfaceElevated else ext.surfaceSubtle,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        border = BorderStroke(1.dp, ext.cardBorder),
+        border = BorderStroke(1.dp, if (ext.isDark) ext.cardBorder else ext.cardBorderStrong),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier = modifier
             .heightIn(min = AlKamelSizes.minTouchTarget)
@@ -269,7 +266,7 @@ fun AlKamelDangerButton(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(AlkamelDimens.CardCornerMedium),
         colors = ButtonDefaults.buttonColors(
-            containerColor = AlkamelColors.BrandRed,
+            containerColor = AlKamelTheme.colors.brandRed,
             contentColor = Color.White
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),

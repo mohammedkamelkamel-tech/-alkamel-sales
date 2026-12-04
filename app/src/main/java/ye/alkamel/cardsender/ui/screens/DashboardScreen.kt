@@ -152,7 +152,7 @@ fun DashboardScreen(
                             title = "مخزون الكروت",
                             badge = ArabicTextFormat.number(state.visibleStock),
                             icon = AlKamelIcons.NavInventoryActive,
-                            accentColor = AlkamelColors.BrandRed,
+                            accentColor = ext.brandRed,
                             modifier = Modifier.weight(1f),
                             tag = "kpi_inventory_card",
                             onClick = { onOpenTab(AppRoute.Inventory) }
@@ -161,7 +161,7 @@ fun DashboardScreen(
                             title = "المحافظ",
                             badge = "${ArabicTextFormat.number(state.activeWalletsCount)} نشطة",
                             icon = AlKamelIcons.Loans,
-                            accentColor = AlkamelColors.BrandOrangeBright,
+                            accentColor = ext.brandOrange,
                             modifier = Modifier.weight(1f),
                             tag = "kpi_wallets_card",
                             onClick = { onOpenTab(AppRoute.Sales) }
@@ -170,7 +170,7 @@ fun DashboardScreen(
                             title = "السلف",
                             badge = ArabicTextFormat.number(state.activeLoansCount),
                             icon = AlKamelIcons.Collection,
-                            accentColor = AlkamelColors.BrandBlueBright,
+                            accentColor = ext.brandBlue,
                             modifier = Modifier.weight(1f),
                             tag = "kpi_loans_card",
                             onClick = { onNavigateSubRoute(AppRoute.Loans) }
@@ -179,7 +179,7 @@ fun DashboardScreen(
                             title = "التقارير",
                             badge = "PDF",
                             icon = AlKamelIcons.SalesReport,
-                            accentColor = AlkamelColors.BrandRed,
+                            accentColor = ext.brandRed,
                             modifier = Modifier.weight(1f),
                             tag = "kpi_collection_card",
                             onClick = { onNavigateSubRoute(AppRoute.SalesReport) }
@@ -230,8 +230,8 @@ fun DashboardScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(AlkamelDimens.PillCorner),
-                                color = AlkamelColors.BrandBlueBright.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
-                                border = BorderStroke(1.dp, AlkamelColors.BrandBlueBright.copy(alpha = 0.35f)),
+                                color = ext.brandBlue.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
+                                border = BorderStroke(1.dp, ext.brandBlue.copy(alpha = if (ext.isDark) 0.35f else 0.45f)),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(AlkamelDimens.PillCorner))
                                     .clickable { onNavigateSubRoute(AppRoute.SalesReport) }
@@ -240,7 +240,7 @@ fun DashboardScreen(
                                     text = "أسبوعي",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = AlkamelColors.BrandBlueBright,
+                                    color = ext.brandBlue,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
@@ -308,9 +308,9 @@ fun DashboardScreen(
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        WalletIdentityChip("ون كاش", AlkamelColors.BrandOrangeBright)
-                                        WalletIdentityChip("جوالي", AlkamelColors.BrandBlueBright)
-                                        WalletIdentityChip("جيب", AlkamelColors.BrandRed)
+                                        WalletIdentityChip("ون كاش", ext.brandOrange)
+                                        WalletIdentityChip("جوالي", ext.brandBlue)
+                                        WalletIdentityChip("جيب", ext.brandRed)
                                     }
                                 }
                                 Icon(
@@ -342,7 +342,7 @@ fun DashboardScreen(
                                 "لا توجد عمليات معلقة"
                             },
                             icon = AlKamelIcons.Queue,
-                            accentColor = if (state.reviewQueueCount > 0) AlkamelColors.BrandRed else AlkamelColors.BrandBlueBright,
+                            accentColor = if (state.reviewQueueCount > 0) ext.brandRed else ext.brandBlue,
                             modifier = Modifier.weight(1f),
                             tag = "kpi_queue_card",
                             onClick = { onOpenTab(AppRoute.Operations) }
@@ -352,7 +352,7 @@ fun DashboardScreen(
                             value = "5 رسائل/شخص",
                             subtitle = "أحدث رسائل الكروت الصادرة",
                             icon = AlKamelIcons.SmsArchive,
-                            accentColor = AlkamelColors.BrandOrangeBright,
+                            accentColor = ext.brandOrange,
                             modifier = Modifier.weight(1f),
                             tag = "quick_sms_archive",
                             onClick = onOpenSmsArchive
@@ -376,7 +376,7 @@ fun DashboardScreen(
                                         subtitle = "استثنِ التطبيق من قيود البطارية لضمان استقبال رسائل المحافظ دون تأخير",
                                         icon = AlKamelIcons.Battery,
                                         badgeText = "إعداد",
-                                        accentColor = AlkamelColors.BrandOrangeBright,
+                                        accentColor = ext.brandOrange,
                                         onClick = onOpenBatterySettings,
                                         tag = "dash_attention_battery"
                                     )
@@ -387,7 +387,7 @@ fun DashboardScreen(
                                         subtitle = "يوجد ${ArabicTextFormat.number(state.reviewQueueCount)} عملية في الطابور متوقفة للحماية",
                                         icon = AlKamelIcons.Warning,
                                         badgeText = ArabicTextFormat.number(state.reviewQueueCount),
-                                        accentColor = AlkamelColors.BrandRed,
+                                        accentColor = ext.brandRed,
                                         onClick = { onOpenTab(AppRoute.Operations) },
                                         tag = "dash_attention_review"
                                     )
@@ -399,7 +399,7 @@ fun DashboardScreen(
                                         subtitle = "أول فئة منخفضة: ${ArabicTextFormat.riyal(first.amount)} (${ArabicTextFormat.simLabel(first.sim)}) المتبقي ${ArabicTextFormat.number(first.remaining)}",
                                         icon = AlKamelIcons.StockAlert,
                                         badgeText = "مراجعة",
-                                        accentColor = AlkamelColors.BrandRed,
+                                        accentColor = ext.brandRed,
                                         onClick = { onNavigateSubRoute(AppRoute.StockAlerts) },
                                         tag = "dash_attention_low_stock"
                                     )
@@ -446,7 +446,7 @@ fun DashboardScreen(
                             subtitle = "الألوان الثلاثية والوضع الداكن والنهاري",
                             icon = AlKamelIcons.DesignSystem,
                             badgeText = "الهوية",
-                            accentColor = AlkamelColors.BrandBlueBright,
+                            accentColor = ext.brandBlue,
                             onClick = { onNavigateSubRoute(AppRoute.DesignSystemPreview) },
                             modifier = Modifier.weight(1f),
                             tag = "dash_open_design_system"
@@ -547,7 +547,7 @@ private fun ExecutiveBentoHeroCard3D(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(if (state.servicesEnabled) ext.success else AlkamelColors.BrandRed)
+                            .background(if (state.servicesEnabled) Color(0xFF34D399) else AlkamelColors.BrandRed)
                     )
                     Text(
                         text = if (state.servicesEnabled) "نشط" else "صيانة",
@@ -702,9 +702,9 @@ private fun RecentOperationRow(op: Operation, onClick: () -> Unit) {
     val ext = AlKamelTheme.colors
     val (statusLabel, tone, accent) = when (op.status.uppercase()) {
         "SENT", "SUCCESS" -> Triple("تم الإرسال", BadgeTone.SUCCESS, ext.success)
-        "REVIEW" -> Triple("مراجعة", BadgeTone.DANGER, AlkamelColors.BrandRed)
-        "FAILED" -> Triple("فشل", BadgeTone.DANGER, AlkamelColors.BrandRed)
-        else -> Triple("قيد التنفيذ", BadgeTone.WARNING, AlkamelColors.BrandOrangeBright)
+        "REVIEW" -> Triple("مراجعة", BadgeTone.DANGER, ext.brandRed)
+        "FAILED" -> Triple("فشل", BadgeTone.DANGER, ext.brandRed)
+        else -> Triple("قيد التنفيذ", BadgeTone.WARNING, ext.brandOrange)
     }
 
     AlKamelListItem(

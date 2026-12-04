@@ -42,12 +42,12 @@ object AlkamelColors {
     val DarkTextPrimary = Color(0xFFF8FAFC)
     val DarkTextSecondary = Color(0xFF94A3B8)
 
-    val LightBackground = Color(0xFFF4F6FA)
+    val LightBackground = Color(0xFFEDF2F7)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceElevated = Color(0xFFF8FAFC)
-    val LightBorder = Color(0xFFE2E8F0)
+    val LightSurfaceElevated = Color(0xFFFFFFFF)
+    val LightBorder = Color(0xFFB8C4D4)
     val LightTextPrimary = Color(0xFF0F172A)
-    val LightTextSecondary = Color(0xFF475569)
+    val LightTextSecondary = Color(0xFF334155)
 
     val TriColorGradient = Brush.horizontalGradient(
         colors = listOf(BrandRed, BrandOrange, BrandBlue)
@@ -93,12 +93,12 @@ private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
     primary = AlkamelColors.BrandBlue,
     onPrimary = Color.White,
     primaryContainer = AlkamelColors.BrandBlueSoft,
-    onPrimaryContainer = AlkamelColors.BrandBlue,
-    secondary = AlkamelColors.BrandOrange,
+    onPrimaryContainer = Color(0xFF1E3A8A),
+    secondary = Color(0xFFC2410C),
     onSecondary = Color.White,
     secondaryContainer = AlkamelColors.BrandOrangeSoft,
-    onSecondaryContainer = AlkamelColors.BrandOrange,
-    tertiary = AlkamelColors.BrandRed,
+    onSecondaryContainer = Color(0xFF9A3412),
+    tertiary = Color(0xFFBE123C),
     onTertiary = Color.White,
     tertiaryContainer = AlkamelColors.BrandRedSoft,
     onTertiaryContainer = AlkamelColors.BrandRedDark,
@@ -106,10 +106,10 @@ private val AlkamelLightColorScheme: ColorScheme = lightColorScheme(
     onBackground = AlkamelColors.LightTextPrimary,
     surface = AlkamelColors.LightSurface,
     onSurface = AlkamelColors.LightTextPrimary,
-    surfaceVariant = AlkamelColors.LightSurfaceElevated,
+    surfaceVariant = Color(0xFFE2E8F0),
     onSurfaceVariant = AlkamelColors.LightTextSecondary,
     outline = AlkamelColors.LightBorder,
-    outlineVariant = AlkamelColors.LightBorder
+    outlineVariant = Color(0xFF7B8CA3)
 )
 
 val AlkamelFontFamily: FontFamily = FontFamily.SansSerif

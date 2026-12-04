@@ -419,8 +419,8 @@ internal fun ContestParticipantsSheet(
                         .clip(shape)
                         .clickable { filter = item },
                     shape = shape,
-                    color = if (selected) AlkamelColors.BrandOrangeBright else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, if (selected) Color.White.copy(alpha = 0.25f) else ext.cardBorder)
+                    color = if (selected) ext.brandOrange else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (selected) Color.White.copy(alpha = 0.25f) else if (ext.isDark) ext.cardBorder else ext.cardBorderStrong)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -437,7 +437,7 @@ internal fun ContestParticipantsSheet(
                             text = "(${ArabicTextFormat.number(count)})",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Black,
-                            color = if (selected) Color.White else AlkamelColors.BrandOrangeBright
+                            color = if (selected) Color.White else ext.brandOrange
                         )
                     }
                 }
@@ -481,9 +481,9 @@ private fun ContestParticipantRow(
     }
     val borderAccent = when (entry.status) {
         ContestEntryStatus.WINNER_AWARDED -> ext.success
-        ContestEntryStatus.WINNER_SENDING -> AlkamelColors.BrandOrangeBright
+        ContestEntryStatus.WINNER_SENDING -> ext.brandOrange
         ContestEntryStatus.WINNER_NO_STOCK,
-        ContestEntryStatus.WINNER_SEND_FAILED -> AlkamelColors.BrandRed
+        ContestEntryStatus.WINNER_SEND_FAILED -> ext.brandRed
         else -> ext.cardBorder
     }
 
@@ -527,7 +527,7 @@ private fun ContestParticipantRow(
                     text = "الإجابة: ${entry.rawMessage.ifBlank { "ج ${entry.parsedAnswer}" }}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = AlkamelColors.BrandBlueBright,
+                    color = ext.brandBlue,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -536,7 +536,7 @@ private fun ContestParticipantRow(
                     text = "المشتريات: ${ArabicTextFormat.number(entry.purchaseCountAtEntry)}/${ArabicTextFormat.number(ContestManager.REQUIRED_TRANSFER_PURCHASES)}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (entry.eligible) ext.success else AlkamelColors.BrandRed
+                    color = if (entry.eligible) ext.success else ext.brandRed
                 )
             }
 
@@ -545,7 +545,7 @@ private fun ContestParticipantRow(
                     text = "كرت الجائزة (${ArabicTextFormat.riyal(prizeCategory)} • ${ArabicTextFormat.simLabel(entry.prizeSim)}): ${ArabicTextFormat.ltr(entry.prizeCard)}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = AlkamelColors.BrandOrangeBright
+                    color = ext.brandOrange
                 )
             }
 

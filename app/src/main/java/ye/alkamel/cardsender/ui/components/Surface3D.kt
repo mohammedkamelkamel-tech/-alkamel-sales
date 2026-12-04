@@ -57,6 +57,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -211,10 +212,10 @@ fun Surface3D(
     val interactionSource = remember { MutableInteractionSource() }
     val surfaceBg = MaterialTheme.colorScheme.surface
     val surfaceBrush = remember(ext.isDark, surfaceBg, ext.surfaceElevated, accentBorderColor) {
-        if (accentBorderColor != null) {
+        if (accentBorderColor != null && !ext.isDark) {
             Brush.linearGradient(
                 colors = listOf(
-                    ext.surfaceElevated,
+                    accentBorderColor.copy(alpha = 0.06f).compositeOver(surfaceBg),
                     surfaceBg
                 ),
                 start = Offset(0f, 0f),
@@ -228,9 +229,10 @@ fun Surface3D(
             )
         }
     }
-    val borderColor = accentBorderColor?.copy(alpha = if (ext.isDark) 0.45f else 0.35f) ?: ext.cardBorder
+    val borderColor = accentBorderColor?.copy(alpha = if (ext.isDark) 0.48f else 0.65f) ?: ext.cardBorder
+    val borderWidth = if (accentBorderColor != null && !ext.isDark) 1.5.dp else 1.dp
     val bevelTop = ext.bevelTop
-    val bottomShade = if (ext.isDark) Color.Black.copy(alpha = 0.24f) else Color(0xFF0F172A).copy(alpha = 0.06f)
+    val bottomShade = if (ext.isDark) Color.Black.copy(alpha = 0.24f) else Color(0xFF0F172A).copy(alpha = 0.08f)
     val shadowColor = ext.bevelBottom
 
     val contentColor = MaterialTheme.colorScheme.onSurface
@@ -248,7 +250,7 @@ fun Surface3D(
             )
             .clip(shape)
             .background(surfaceBrush)
-            .border(1.dp, borderColor, shape)
+            .border(borderWidth, borderColor, shape)
             .drawWithContent {
                 drawContent()
                 // Top inner specular highlight (inset 0 1px 0 var(--bevel-top))
@@ -313,7 +315,7 @@ fun Recessed3D(
     val ext = AlKamelTheme.colors
     val useDark = darkOverride ?: ext.isDark
     val bg = if (useDark) AlkamelColors.DarkRecessed else AlkamelColors.LightRecessed
-    val border = if (useDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0F172A).copy(alpha = 0.10f)
+    val border = if (useDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0F172A).copy(alpha = 0.16f)
     val innerShadow = if (useDark) Color.Black.copy(alpha = 0.50f) else Color(0xFF0F172A).copy(alpha = 0.10f)
     val shape = RoundedCornerShape(cornerRadius)
 
@@ -430,15 +432,12 @@ fun GradientButton3D(
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     tag: String = ""
 ) {
+    val ext = AlKamelTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(cornerRadius)
+    val disabledBg = ext.recessedSurface
     val gradient = when {
-        !enabled -> Brush.horizontalGradient(
-            listOf(
-                MaterialTheme.colorScheme.surfaceVariant,
-                MaterialTheme.colorScheme.surfaceVariant
-            )
-        )
+        !enabled -> Brush.horizontalGradient(listOf(disabledBg, disabledBg))
         variant == Button3DVariant.ROYAL_BLUE -> AlkamelColors.RoyalBlue3DGradient
         else -> AlkamelColors.OrangeRed3DGradient
     }
@@ -447,7 +446,7 @@ fun GradientButton3D(
         variant == Button3DVariant.ROYAL_BLUE -> AlkamelColors.BrandBlue.copy(alpha = 0.55f)
         else -> AlkamelColors.BrandRed.copy(alpha = 0.50f)
     }
-    val contentColor = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    val contentColor = if (enabled) Color.White else ext.textMuted
 
     Box(
         modifier = modifier
@@ -462,7 +461,7 @@ fun GradientButton3D(
             )
             .clip(shape)
             .background(gradient)
-            .border(1.dp, if (enabled) Color.White.copy(alpha = 0.24f) else AlKamelTheme.colors.cardBorder, shape)
+            .border(1.dp, if (enabled) Color.White.copy(alpha = 0.24f) else ext.cardBorderStrong, shape)
             .drawWithContent {
                 drawContent()
                 if (enabled) {
@@ -582,7 +581,7 @@ fun AlKamelBrandedHeader(
                         Icon(
                             imageVector = AlKamelIcons.Sales,
                             contentDescription = "القائمة الجانبية",
-                            tint = AlkamelColors.BrandOrangeBright,
+                            tint = ext.brandOrange,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -624,6 +623,7 @@ fun AlKamelBrandedHeader(
                     onClick = onQuickSend
                 )
 
+                val actionBtnBorder = if (ext.isDark) ext.cardBorder else ext.cardBorderStrong
                 // Direct Dark / Light 3D Icon Toggle
                 Box(
                     modifier = Modifier
@@ -632,14 +632,14 @@ fun AlKamelBrandedHeader(
                         .shadow(6.dp, RoundedCornerShape(14.dp), ambientColor = ext.bevelBottom, spotColor = ext.bevelBottom)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Brush.linearGradient(listOf(ext.surfaceElevated, MaterialTheme.colorScheme.surface)))
-                        .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
+                        .border(1.dp, actionBtnBorder, RoundedCornerShape(14.dp))
                         .clickable { themeController.onToggle(!themeController.isDark) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (themeController.isDark) AlKamelIcons.LightMode else AlKamelIcons.DarkMode,
                         contentDescription = if (themeController.isDark) "الوضع النهاري" else "الوضع الداكن",
-                        tint = if (themeController.isDark) AlkamelColors.BrandOrangeBright else AlkamelColors.BrandBlueBright,
+                        tint = if (themeController.isDark) AlkamelColors.BrandOrangeBright else ext.brandBlue,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -658,7 +658,7 @@ fun AlKamelBrandedHeader(
                             .shadow(6.dp, RoundedCornerShape(14.dp), ambientColor = ext.bevelBottom, spotColor = ext.bevelBottom)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Brush.linearGradient(listOf(ext.surfaceElevated, MaterialTheme.colorScheme.surface)))
-                            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp)),
+                            .border(1.dp, actionBtnBorder, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -675,7 +675,7 @@ fun AlKamelBrandedHeader(
                                 .offset(x = (-3).dp, y = (-3).dp)
                                 .size(18.dp)
                                 .clip(CircleShape)
-                                .background(AlkamelColors.BrandRed),
+                                .background(ext.brandRed),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -704,6 +704,7 @@ fun RadialStockRing(
     modifier: Modifier = Modifier,
     sizeDp: Dp = 60.dp
 ) {
+    val ext = AlKamelTheme.colors
     val clamped = progress.coerceIn(0f, 1f)
     Box(
         modifier = modifier.size(sizeDp),
@@ -717,7 +718,7 @@ fun RadialStockRing(
 
             // Track circle
             drawArc(
-                color = Color(0xFF94A3B8).copy(alpha = 0.22f),
+                color = if (ext.isDark) Color(0xFF94A3B8).copy(alpha = 0.24f) else Color(0xFF64748B).copy(alpha = 0.30f),
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -729,9 +730,9 @@ fun RadialStockRing(
             if (clamped > 0.01f) {
                 drawArc(
                     brush = Brush.sweepGradient(
-                        0.0f to AlkamelColors.BrandRed,
-                        0.5f to AlkamelColors.BrandOrangeBright,
-                        1.0f to AlkamelColors.BrandBlueBright
+                        0.0f to ext.brandRed,
+                        0.5f to ext.brandOrange,
+                        1.0f to ext.brandBlue
                     ),
                     startAngle = -90f,
                     sweepAngle = 360f * clamped,
@@ -772,13 +773,13 @@ fun CurvedSalesBezierChart(
         (safePoints.maxOfOrNull { it.totalValue } ?: 0).coerceAtLeast(1)
     }
     val hasAnySales = remember(safePoints) { safePoints.any { it.totalValue > 0 } }
-    val nodeColors = remember(safePoints.size) {
+    val nodeColors = remember(safePoints.size, ext.isDark) {
         List(safePoints.size) { idx ->
             val frac = if (safePoints.size <= 1) 1f else idx.toFloat() / (safePoints.size - 1)
             when {
-                frac < 0.28f -> AlkamelColors.BrandRed
-                frac < 0.65f -> AlkamelColors.BrandOrangeBright
-                else -> AlkamelColors.BrandBlueBright
+                frac < 0.28f -> ext.brandRed
+                frac < 0.65f -> ext.brandOrange
+                else -> ext.brandBlue
             }
         }
     }

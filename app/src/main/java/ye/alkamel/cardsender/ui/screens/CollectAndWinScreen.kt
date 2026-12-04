@@ -143,7 +143,7 @@ fun CollectAndWinScreen(
                                     modifier = Modifier.testTag("rewards_master_title")
                                 )
                                 // Live status indicator badge («مفعّل الآن» vs «ملغى / متوقف»)
-                                val statusColor = if (enabled) AlkamelColors.BrandOrangeBright else AlkamelColors.BrandRed
+                                val statusColor = if (enabled) ext.brandOrange else ext.brandRed
                                 Surface(
                                     shape = RoundedCornerShape(AlKamelRadius.pill),
                                     color = statusColor.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
@@ -179,10 +179,10 @@ fun CollectAndWinScreen(
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = AlkamelColors.BrandOrangeBright,
+                                    checkedTrackColor = ext.brandOrange,
                                     uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = AlkamelColors.BrandRed.copy(alpha = 0.35f),
-                                    uncheckedBorderColor = AlkamelColors.BrandRed.copy(alpha = 0.65f)
+                                    uncheckedTrackColor = ext.brandRed.copy(alpha = 0.35f),
+                                    uncheckedBorderColor = ext.brandRed.copy(alpha = 0.65f)
                                 ),
                                 modifier = Modifier.testTag("rewards_toggle_switch")
                             )
@@ -211,7 +211,7 @@ fun CollectAndWinScreen(
                         value = ArabicTextFormat.number(activeRulesCount),
                         subtitle = "الإجمالي: ${ArabicTextFormat.number(rules.size)} • قيد الإرسال: ${ArabicTextFormat.number(pendingGifts.size)}",
                         icon = AlKamelIcons.Rewards,
-                        accentColor = AlkamelColors.BrandOrangeBright,
+                        accentColor = ext.brandOrange,
                         modifier = Modifier.weight(1f)
                     )
                     KpiStatCard(
@@ -219,7 +219,7 @@ fun CollectAndWinScreen(
                         value = ArabicTextFormat.number(history.size),
                         subtitle = "مكافآت مكتملة",
                         icon = AlKamelIcons.Success,
-                        accentColor = AlkamelColors.BrandBlueBright,
+                        accentColor = ext.brandBlue,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -278,9 +278,9 @@ fun CollectAndWinScreen(
                 items(rules, key = { it.id }) { rule ->
                     val isSameCategory = rule.ruleType == RewardManager.RuleType.SAME_CATEGORY
                     val ruleAccent = when {
-                        !rule.enabled -> AlkamelColors.BrandRed
-                        isSameCategory -> AlkamelColors.BrandOrangeBright
-                        else -> AlkamelColors.BrandBlueBright
+                        !rule.enabled -> ext.brandRed
+                        isSameCategory -> ext.brandOrange
+                        else -> ext.brandBlue
                     }
                     AlKamelCard(
                         accentColor = ruleAccent,
@@ -313,7 +313,7 @@ fun CollectAndWinScreen(
                                 AlKamelIconActionButton(
                                     icon = AlKamelIcons.Delete,
                                     contentDescription = "حذف القاعدة",
-                                    tint = AlkamelColors.BrandRed,
+                                    tint = ext.brandRed,
                                     containerColor = ext.dangerContainer,
                                     tag = "reward_rule_delete_${rule.id}",
                                     onClick = { pendingDeleteRule = rule }
@@ -355,10 +355,10 @@ fun CollectAndWinScreen(
                                     },
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.White,
-                                        checkedTrackColor = if (isSameCategory) AlkamelColors.BrandOrangeBright else AlkamelColors.BrandBlueBright,
+                                        checkedTrackColor = if (isSameCategory) ext.brandOrange else ext.brandBlue,
                                         uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = AlkamelColors.BrandRed.copy(alpha = 0.30f),
-                                        uncheckedBorderColor = AlkamelColors.BrandRed.copy(alpha = 0.55f)
+                                        uncheckedTrackColor = ext.brandRed.copy(alpha = 0.30f),
+                                        uncheckedBorderColor = ext.brandRed.copy(alpha = 0.55f)
                                     ),
                                     modifier = Modifier.testTag("reward_rule_toggle_${rule.id}")
                                 )
@@ -391,7 +391,7 @@ fun CollectAndWinScreen(
                         subtitle = "كرت الهدية: ${ArabicTextFormat.ltr(item.card)} (مقابل فئة ${ArabicTextFormat.riyal(item.purchaseAmount)})",
                         meta = "${ArabicTextFormat.ltr(item.time)} • ${ArabicTextFormat.simLabel(item.sim)}",
                         leadingIcon = AlKamelIcons.Rewards,
-                        accentColor = AlkamelColors.BrandOrangeBright,
+                        accentColor = ext.brandOrange,
                         trailingBadgeLabel = "مُرسلة",
                         trailingBadgeTone = BadgeTone.GOLD
                     )
@@ -423,7 +423,7 @@ fun CollectAndWinScreen(
                     title = "فئة مخصصة",
                     subtitle = "شراء فئة ← هدية بفئة أخرى",
                     selected = selectedRuleType == RewardManager.RuleType.CUSTOM_CATEGORY,
-                    accentColor = AlkamelColors.BrandBlueBright,
+                    accentColor = ext.brandBlue,
                     tag = "reward_mode_custom",
                     modifier = Modifier.weight(1f),
                     onClick = { selectedRuleType = RewardManager.RuleType.CUSTOM_CATEGORY }
@@ -432,7 +432,7 @@ fun CollectAndWinScreen(
                     title = "من نفس الفئة",
                     subtitle = "كرت مجاني من نفس الفئة",
                     selected = selectedRuleType == RewardManager.RuleType.SAME_CATEGORY,
-                    accentColor = AlkamelColors.BrandOrangeBright,
+                    accentColor = ext.brandOrange,
                     tag = "reward_mode_same",
                     modifier = Modifier.weight(1f),
                     onClick = { selectedRuleType = RewardManager.RuleType.SAME_CATEGORY }
@@ -474,8 +474,8 @@ fun CollectAndWinScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(AlKamelRadius.md),
-                    color = AlkamelColors.BrandOrangeBright.copy(alpha = if (ext.isDark) 0.14f else 0.10f),
-                    border = BorderStroke(1.dp, AlkamelColors.BrandOrangeBright.copy(alpha = 0.42f))
+                    color = ext.brandOrange.copy(alpha = if (ext.isDark) 0.14f else 0.10f),
+                    border = BorderStroke(1.dp, ext.brandOrange.copy(alpha = 0.45f))
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -485,7 +485,7 @@ fun CollectAndWinScreen(
                         Icon(
                             imageVector = AlKamelIcons.Rewards,
                             contentDescription = null,
-                            tint = AlkamelColors.BrandOrangeBright,
+                            tint = ext.brandOrange,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(

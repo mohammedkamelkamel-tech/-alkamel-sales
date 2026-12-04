@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,17 +27,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.CardStore
 import ye.alkamel.cardsender.LoanManager
+import ye.alkamel.cardsender.SalesReportPdfManager
+import ye.alkamel.cardsender.SalesReportSnapshot
 import ye.alkamel.cardsender.WalletOperationStatus
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelCard
@@ -69,9 +76,14 @@ import java.util.Locale
 fun SalesReportScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val ext = AlKamelTheme.colors
+    val coroutineScope = rememberCoroutineScope()
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
     val today = remember { dateFormat.format(Date()) }
 
+    var selectedTabName by rememberSaveable { mutableStateOf(SalesReportTab.PREVIEW.name) }
+    val selectedTab = remember(selectedTabName) {
+        runCatching { SalesReportTab.valueOf(selectedTabName) }.getOrDefault(SalesReportTab.PREVIEW)
+    }
     var selectedSim by rememberSaveable { mutableIntStateOf(0) }
     var preset by rememberSaveable { mutableStateOf("WEEK") } // TODAY | WEEK | MONTH | ALL | CUSTOM
     var fromDate by rememberSaveable {
@@ -80,6 +92,14 @@ fun SalesReportScreen(onBack: () -> Unit) {
     }
     var toDate by rememberSaveable { mutableStateOf(today) }
     var query by rememberSaveable { mutableStateOf("") }
+
+    var lastExportedPdf by remember { mutableStateOf(SalesReportPdfManager.loadLastExported(context)) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+    var exportStatusMessage by remember { mutableStateOf<String?>(null) }
+    var exportStatusIsError by remember { mutableStateOf(false) }
+
+    val previewListState = rememberLazyListState()
+    val lastDownloadListState = rememberLazyListState()
 
     fun applyPreset(key: String) {
         preset = key
@@ -185,16 +205,77 @@ fun SalesReportScreen(onBack: () -> Unit) {
         Triple(walletTransfersTotal, subscribersCount, activeLoansCount)
     }
 
-    fun buildSummaryText(): String {
-        val simText = when (selectedSim) {
+    val simDisplayLabel = remember(selectedSim) {
+        when (selectedSim) {
             1 -> "SIM 1"
             2 -> "SIM 2"
             else -> "جميع الشرائح"
         }
+    }
+
+    val reportSnapshot = remember(
+        fromDate,
+        toDate,
+        preset,
+        simDisplayLabel,
+        filteredSales,
+        totalValue,
+        extraMetrics,
+        categoryBreakdown,
+        dailyBreakdown
+    ) {
+        SalesReportSnapshot(
+            fromDate = fromDate,
+            toDate = toDate,
+            isAllTime = preset == "ALL",
+            simLabel = simDisplayLabel,
+            operationsCount = filteredSales.size,
+            totalSales = totalValue,
+            walletTransfersTotal = extraMetrics.first,
+            walletSubscribersCount = extraMetrics.second,
+            activeLoansCount = extraMetrics.third,
+            categoryBreakdown = categoryBreakdown,
+            dailyBreakdown = dailyBreakdown
+        )
+    }
+
+    fun exportAndAutoOpenPdf() {
+        if (isExportingPdf) return
+        isExportingPdf = true
+        exportStatusMessage = null
+        exportStatusIsError = false
+        val snapshotToExport = reportSnapshot
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                SalesReportPdfManager.exportReportPdf(context, snapshotToExport)
+            }
+            withContext(Dispatchers.Main) {
+                isExportingPdf = false
+                val record = result.record
+                if (result.success && record != null) {
+                    lastExportedPdf = record
+                    exportStatusIsError = false
+                    exportStatusMessage = "تم حفظ ملف PDF بنجاح (${record.fileName}) في ${record.displayFolder}"
+                    Toast.makeText(
+                        context,
+                        "تم حفظ تقرير المبيعات PDF بنجاح وجاري فتحه…",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    SalesReportPdfManager.openPdfSafely(context, record, showFallbackToast = true)
+                } else {
+                    exportStatusIsError = true
+                    exportStatusMessage = result.errorMessage ?: "تعذر إنشاء ملف الـ PDF"
+                    Toast.makeText(context, exportStatusMessage, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    fun buildSummaryText(): String {
         val periodText = if (preset == "ALL") "كل الفترات" else "$fromDate إلى $toDate"
         return buildString {
             appendLine("تقرير مبيعات الكامل-مبيعات")
-            appendLine("الشريحة: $simText")
+            appendLine("الشريحة: $simDisplayLabel")
             appendLine("الفترة: $periodText")
             appendLine("عدد الكروت: ${filteredSales.size}")
             appendLine("الإجمالي: $totalValue ريال")
@@ -236,23 +317,63 @@ fun SalesReportScreen(onBack: () -> Unit) {
             onBack = onBack
         )
 
-        LazyColumn(
+        // Instant, State-Preserving 2-Tab Switcher: «عرض» | «آخر تنزيل»
+        SalesReportTabsBar(
+            selectedTab = selectedTab,
+            hasLastDownload = lastExportedPdf != null,
+            onSelectTab = { tab -> selectedTabName = tab.name },
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(
-                horizontal = AlKamelSpacing.screenHorizontal,
-                vertical = AlKamelSpacing.xs
-            ),
-            verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
-        ) {
-            item {
-                SimSelectorBar(
-                    selectedSim = selectedSim,
-                    onSelect = { selectedSim = it },
-                    includeAll = true
-                )
+                .widthIn(max = 760.dp)
+                .padding(horizontal = AlKamelSpacing.screenHorizontal, vertical = 6.dp)
+        )
+
+        if (selectedTab == SalesReportTab.LAST_DOWNLOAD) {
+            LazyColumn(
+                state = lastDownloadListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .testTag("report_last_download_list"),
+                contentPadding = PaddingValues(
+                    horizontal = AlKamelSpacing.screenHorizontal,
+                    vertical = AlKamelSpacing.sm
+                ),
+                verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+            ) {
+                item {
+                    SalesReportLastDownloadSection(
+                        record = lastExportedPdf,
+                        isExporting = isExportingPdf,
+                        exportStatusMessage = exportStatusMessage,
+                        exportStatusIsError = exportStatusIsError,
+                        onOpenFile = { rec -> SalesReportPdfManager.openPdfSafely(context, rec, showFallbackToast = true) },
+                        onShareFile = { rec -> SalesReportPdfManager.sharePdfSafely(context, rec) },
+                        onReExport = ::exportAndAutoOpenPdf,
+                        onSwitchToPreview = { selectedTabName = SalesReportTab.PREVIEW.name }
+                    )
+                }
+                item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
             }
+        } else {
+            LazyColumn(
+                state = previewListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .testTag("report_preview_list"),
+                contentPadding = PaddingValues(
+                    horizontal = AlKamelSpacing.screenHorizontal,
+                    vertical = AlKamelSpacing.xs
+                ),
+                verticalArrangement = Arrangement.spacedBy(AlKamelSpacing.sm)
+            ) {
+                item {
+                    SimSelectorBar(
+                        selectedSim = selectedSim,
+                        onSelect = { selectedSim = it },
+                        includeAll = true
+                    )
+                }
 
             item {
                 AlKamelChoiceChipsRow(
@@ -303,31 +424,15 @@ fun SalesReportScreen(onBack: () -> Unit) {
                 }
             }
 
-            // Structured Metrics Table Card (100% Real Data)
+            // Formatted Arabic RTL Report Preview Document Card + Primary PDF Export CTA
             item {
-                AlKamelCard {
-                    ReportMetricRow(
-                        label = "عدد العمليات في الفترة",
-                        value = ArabicTextFormat.number(filteredSales.size)
-                    )
-                    HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
-                    ReportMetricRow(
-                        label = "إجمالي المبيعات",
-                        value = ArabicTextFormat.riyal(totalValue),
-                        valueColor = ext.brandOrange
-                    )
-                    HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
-                    ReportMetricRow(
-                        label = "إجمالي تحويلات المحافظ الناجحة",
-                        value = String.format(Locale.US, "%,.0f ر.ي", extraMetrics.first),
-                        valueColor = ext.brandBlue
-                    )
-                    HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.6f))
-                    ReportMetricRow(
-                        label = "مشتركو المحافظ / السلف النشطة",
-                        value = "${ArabicTextFormat.number(extraMetrics.second)} / ${ArabicTextFormat.number(extraMetrics.third)}"
-                    )
-                }
+                SalesReportPreviewDocumentCard(
+                    snapshot = reportSnapshot,
+                    isExporting = isExportingPdf,
+                    exportStatusMessage = exportStatusMessage,
+                    exportStatusIsError = exportStatusIsError,
+                    onExportPdf = ::exportAndAutoOpenPdf
+                )
             }
 
             item {
@@ -442,32 +547,6 @@ fun SalesReportScreen(onBack: () -> Unit) {
 
             item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
         }
-    }
-}
-
-@Composable
-private fun ReportMetricRow(
-    label: String,
-    value: String,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = valueColor
-        )
+        }
     }
 }

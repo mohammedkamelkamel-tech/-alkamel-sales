@@ -1147,7 +1147,7 @@ fun QuickSendCardBottomSheet(
                         text = routeHintText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isWarning) AlkamelColors.BrandOrangeBright else ext.brandBlue,
+                        color = if (isWarning) ext.brandOrange else ext.brandBlue,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp)
@@ -1201,7 +1201,7 @@ fun QuickSendCardBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     textAlign = TextAlign.Start
                                 ),
-                                cursorBrush = SolidColor(AlkamelColors.BrandOrangeBright),
+                                cursorBrush = SolidColor(ext.brandOrange),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1214,7 +1214,7 @@ fun QuickSendCardBottomSheet(
                                                 fontFamily = FontFamily.Monospace,
                                                 fontWeight = FontWeight.Bold
                                             ),
-                                            color = ext.textMuted.copy(alpha = 0.65f)
+                                            color = ext.textMuted.copy(alpha = if (ext.isDark) 0.65f else 0.78f)
                                         )
                                     }
                                     innerTextField()
@@ -1272,7 +1272,7 @@ fun QuickSendCardBottomSheet(
                         text = "المتاح: ${ArabicTextFormat.number(selCount)} كرت",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (selCount > 0) ext.brandOrange else AlkamelColors.BrandRed
+                        color = if (selCount > 0) ext.brandOrange else ext.brandRed
                     )
                 }
 
@@ -1317,7 +1317,7 @@ fun QuickSendCardBottomSheet(
                                                             listOf(ext.surfaceElevated, MaterialTheme.colorScheme.surface)
                                                         )
                                                     )
-                                                    .border(1.dp, ext.cardBorder, shape)
+                                                    .border(1.dp, if (ext.isDark) ext.cardBorder else ext.cardBorderStrong, shape)
                                             }
                                         )
                                         .clickable {
@@ -1376,7 +1376,7 @@ fun QuickSendCardBottomSheet(
                             statusMessage = null
                         },
                         colors = CheckboxDefaults.colors(
-                            checkedColor = AlkamelColors.BrandRed,
+                            checkedColor = ext.brandRed,
                             uncheckedColor = ext.textMuted,
                             checkmarkColor = Color.White
                         ),
@@ -1393,7 +1393,7 @@ fun QuickSendCardBottomSheet(
                             Text(
                                 text = "استثناء يدوي: صرف فئة ${ArabicTextFormat.riyal(selectedCategory)} كسلفة (طلب المشترك يبقى ${ArabicTextFormat.riyal(LoanManager.LOAN_AMOUNT)} فقط)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AlkamelColors.BrandOrangeBright,
+                                color = ext.brandOrange,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )

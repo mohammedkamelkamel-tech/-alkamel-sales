@@ -61,13 +61,13 @@ fun AlKamelBadge(
         BadgeTone.WARNING -> Triple(ext.warning, ext.warningContainer, ext.warningStroke)
         BadgeTone.DANGER -> Triple(ext.danger, ext.dangerContainer, ext.dangerStroke)
         BadgeTone.INFO -> Triple(ext.info, ext.infoContainer, ext.infoStroke)
-        BadgeTone.GOLD -> Triple(ext.gold, ext.goldContainer, ext.gold.copy(alpha = 0.28f))
-        BadgeTone.SIM1 -> Triple(ext.sim1, ext.sim1Container, ext.sim1.copy(alpha = 0.22f))
-        BadgeTone.SIM2 -> Triple(ext.sim2, ext.sim2Container, ext.sim2.copy(alpha = 0.22f))
+        BadgeTone.GOLD -> Triple(ext.gold, ext.goldContainer, ext.gold.copy(alpha = if (ext.isDark) 0.28f else 0.45f))
+        BadgeTone.SIM1 -> Triple(ext.sim1, ext.sim1Container, ext.sim1.copy(alpha = if (ext.isDark) 0.24f else 0.42f))
+        BadgeTone.SIM2 -> Triple(ext.sim2, ext.sim2Container, ext.sim2.copy(alpha = if (ext.isDark) 0.24f else 0.42f))
         BadgeTone.NEUTRAL -> Triple(
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surfaceVariant,
-            ext.cardBorder
+            if (ext.isDark) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            if (ext.isDark) MaterialTheme.colorScheme.surfaceVariant else ext.recessedSurface,
+            if (ext.isDark) ext.cardBorder else ext.cardBorderStrong
         )
     }
 

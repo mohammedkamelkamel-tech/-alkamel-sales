@@ -75,4 +75,6 @@ object StorageConstants {
     const val PREF_SIM_ROUTING_CACHE = "alkamel_sales_sim_routing_cache"
     const val PREF_CONTEST_SMS_PARTS = "alkamel_sales_contest_sms_parts"
     const val PREF_DELAYED_SMS_PARTS = "alkamel_sales_delayed_sms_parts"
+    const val PREF_SALES_REPORT_PDF = "alkamel_sales_report_pdf"
+    const val SALES_REPORTS_DIR = "alkamel_sales_reports"
 }

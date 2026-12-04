@@ -175,11 +175,11 @@ fun NotificationsCenterScreen(
                 }
                 val accent = when (tab.category) {
                     NotificationCategory.SEND_ERRORS,
-                    NotificationCategory.LOW_STOCK -> AlkamelColors.BrandRed
+                    NotificationCategory.LOW_STOCK -> ext.brandRed
                     NotificationCategory.LOANS,
                     NotificationCategory.REWARDS,
-                    NotificationCategory.CONTESTS -> AlkamelColors.BrandOrangeBright
-                    else -> AlkamelColors.BrandBlueBright
+                    NotificationCategory.CONTESTS -> ext.brandOrange
+                    else -> ext.brandBlue
                 }
                 val chipShape = RoundedCornerShape(14.dp)
 
@@ -193,7 +193,7 @@ fun NotificationsCenterScreen(
                     color = if (isSelected) accent else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (isSelected) Color.White.copy(alpha = 0.25f) else ext.cardBorder
+                        color = if (isSelected) Color.White.copy(alpha = 0.25f) else if (ext.isDark) ext.cardBorder else ext.cardBorderStrong
                     )
                 ) {
                     Row(

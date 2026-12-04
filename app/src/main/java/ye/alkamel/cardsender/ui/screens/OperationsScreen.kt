@@ -249,7 +249,7 @@ fun OperationsScreen(
                 items(filteredLoans, key = { "loan_${it.id}" }) { loan ->
                     Surface3D(
                         cornerRadius = 18.dp,
-                        accentRightBarColor = AlkamelColors.BrandRed,
+                        accentRightBarColor = ext.brandRed,
                         enableTilt = true,
                         maxTiltAngle = 8f,
                         contentPadding = PaddingValues(14.dp)
@@ -268,13 +268,13 @@ fun OperationsScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(AlkamelColors.BrandRed.copy(alpha = 0.16f)),
+                                        .background(ext.brandRed.copy(alpha = if (ext.isDark) 0.16f else 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = AlKamelIcons.Collection,
                                         contentDescription = null,
-                                        tint = AlkamelColors.BrandRed,
+                                        tint = ext.brandRed,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -326,7 +326,7 @@ fun OperationsScreen(
                 item {
                     Surface3D(
                         cornerRadius = 20.dp,
-                        accentRightBarColor = if (servicesEnabled) ext.success else AlkamelColors.BrandRed,
+                        accentRightBarColor = if (servicesEnabled) ext.success else ext.brandRed,
                         contentPadding = PaddingValues(14.dp)
                     ) {
                         Row(
@@ -399,7 +399,7 @@ fun OperationsScreen(
                             value = ArabicTextFormat.number(queue.size),
                             subtitle = "مراجعة: ${ArabicTextFormat.number(queue.count { it.state == "REVIEW" })}",
                             icon = AlKamelIcons.Queue,
-                            accentColor = if (hasReview) AlkamelColors.BrandRed else AlkamelColors.BrandOrangeBright,
+                            accentColor = if (hasReview) ext.brandRed else ext.brandOrange,
                             modifier = Modifier.weight(1f)
                         )
                         BentoQuickShortcutTile(
@@ -407,7 +407,7 @@ fun OperationsScreen(
                             value = ArabicTextFormat.number(allOps.size),
                             subtitle = "عملية مسجلة",
                             icon = AlKamelIcons.Trend,
-                            accentColor = AlkamelColors.BrandBlueBright,
+                            accentColor = ext.brandBlue,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -422,7 +422,7 @@ fun OperationsScreen(
                             title = "مراجعة الرسائل",
                             subtitle = "الحالات الموقوفة",
                             icon = AlKamelIcons.Warning,
-                            accentColor = AlkamelColors.BrandOrangeBright,
+                            accentColor = ext.brandOrange,
                             onClick = { onNavigateSubRoute(AppRoute.SmsReview) },
                             modifier = Modifier.weight(1f),
                             tag = "ops_open_review_btn"
@@ -431,7 +431,7 @@ fun OperationsScreen(
                             title = "أرشيف SMS",
                             subtitle = "سجل القراءة",
                             icon = AlKamelIcons.SmsArchive,
-                            accentColor = AlkamelColors.BrandBlueBright,
+                            accentColor = ext.brandBlue,
                             onClick = { context.startActivity(Intent(context, SmsArchiveActivity::class.java)) },
                             modifier = Modifier.weight(1f),
                             tag = "ops_open_archive_btn"
@@ -539,7 +539,7 @@ fun OperationsScreen(
                     }
                 } else {
                     items(filteredWalletOps.take(30), key = { "wop_${it.operationUid}" }) { wop ->
-                        val walletAccent = AlkamelColors.walletAccent(wop.walletName, wop.walletId.toInt())
+                        val walletAccent = AlkamelColors.walletAccent(wop.walletName, wop.walletId.toInt(), isDark = ext.isDark)
                         val tone = when (wop.status) {
                             WalletOperationStatus.SUCCESS -> BadgeTone.SUCCESS
                             WalletOperationStatus.PENDING -> BadgeTone.WARNING
@@ -579,9 +579,9 @@ fun OperationsScreen(
                     items(filteredOps, key = { it.id }) { op ->
                         val (label, tone, accent) = when (op.status.uppercase()) {
                             "SENT", "SUCCESS" -> Triple("تم الإرسال", BadgeTone.SUCCESS, ext.success)
-                            "REVIEW" -> Triple("مراجعة", BadgeTone.DANGER, AlkamelColors.BrandRed)
-                            "FAILED" -> Triple("فشل", BadgeTone.DANGER, AlkamelColors.BrandRed)
-                            else -> Triple("قيد الإرسال", BadgeTone.WARNING, AlkamelColors.BrandOrangeBright)
+                            "REVIEW" -> Triple("مراجعة", BadgeTone.DANGER, ext.brandRed)
+                            "FAILED" -> Triple("فشل", BadgeTone.DANGER, ext.brandRed)
+                            else -> Triple("قيد الإرسال", BadgeTone.WARNING, ext.brandOrange)
                         }
                         AlKamelListItem(
                             title = "${ArabicTextFormat.riyal(op.amount)} • ${ArabicTextFormat.ltr(op.phone)}",

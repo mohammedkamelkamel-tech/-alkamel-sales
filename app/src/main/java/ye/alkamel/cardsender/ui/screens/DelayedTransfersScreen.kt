@@ -184,7 +184,7 @@ fun DelayedTransfersScreen(
                         value = ArabicTextFormat.number(pendingAlertsCount),
                         subtitle = if (pendingAlertsCount > 0) "تحتاج قرارك الآن" else "لا توجد تنبيهات",
                         icon = AlKamelIcons.Warning,
-                        accentColor = if (pendingAlertsCount > 0) AlkamelColors.BrandRed else ext.success,
+                        accentColor = if (pendingAlertsCount > 0) ext.brandRed else ext.success,
                         modifier = Modifier.weight(1f)
                     )
                     KpiStatCard(
@@ -192,7 +192,7 @@ fun DelayedTransfersScreen(
                         value = ArabicTextFormat.number(activeGuardsCount),
                         subtitle = "منع الصرف التلقائي المتأخر",
                         icon = AlKamelIcons.License,
-                        accentColor = AlkamelColors.BrandBlueBright,
+                        accentColor = ext.brandBlue,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -281,7 +281,7 @@ fun DelayedTransfersScreen(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = ext.surfaceElevated,
-                                border = BorderStroke(1.dp, ext.cardBorder),
+                                border = BorderStroke(1.dp, if (ext.isDark) ext.cardBorder else ext.cardBorderStrong),
                                 modifier = Modifier
                                     .size(52.dp)
                                     .testTag("delayed_pick_contact_btn")
@@ -290,7 +290,7 @@ fun DelayedTransfersScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Contacts,
                                         contentDescription = "اختيار من جهات الاتصال",
-                                        tint = AlkamelColors.BrandBlueBright
+                                        tint = ext.brandBlue
                                     )
                                 }
                             }
@@ -308,7 +308,7 @@ fun DelayedTransfersScreen(
                                 Text(
                                     text = "لا توجد فئات مضافة لهذه الشريحة.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = AlkamelColors.BrandRed
+                                    color = ext.brandRed
                                 )
                             } else {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,10 +317,12 @@ fun DelayedTransfersScreen(
                                         val isSelected = selectedCategory == cat
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
-                                            color = if (isSelected) AlkamelColors.BrandOrangeBright.copy(alpha = 0.18f) else ext.surfaceElevated,
+                                            color = if (isSelected) {
+                                                if (ext.isDark) ext.brandOrange.copy(alpha = 0.18f) else AlkamelColors.BrandOrangeSoft
+                                            } else ext.surfaceElevated,
                                             border = BorderStroke(
                                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                                color = if (isSelected) AlkamelColors.BrandOrangeBright else ext.cardBorder
+                                                color = if (isSelected) ext.brandOrange else if (ext.isDark) ext.cardBorder else ext.cardBorderStrong
                                             ),
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
@@ -335,12 +337,14 @@ fun DelayedTransfersScreen(
                                                     text = ArabicTextFormat.riyal(cat),
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    color = if (isSelected) AlkamelColors.BrandOrangeBright else MaterialTheme.colorScheme.onSurface
+                                                    color = if (isSelected) {
+                                                        if (ext.isDark) ext.brandOrange else AlkamelColors.BrandOrangeDeep
+                                                    } else MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Text(
                                                     text = "المتاح: ${ArabicTextFormat.number(stock)}",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (stock > 0) ext.textMuted else AlkamelColors.BrandRed
+                                                    color = if (stock > 0) ext.textMuted else ext.brandRed
                                                 )
                                             }
                                         }
@@ -488,10 +492,12 @@ private fun SimChoicePill(
     val ext = AlKamelTheme.colors
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) AlkamelColors.BrandBlue.copy(alpha = 0.22f) else ext.surfaceElevated,
+        color = if (selected) {
+            if (ext.isDark) AlkamelColors.BrandBlue.copy(alpha = 0.22f) else AlkamelColors.BrandBlueSoft
+        } else ext.surfaceElevated,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) AlkamelColors.BrandBlueBright else ext.cardBorder
+            color = if (selected) ext.brandBlue else if (ext.isDark) ext.cardBorder else ext.cardBorderStrong
         ),
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -507,7 +513,7 @@ private fun SimChoicePill(
             Icon(
                 imageVector = AlKamelIcons.SimCard,
                 contentDescription = null,
-                tint = if (selected) AlkamelColors.BrandBlueBright else ext.textMuted,
+                tint = if (selected) ext.brandBlue else ext.textMuted,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.size(6.dp))
@@ -515,7 +521,9 @@ private fun SimChoicePill(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.ExtraBold,
-                color = if (selected) AlkamelColors.BrandBlueBright else MaterialTheme.colorScheme.onSurface
+                color = if (selected) {
+                    if (ext.isDark) ext.brandBlue else AlkamelColors.BrandBlueDeep
+                } else MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -569,7 +577,7 @@ private fun DelayedAlertItemCard(
             Text(
                 text = "الكرت المصروف يدوياً مسبقاً: ${ArabicTextFormat.ltr(alert.manualCard)} (${ArabicTextFormat.riyal(alert.manualAmount)}) • ${ArabicTextFormat.ltr(DelayedTransferManager.formatTimestamp(alert.manualDispatchedAtMillis))}",
                 style = MaterialTheme.typography.labelSmall,
-                color = AlkamelColors.BrandBlueBright
+                color = ext.brandBlue
             )
             Text(
                 text = "وقت وصول الإشعار المتأخر: ${ArabicTextFormat.ltr(DelayedTransferManager.formatTimestamp(alert.receivedAtMillis))}",

@@ -481,7 +481,7 @@ private fun WalletTabsRow(
         wallets.forEachIndexed { index, wallet ->
             val selected = selectedTabId == wallet.id
             val count = subscriberCounts[wallet.id] ?: 0
-            val walletColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(wallet.name, index)
+            val walletColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(wallet.name, index, isDark = ext.isDark)
             Surface(
                 onClick = { onSelectTab(wallet.id) },
                 modifier = Modifier
@@ -491,7 +491,7 @@ private fun WalletTabsRow(
                 color = if (selected) walletColor else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (selected) walletColor else walletColor.copy(alpha = 0.35f)
+                    if (selected) walletColor else walletColor.copy(alpha = if (ext.isDark) 0.35f else 0.55f)
                 )
             ) {
                 Row(
@@ -571,8 +571,8 @@ private fun WalletDetailHeaderCard(
     val parsedSample = remember(wallet.sampleMessage) {
         WalletMessageParser.analyzeTemplate(wallet.sampleMessage)
     }
-    val avatarColor = remember(wallet.name, wallet.id) {
-        ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(wallet.name, wallet.id.toInt())
+    val avatarColor = remember(wallet.name, wallet.id, ext.isDark) {
+        ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(wallet.name, wallet.id.toInt(), isDark = ext.isDark)
     }
     val avatarGradient = remember(wallet.name, wallet.id) {
         ye.alkamel.cardsender.ui.theme.AlkamelColors.walletGradient(wallet.name, wallet.id.toInt())
@@ -826,7 +826,7 @@ private fun WalletOperationCard(
         "${String.format(Locale.US, "%.2f", op.transferAmount)} ريال"
     }
 
-    val walletAccent = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(op.walletName, op.walletId.toInt())
+    val walletAccent = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(op.walletName, op.walletId.toInt(), isDark = ext.isDark)
 
     AlKamelCard(
         accentColor = walletAccent,

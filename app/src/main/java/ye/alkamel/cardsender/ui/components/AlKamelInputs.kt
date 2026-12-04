@@ -98,7 +98,13 @@ fun AlKamelTextField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surface,
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedBorderColor = AlKamelTheme.colors.cardBorder,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedLabelColor = AlKamelTheme.colors.textMuted,
+            focusedPlaceholderColor = AlKamelTheme.colors.textMuted,
+            unfocusedPlaceholderColor = AlKamelTheme.colors.textMuted,
+            unfocusedBorderColor = if (AlKamelTheme.colors.isDark) AlKamelTheme.colors.cardBorder else AlKamelTheme.colors.cardBorderStrong,
             focusedBorderColor = MaterialTheme.colorScheme.primary
         ),
         keyboardOptions = keyboardOptions,
@@ -153,7 +159,9 @@ fun AlKamelSearchBar(
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surface,
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedBorderColor = AlKamelTheme.colors.cardBorder,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedBorderColor = if (AlKamelTheme.colors.isDark) AlKamelTheme.colors.cardBorder else AlKamelTheme.colors.cardBorderStrong,
             focusedBorderColor = MaterialTheme.colorScheme.primary
         ),
         keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() })
@@ -194,14 +202,15 @@ fun AlKamelFilterChip(
         colors = FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surface,
             selectedContainerColor = MaterialTheme.colorScheme.primary,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            labelColor = if (AlKamelTheme.colors.isDark) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            iconColor = if (AlKamelTheme.colors.isDark) MaterialTheme.colorScheme.onSurfaceVariant else AlKamelTheme.colors.textMuted,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
             selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
             selected = selected,
-            borderColor = AlKamelTheme.colors.cardBorder,
+            borderColor = if (AlKamelTheme.colors.isDark) AlKamelTheme.colors.cardBorder else AlKamelTheme.colors.cardBorderStrong,
             selectedBorderColor = MaterialTheme.colorScheme.primary
         )
     )

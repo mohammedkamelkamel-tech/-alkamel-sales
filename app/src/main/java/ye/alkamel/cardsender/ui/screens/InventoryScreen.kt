@@ -524,7 +524,7 @@ fun InventoryScreen(
                                 AlKamelIconActionButton(
                                     icon = AlKamelIcons.Delete,
                                     contentDescription = "حذف الكرت",
-                                    tint = AlkamelColors.BrandRed,
+                                    tint = ext.brandRed,
                                     containerColor = ext.dangerContainer,
                                     onClick = { pendingSingleDelete = card }
                                 )
@@ -638,22 +638,22 @@ private fun BentoDenominationCard3D(
 ) {
     val ext = AlKamelTheme.colors
     val badgeAccent = when {
-        isLow -> AlkamelColors.BrandRed
-        amount <= 100 -> AlkamelColors.BrandRed
-        amount <= 200 -> AlkamelColors.BrandOrangeBright
-        amount <= 300 -> AlkamelColors.BrandBlueBright
-        amount <= 500 -> AlkamelColors.BrandRed
-        else -> AlkamelColors.BrandOrange
+        isLow -> ext.brandRed
+        amount <= 100 -> ext.brandRed
+        amount <= 200 -> ext.brandOrange
+        amount <= 300 -> ext.brandBlue
+        amount <= 500 -> ext.brandRed
+        else -> ext.brandOrange
     }
     val progressBrush = when (badgeAccent) {
-        AlkamelColors.BrandBlueBright -> AlkamelColors.RoyalBlue3DGradient
-        AlkamelColors.BrandOrangeBright, AlkamelColors.BrandOrange -> AlkamelColors.OrangeRed3DGradient
+        ext.brandBlue -> AlkamelColors.RoyalBlue3DGradient
+        ext.brandOrange -> AlkamelColors.OrangeRed3DGradient
         else -> Brush.horizontalGradient(listOf(AlkamelColors.BrandRed, AlkamelColors.BrandOrangeBright))
     }
 
     Surface3D(
         cornerRadius = 22.dp,
-        accentBorderColor = if (isSelected) AlkamelColors.BrandBlueBright else null,
+        accentBorderColor = if (isSelected) ext.brandBlue else null,
         accentRightBarColor = badgeAccent,
         enableTilt = true,
         maxTiltAngle = 9f,
@@ -679,7 +679,7 @@ private fun BentoDenominationCard3D(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = badgeAccent.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
-                        border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.36f))
+                        border = BorderStroke(1.dp, badgeAccent.copy(alpha = if (ext.isDark) 0.36f else 0.48f))
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -713,7 +713,7 @@ private fun BentoDenominationCard3D(
                                 else -> "متاح للإرسال التلقائي"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isLow) AlkamelColors.BrandRed else ext.textMuted,
+                            color = if (isLow) ext.brandRed else ext.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

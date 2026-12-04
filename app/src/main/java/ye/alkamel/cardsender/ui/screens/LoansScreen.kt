@@ -199,7 +199,7 @@ fun LoansScreen(
                         value = ArabicTextFormat.number(activeLoans.size),
                         subtitle = ArabicTextFormat.riyal(activeLoans.sumOf { it.effectiveRemaining }),
                         icon = AlKamelIcons.Collection,
-                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandOrangeBright,
+                        accentColor = ext.brandOrange,
                         modifier = Modifier.weight(1f)
                     )
                     ye.alkamel.cardsender.ui.components.BentoQuickShortcutTile(
@@ -207,7 +207,7 @@ fun LoansScreen(
                         value = ArabicTextFormat.number(eligibleCount),
                         subtitle = "من أصل ${ArabicTextFormat.number(customers.size)} عميل",
                         icon = AlKamelIcons.License,
-                        accentColor = ye.alkamel.cardsender.ui.theme.AlkamelColors.BrandBlueBright,
+                        accentColor = ext.brandBlue,
                         modifier = Modifier.weight(1f)
                     )
                 }

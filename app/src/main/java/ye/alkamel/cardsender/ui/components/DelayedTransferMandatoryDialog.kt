@@ -212,14 +212,14 @@ fun DelayedTransferMandatoryDialog(
                             DetailRow(label = "مصدر الإشعار", value = "${alert.senderLabel} • ${SimRouting.label(alert.sim)}")
                             DetailRow(label = "مبلغ الإشعار المتأخر", value = ArabicTextFormat.riyal(alert.amount), highlight = true)
                             DetailRow(label = "وقت وصول الإشعار", value = ArabicTextFormat.ltr(DelayedTransferManager.formatTimestamp(alert.receivedAtMillis)))
-                            DetailRow(label = "مدة التأخر بعد اليدوي", value = "بعد $elapsedText", accentColor = AlkamelColors.BrandOrangeBright)
+                            DetailRow(label = "مدة التأخر بعد اليدوي", value = "بعد $elapsedText", accentColor = ext.brandOrange)
 
                             HorizontalDivider(color = ext.cardBorder)
 
                             DetailRow(
                                 label = "الكرت المصروف يدوياً مسبقاً",
                                 value = "${ArabicTextFormat.ltr(alert.manualCard)} (${ArabicTextFormat.riyal(alert.manualAmount)})",
-                                accentColor = AlkamelColors.BrandBlueBright
+                                accentColor = ext.brandBlue
                             )
                             DetailRow(
                                 label = "وقت الصرف اليدوي السابق",
@@ -277,8 +277,8 @@ fun DelayedTransferMandatoryDialog(
                     } else {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = AlkamelColors.BrandOrange.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, AlkamelColors.BrandOrange.copy(alpha = 0.45f))
+                            color = ext.warningContainer,
+                            border = BorderStroke(1.dp, ext.warningStroke)
                         ) {
                             Column(
                                 modifier = Modifier

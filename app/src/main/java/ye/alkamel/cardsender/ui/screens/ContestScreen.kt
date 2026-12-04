@@ -187,13 +187,13 @@ fun ContestScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(AlkamelColors.BrandOrangeBright.copy(alpha = 0.18f)),
+                                    .background(ext.brandOrange.copy(alpha = if (ext.isDark) 0.18f else 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = AlKamelIcons.Contest,
                                     contentDescription = "المسابقة والجوائز",
-                                    tint = AlkamelColors.BrandOrangeBright,
+                                    tint = ext.brandOrange,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -239,7 +239,7 @@ fun ContestScreen(
                         value = ArabicTextFormat.number(activeCount),
                         subtitle = "الإجمالي: ${ArabicTextFormat.number(questions.size)}",
                         icon = AlKamelIcons.Contest,
-                        accentColor = AlkamelColors.BrandOrangeBright,
+                        accentColor = ext.brandOrange,
                         modifier = Modifier.weight(1f)
                     )
                     KpiStatCard(
@@ -247,7 +247,7 @@ fun ContestScreen(
                         value = ArabicTextFormat.number(totalParticipants),
                         subtitle = "إجابات مسجلة",
                         icon = AlKamelIcons.Subscribers,
-                        accentColor = AlkamelColors.BrandBlueBright,
+                        accentColor = ext.brandBlue,
                         modifier = Modifier.weight(1f)
                     )
                     KpiStatCard(
@@ -306,10 +306,10 @@ fun ContestScreen(
                         val isSelected = selectedFilter == tab.status
                         val count = if (tab.status == null) questions.size else questions.count { it.status == tab.status }
                         val accent = when (tab.status) {
-                            ContestQuestionStatus.ACTIVE -> AlkamelColors.BrandOrangeBright
-                            ContestQuestionStatus.ENDED -> AlkamelColors.BrandRed
+                            ContestQuestionStatus.ACTIVE -> ext.brandOrange
+                            ContestQuestionStatus.ENDED -> ext.brandRed
                             ContestQuestionStatus.SETTLED -> ext.success
-                            null -> AlkamelColors.BrandBlueBright
+                            null -> ext.brandBlue
                         }
                         val shape = RoundedCornerShape(14.dp)
                         Surface(
@@ -322,7 +322,7 @@ fun ContestScreen(
                             color = if (isSelected) accent else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (isSelected) Color.White.copy(alpha = 0.25f) else ext.cardBorder
+                                color = if (isSelected) Color.White.copy(alpha = 0.25f) else if (ext.isDark) ext.cardBorder else ext.cardBorderStrong
                             )
                         ) {
                             Row(
@@ -476,14 +476,14 @@ private fun ContestRuleLine(number: String, text: String) {
             modifier = Modifier
                 .size(20.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(AlkamelColors.BrandBlueBright.copy(alpha = 0.18f)),
+                .background(ext.brandBlue.copy(alpha = if (ext.isDark) 0.18f else 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = number,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Black,
-                color = AlkamelColors.BrandBlueBright
+                color = ext.brandBlue
             )
         }
         Text(
@@ -509,8 +509,8 @@ private fun ContestQuestionCard(
     val ext = AlKamelTheme.colors
     val titleColor = if (ext.isDark) AlkamelColors.DarkTextPrimary else AlkamelColors.LightTextPrimary
     val accent = when (question.status) {
-        ContestQuestionStatus.ACTIVE -> AlkamelColors.BrandOrangeBright
-        ContestQuestionStatus.ENDED -> AlkamelColors.BrandRed
+        ContestQuestionStatus.ACTIVE -> ext.brandOrange
+        ContestQuestionStatus.ENDED -> ext.brandRed
         ContestQuestionStatus.SETTLED -> ext.success
     }
     val statusTone = when (question.status) {
@@ -561,8 +561,8 @@ private fun ContestQuestionCard(
                         AlKamelIconActionButton(
                             icon = AlKamelIcons.Edit,
                             contentDescription = "تعديل السؤال",
-                            tint = AlkamelColors.BrandBlueBright,
-                            containerColor = AlkamelColors.BrandBlueBright.copy(alpha = 0.14f),
+                            tint = ext.brandBlue,
+                            containerColor = ext.infoContainer,
                             tag = "contest_edit_${question.id}",
                             onClick = onEdit
                         )
@@ -570,7 +570,7 @@ private fun ContestQuestionCard(
                     AlKamelIconActionButton(
                         icon = AlKamelIcons.Delete,
                         contentDescription = "حذف السؤال",
-                        tint = AlkamelColors.BrandRed,
+                        tint = ext.brandRed,
                         containerColor = ext.dangerContainer,
                         tag = "contest_delete_${question.id}",
                         onClick = onDelete
@@ -594,13 +594,13 @@ private fun ContestQuestionCard(
                 ContestInfoChip(
                     label = "الإجابة الصحيحة",
                     value = "ج ${ArabicTextFormat.ltr(question.correctAnswer)}",
-                    accent = AlkamelColors.BrandBlueBright,
+                    accent = ext.brandBlue,
                     modifier = Modifier.weight(1f)
                 )
                 ContestInfoChip(
                     label = "الجائزة (${ArabicTextFormat.simLabel(question.sim)})",
                     value = "${ArabicTextFormat.riyal(question.prizeCategory)} • متاح ${ArabicTextFormat.number(availableStock)}",
-                    accent = if (availableStock > 0) AlkamelColors.BrandOrangeBright else AlkamelColors.BrandRed,
+                    accent = if (availableStock > 0) ext.brandOrange else ext.brandRed,
                     modifier = Modifier.weight(1.35f)
                 )
             }
@@ -624,9 +624,9 @@ private fun ContestQuestionCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ContestMiniCounter("مؤهلون", question.acceptedCount, AlkamelColors.BrandBlueBright, Modifier.weight(1f))
+                ContestMiniCounter("مؤهلون", question.acceptedCount, ext.brandBlue, Modifier.weight(1f))
                 ContestMiniCounter("غير مؤهل", question.rejectedIneligibleCount, ext.textMuted, Modifier.weight(1f))
-                ContestMiniCounter("الفائزون", question.winnersCount, AlkamelColors.BrandOrangeBright, Modifier.weight(1f))
+                ContestMiniCounter("الفائزون", question.winnersCount, ext.brandOrange, Modifier.weight(1f))
                 ContestMiniCounter("تم الصرف", question.awardedCount, ext.success, Modifier.weight(1f))
             }
 

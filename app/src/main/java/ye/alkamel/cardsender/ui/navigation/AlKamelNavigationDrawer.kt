@@ -72,6 +72,7 @@ fun AlKamelNavigationDrawerContent(
     ModalDrawerSheet(
         modifier = Modifier.widthIn(min = 285.dp, max = 324.dp),
         drawerContainerColor = ext.dockSurface,
+        drawerContentColor = MaterialTheme.colorScheme.onSurface,
         drawerShape = RoundedCornerShape(
             topEnd = AlkamelDimens.CardCornerLarge,
             bottomEnd = AlkamelDimens.CardCornerLarge
@@ -337,6 +338,7 @@ private fun DrawerGroupLabel(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
         color = AlKamelTheme.colors.textMuted,
         modifier = Modifier.padding(
             horizontal = AlKamelSpacing.lg,
@@ -356,11 +358,14 @@ private fun DrawerItem(
     onClick: () -> Unit
 ) {
     val ext = AlKamelTheme.colors
+    val selectedBg = if (ext.isDark) ext.brandOrange.copy(alpha = 0.18f) else AlkamelColors.BrandOrangeSoft
+    val selectedFg = if (ext.isDark) ext.brandOrange else AlkamelColors.BrandOrangeDeep
     NavigationDrawerItem(
         label = {
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -381,11 +386,11 @@ private fun DrawerItem(
         },
         shape = RoundedCornerShape(AlkamelDimens.CardCornerSmall),
         colors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = ext.brandOrange.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
-            selectedIconColor = ext.brandOrange,
-            selectedTextColor = ext.brandOrange,
+            selectedContainerColor = selectedBg,
+            selectedIconColor = selectedFg,
+            selectedTextColor = selectedFg,
             unselectedContainerColor = Color.Transparent,
-            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedIconColor = if (ext.isDark) MaterialTheme.colorScheme.onSurfaceVariant else ext.textMuted,
             unselectedTextColor = MaterialTheme.colorScheme.onSurface
         ),
         modifier = Modifier

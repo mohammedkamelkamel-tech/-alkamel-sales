@@ -397,7 +397,7 @@ fun SalesScreen(
                             value = ArabicTextFormat.number(todaySales.size),
                             subtitle = ArabicTextFormat.riyal(todaySales.sumOf { it.amount }),
                             icon = AlKamelIcons.Sales,
-                            accentColor = AlkamelColors.BrandOrangeBright,
+                            accentColor = ext.brandOrange,
                             modifier = Modifier.weight(1f)
                         )
                         BentoQuickShortcutTile(
@@ -405,7 +405,7 @@ fun SalesScreen(
                             value = ArabicTextFormat.riyal(allSimSales.sumOf { it.amount }),
                             subtitle = "${ArabicTextFormat.number(allSimSales.size)} كرت مؤكد",
                             icon = AlKamelIcons.Trend,
-                            accentColor = AlkamelColors.BrandBlueBright,
+                            accentColor = ext.brandBlue,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -417,7 +417,7 @@ fun SalesScreen(
                         subtitle = "الرسوم البيانية، تصفية الفترات، تفصيل الفئات، والنسخ والمشاركة",
                         icon = AlKamelIcons.SalesReport,
                         badgeText = "عرض",
-                        accentColor = AlkamelColors.BrandBlueBright,
+                        accentColor = ext.brandBlue,
                         onClick = { onNavigateSubRoute(AppRoute.SalesReport) },
                         tag = "sales_open_report_btn"
                     )
