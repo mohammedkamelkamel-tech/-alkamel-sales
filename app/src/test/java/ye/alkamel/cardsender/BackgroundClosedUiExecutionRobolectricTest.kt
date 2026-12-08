@@ -244,34 +244,40 @@ class BackgroundClosedUiExecutionRobolectricTest {
 
     @Test
     fun `AlKamelBackgroundService syncs with ServiceControl and enters foreground mode cleanly`() {
-        // Activate license offline for this test device
-        val deviceId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
-        context.getSharedPreferences(StorageConstants.PREF_LICENSE, Context.MODE_PRIVATE)
-            .edit()
-            .putString("type", "LIFE")
-            .putString("device", deviceId)
-            .commit()
+        // Activate offline device-bound Ed25519 license for this test device using ephemeral test keypair
+        val testKeyPair = Ed25519LicenseTestHelper.generateEphemeralKeyPair()
+        ye.alkamel.cardsender.licensing.OfflineLicenseManager.verificationPublicKeyOverride = testKeyPair.publicKeyBytes
+        try {
+            val deviceId = ye.alkamel.cardsender.licensing.OfflineLicenseManager.getDeviceId(context)
+            val lifetimeCode = Ed25519LicenseTestHelper.signLifetime(testKeyPair, deviceId)
+            assertTrue(
+                ye.alkamel.cardsender.licensing.OfflineLicenseManager.activate(context, lifetimeCode)
+                    is ye.alkamel.cardsender.licensing.LicenseActivationResult.Success
+            )
 
-        ServiceControl.setEnabled(context, true)
-        assertTrue(AlKamelBackgroundService.shouldRun(context))
-        val startedIntent = shadowOf(app).nextStartedService
-        assertNotNull("Enabling service control must start AlKamelBackgroundService", startedIntent)
-        assertEquals(AlKamelBackgroundService::class.java.name, startedIntent.component?.className)
+            ServiceControl.setEnabled(context, true)
+            assertTrue(AlKamelBackgroundService.shouldRun(context))
+            val startedIntent = shadowOf(app).nextStartedService
+            assertNotNull("Enabling service control must start AlKamelBackgroundService", startedIntent)
+            assertEquals(AlKamelBackgroundService::class.java.name, startedIntent.component?.className)
 
-        // Start service controller directly to verify foreground notification & START_STICKY
-        val controller = Robolectric.buildService(AlKamelBackgroundService::class.java).create()
-        val service = controller.get()
-        val startMode = service.onStartCommand(Intent(context, AlKamelBackgroundService::class.java), 0, 1)
-        assertEquals(android.app.Service.START_STICKY, startMode)
-        assertTrue("Service must enter foreground mode with notification", shadowOf(service).isForegroundStopped.not())
-        assertNotNull("Foreground notification must be created", shadowOf(service).lastForegroundNotification)
+            // Start service controller directly to verify foreground notification & START_STICKY
+            val controller = Robolectric.buildService(AlKamelBackgroundService::class.java).create()
+            val service = controller.get()
+            val startMode = service.onStartCommand(Intent(context, AlKamelBackgroundService::class.java), 0, 1)
+            assertEquals(android.app.Service.START_STICKY, startMode)
+            assertTrue("Service must enter foreground mode with notification", shadowOf(service).isForegroundStopped.not())
+            assertNotNull("Foreground notification must be created", shadowOf(service).lastForegroundNotification)
 
-        // Disabling ServiceControl must stop AlKamelBackgroundService cleanly
-        ServiceControl.setEnabled(context, false)
-        assertFalse(AlKamelBackgroundService.shouldRun(context))
-        val stoppedIntent = shadowOf(app).nextStoppedService
-        assertNotNull("Disabling service control must stop AlKamelBackgroundService", stoppedIntent)
-        assertEquals(AlKamelBackgroundService::class.java.name, stoppedIntent.component?.className)
+            // Disabling ServiceControl must stop AlKamelBackgroundService cleanly
+            ServiceControl.setEnabled(context, false)
+            assertFalse(AlKamelBackgroundService.shouldRun(context))
+            val stoppedIntent = shadowOf(app).nextStoppedService
+            assertNotNull("Disabling service control must stop AlKamelBackgroundService", stoppedIntent)
+            assertEquals(AlKamelBackgroundService::class.java.name, stoppedIntent.component?.className)
+        } finally {
+            ye.alkamel.cardsender.licensing.OfflineLicenseManager.verificationPublicKeyOverride = null
+        }
     }
 
     @Test

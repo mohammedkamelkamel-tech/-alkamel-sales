@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,7 +46,9 @@ import ye.alkamel.cardsender.ContactMap
 import ye.alkamel.cardsender.ContestManager
 import ye.alkamel.cardsender.ContestQuestionStatus
 import ye.alkamel.cardsender.DelayedTransferManager
-import ye.alkamel.cardsender.LicenseManager
+import ye.alkamel.cardsender.licensing.LicenseState
+import ye.alkamel.cardsender.licensing.LicenseType
+import ye.alkamel.cardsender.licensing.OfflineLicenseManager
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.R
 import ye.alkamel.cardsender.RewardManager
@@ -77,6 +80,7 @@ fun ServicesHubScreen(
     val context = LocalContext.current
     val ext = AlKamelTheme.colors
     var refreshKey by remember { mutableIntStateOf(0) }
+    var showLicenseSheet by remember { mutableStateOf(false) }
     val reloadToken = refreshKey + dataVersion
 
     val walletStats = remember(reloadToken) {
@@ -107,7 +111,8 @@ fun ServicesHubScreen(
         context.getSharedPreferences(StorageConstants.PREF_SETTINGS, Context.MODE_PRIVATE)
             .getString("last_backup", null)
     }
-    val licenseText = remember(reloadToken) { LicenseManager.remainingText(context) }
+    val licenseState = remember(reloadToken) { OfflineLicenseManager.getLicenseState(context) }
+    val licenseText = remember(reloadToken) { OfflineLicenseManager.statusSummary(context) }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -142,7 +147,9 @@ fun ServicesHubScreen(
                     cornerRadius = 20.dp,
                     enableTilt = true,
                     maxTiltAngle = 9f,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    onClick = { showLicenseSheet = true },
+                    tag = "services_license_profile_card"
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -181,13 +188,17 @@ fun ServicesHubScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val activeBadgeLabel = when (licenseState) {
+                            is LicenseState.Active -> if (licenseState.type == LicenseType.LIFETIME) "مدى الحياة" else "مفعّل"
+                            else -> "غير مفعّل"
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = ext.brandOrange.copy(alpha = if (ext.isDark) 0.16f else 0.12f),
                             border = BorderStroke(1.dp, ext.brandOrange.copy(alpha = if (ext.isDark) 0.36f else 0.48f))
                         ) {
                             Text(
-                                text = "مفعّل",
+                                text = activeBadgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = ext.brandOrange,
@@ -398,6 +409,26 @@ fun ServicesHubScreen(
             }
 
             item {
+                val licenseBadge = when (licenseState) {
+                    is LicenseState.Active -> if (licenseState.type == LicenseType.LIFETIME) "مدى الحياة" else "مدة محددة"
+                    is LicenseState.Expired -> "منتهي"
+                    else -> "غير مفعّل"
+                }
+                FeatureActionCard(
+                    title = "حالة الترخيص والتفعيل الأوفلاين",
+                    subtitle = licenseText,
+                    icon = AlKamelIcons.License,
+                    badgeText = licenseBadge,
+                    accentColor = when (licenseState) {
+                        is LicenseState.Active -> ext.success
+                        else -> ext.brandOrange
+                    },
+                    onClick = { showLicenseSheet = true },
+                    tag = "services_license_status_card"
+                )
+            }
+
+            item {
                 FeatureActionCard(
                     title = "معاينة نظام التصميم 3D والهوية",
                     subtitle = "الألوان الثلاثية والبطاقات ثلاثية الأبعاد والوضع الداكن والفاتح",
@@ -410,5 +441,15 @@ fun ServicesHubScreen(
 
             item { Spacer(modifier = Modifier.height(AlKamelSpacing.lg)) }
         }
+    }
+
+    if (showLicenseSheet) {
+        LicenseDetailsBottomSheet(
+            onDismiss = { showLicenseSheet = false },
+            onLicenseUpdated = {
+                refreshKey++
+                onDataChanged()
+            }
+        )
     }
 }

@@ -18,7 +18,7 @@ import ye.alkamel.cardsender.BackgroundHelper
 import ye.alkamel.cardsender.CardQueueProcessor
 import ye.alkamel.cardsender.CardStore
 import ye.alkamel.cardsender.ContactMap
-import ye.alkamel.cardsender.LicenseManager
+import ye.alkamel.cardsender.licensing.OfflineLicenseManager
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.Operation
 import ye.alkamel.cardsender.OperationLog
@@ -308,7 +308,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             isLoading = false,
             servicesEnabled = ServiceControl.isEnabled(ctx),
             batteryOptimizedIgnored = BackgroundHelper.isIgnoringBatteryOptimizations(ctx),
-            licenseText = LicenseManager.remainingText(ctx),
+            licenseText = OfflineLicenseManager.statusSummary(ctx),
             todayDateArabic = arabicDate,
             stockSim1 = stock1,
             stockSim2 = stock2,

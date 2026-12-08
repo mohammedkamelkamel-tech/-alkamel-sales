@@ -117,6 +117,7 @@ dependencies {
 
     // Core v1.21.0 preserved business dependencies
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.72")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 

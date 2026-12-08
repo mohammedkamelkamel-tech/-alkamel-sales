@@ -68,7 +68,7 @@ class AlKamelBackgroundService : Service() {
 
         fun shouldRun(context: Context): Boolean {
             val app = context.applicationContext
-            return ServiceControl.isEnabled(app) && LicenseManager.isActivated(app)
+            return ServiceControl.isEnabled(app) && ye.alkamel.cardsender.licensing.OfflineLicenseManager.isLicensed(app)
         }
 
         fun startIfEnabled(context: Context) {

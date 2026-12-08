@@ -21,9 +21,13 @@ import androidx.core.content.ContextCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import ye.alkamel.cardsender.licensing.Ed25519LicenseVerifier
+import ye.alkamel.cardsender.licensing.LicenseState
+import ye.alkamel.cardsender.licensing.LicenseType
+import ye.alkamel.cardsender.licensing.OfflineLicenseManager
 import ye.alkamel.cardsender.ui.components.SafetyConfirmDialog
 import ye.alkamel.cardsender.ui.navigation.AlKamelNavHost
-import ye.alkamel.cardsender.ui.screens.ActivationScreen
+import ye.alkamel.cardsender.ui.screens.OfflineLicenseScreen
 import ye.alkamel.cardsender.ui.theme.AlKamelSalesTheme
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -31,11 +35,11 @@ import java.util.concurrent.TimeUnit
 /**
  * Entry point for «الكامل-مبيعات» (ye.alkamel.sales).
  * Sets up Arabic RTL configuration, edge-to-edge Compose UI, independent WorkManager
- * schedules, storage initialization, runtime permissions, and offline license gate.
+ * schedules, storage initialization, runtime permissions, and offline device-bound license gate.
  */
 class MainActivity : ComponentActivity() {
 
-    private var isActivatedState by mutableStateOf(false)
+    private var licenseState by mutableStateOf<LicenseState>(LicenseState.Unlicensed(""))
     private var showBatteryDialog by mutableStateOf(false)
     private var darkThemeState by mutableStateOf(true)
     private var initializedAfterActivation = false
@@ -68,8 +72,8 @@ class MainActivity : ComponentActivity() {
         applySystemBarStyle(darkThemeState)
         super.onCreate(savedInstanceState)
 
-        isActivatedState = LicenseManager.isActivated(this)
-        if (isActivatedState) {
+        licenseState = OfflineLicenseManager.getLicenseState(this)
+        if (licenseState is LicenseState.Active) {
             initializeOperationalEngine()
         }
 
@@ -82,16 +86,27 @@ class MainActivity : ComponentActivity() {
                     applySystemBarStyle(dark)
                 }
             ) {
-                if (!isActivatedState) {
-                    ActivationScreen(
-                        onActivated = { type ->
-                            val message = if (type == "DAY") {
-                                "تم تفعيل التطبيق لمدة 24 ساعة على هذا الجهاز"
-                            } else {
-                                "تم تفعيل التطبيق مدى الحياة على هذا الجهاز"
+                val activeLicense = licenseState as? LicenseState.Active
+                if (activeLicense == null) {
+                    OfflineLicenseScreen(
+                        licenseState = licenseState,
+                        onActivated = { active ->
+                            val message = when (active.type) {
+                                LicenseType.LIFETIME ->
+                                    "تم تفعيل التطبيق مدى الحياة على هذا الجهاز"
+                                LicenseType.EXPIRING -> {
+                                    val dateLabel = active.expiryDateCompact
+                                        ?.let { Ed25519LicenseVerifier.formatDisplayDate(it) }
+                                        .orEmpty()
+                                    if (dateLabel.isNotBlank()) {
+                                        "تم تفعيل التطبيق بنجاح حتى تاريخ $dateLabel"
+                                    } else {
+                                        "تم تفعيل التطبيق بنجاح على هذا الجهاز"
+                                    }
+                                }
                             }
                             Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                            isActivatedState = true
+                            licenseState = active
                             initializeOperationalEngine()
                         }
                     )
@@ -125,13 +140,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        isActivatedState = LicenseManager.isActivated(this)
+        licenseState = OfflineLicenseManager.getLicenseState(this)
         val savedDark = ye.alkamel.cardsender.ui.theme.ThemePreference.isDarkMode(this)
         if (savedDark != darkThemeState) {
             darkThemeState = savedDark
             applySystemBarStyle(savedDark)
         }
-        if (isActivatedState) {
+        if (licenseState is LicenseState.Active) {
             runCatching { SimRouting.activeSimSlots(this) }
             AlKamelBackgroundService.syncWithServiceControl(this)
             CardQueueProcessor.process(this)

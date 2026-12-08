@@ -20,7 +20,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ye.alkamel.cardsender.ui.navigation.AlKamelNavHost
-import ye.alkamel.cardsender.ui.screens.ActivationScreen
+import ye.alkamel.cardsender.licensing.LicenseState
+import ye.alkamel.cardsender.licensing.OfflineLicenseManager
+import ye.alkamel.cardsender.ui.screens.OfflineLicenseScreen
 import ye.alkamel.cardsender.ui.screens.BackupScreen
 import ye.alkamel.cardsender.ui.screens.DesignSystemPreviewScreen
 import ye.alkamel.cardsender.ui.screens.MoveCardsScreen
@@ -156,15 +158,21 @@ class Phase9QaNavigationAndUiRobolectricTest {
     }
 
     @Test
-    fun `activation screen renders device id and controls cleanly in dark and light themes`() {
+    fun `offline license screen renders device id and controls cleanly in dark and light themes`() {
+        val deviceId = OfflineLicenseManager.getDeviceId(context)
         composeRule.setContent {
             AlKamelSalesTheme(darkTheme = true) {
-                ActivationScreen(onActivated = {})
+                OfflineLicenseScreen(
+                    licenseState = LicenseState.Unlicensed(deviceId),
+                    onActivated = {}
+                )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("activation_code_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("activate_app_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("license_device_id_value").assertIsDisplayed()
+        composeRule.onNodeWithTag("license_copy_device_id_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("license_code_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("license_activate_button").assertIsDisplayed()
     }
 
     @Test
