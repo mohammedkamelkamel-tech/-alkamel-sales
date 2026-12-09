@@ -9,6 +9,7 @@ jobs:
   build:
     name: Build Debug & Release APKs
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -79,6 +80,7 @@ jobs:
           echo "Release keystore decoded and validated successfully."
 
       - name: Build Debug & Release APKs
+        timeout-minutes: 20
         env:
           REQUIRE_RELEASE_SIGNING: "true"
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
@@ -90,7 +92,10 @@ jobs:
           ALKAMEL_SALES_STORE_PASSWORD: ${{ secrets.ALKAMEL_SALES_STORE_PASSWORD }}
           ALKAMEL_SALES_KEY_ALIAS: ${{ secrets.ALKAMEL_SALES_KEY_ALIAS }}
           ALKAMEL_SALES_KEY_PASSWORD: ${{ secrets.ALKAMEL_SALES_KEY_PASSWORD }}
-        run: gradle :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          gradle :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace \
+            -Dorg.gradle.internal.http.connectionTimeout=30000 \
+            -Dorg.gradle.internal.http.socketTimeout=60000
 
       - name: Verify Release APK Signing Certificate & Version
         shell: bash
@@ -142,6 +147,7 @@ jobs:
   unit-tests:
     name: Automated QA Unit & Robolectric Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -158,21 +164,50 @@ jobs:
           gradle-version: '8.9'
 
       - name: Cache Pre-fetched Robolectric Android 15 SDK
+        id: robolectric-cache
         uses: actions/cache@v4
         with:
           path: app/build/robolectric-deps
           key: robolectric-sdk-15-12650502-i7-${{ runner.os }}
 
-      - name: Pre-fetch & Verify Robolectric Android 15 SDK via Gradle
+      - name: Pre-fetch & Verify Robolectric Android 15 SDK
+        timeout-minutes: 8
+        shell: bash
         run: |
           set -euo pipefail
-          gradle :app:prepareRobolectricDependencies --no-daemon --stacktrace
-          test -s "app/build/robolectric-deps/android-all-instrumented-15-robolectric-12650502-i7.jar"
-          ls -lh app/build/robolectric-deps/
+          SDK_JAR="app/build/robolectric-deps/android-all-instrumented-15-robolectric-12650502-i7.jar"
+          if [ -s "$SDK_JAR" ] && unzip -tq "$SDK_JAR" >/dev/null 2>&1; then
+            echo "Robolectric Android 15 SDK restored from cache — skipping network download."
+            ls -lh "$SDK_JAR"
+            exit 0
+          fi
+
+          rm -f "$SDK_JAR" "${SDK_JAR}.tmp"
+          for attempt in 1 2; do
+            echo "Fetching Robolectric Android 15 SDK via Gradle (attempt $attempt/2)..."
+            if gradle :app:prepareRobolectricDependencies --no-daemon --stacktrace \
+              -Dorg.gradle.internal.http.connectionTimeout=30000 \
+              -Dorg.gradle.internal.http.socketTimeout=60000; then
+              if [ -s "$SDK_JAR" ] && unzip -tq "$SDK_JAR" >/dev/null 2>&1; then
+                ls -lh "$SDK_JAR"
+                exit 0
+              fi
+            fi
+            rm -f "$SDK_JAR" "${SDK_JAR}.tmp"
+            if [ "$attempt" -lt 2 ]; then
+              echo "::warning::Robolectric SDK fetch attempt $attempt failed; retrying in 5s..."
+              sleep 5
+            fi
+          done
+          echo "::error::Failed to prepare valid Robolectric Android 15 SDK jar within timeout."
+          exit 1
 
       - name: Run Unit & Robolectric Tests Strictly Offline
+        timeout-minutes: 12
         run: |
           gradle :app:testDebugUnitTest --no-daemon --stacktrace \
+            -Dorg.gradle.internal.http.connectionTimeout=30000 \
+            -Dorg.gradle.internal.http.socketTimeout=60000 \
             -Drobolectric.offline=true \
             -Drobolectric.dependency.dir="${{ github.workspace }}/app/build/robolectric-deps" \
             -Drobolectric.enabledSdks=35

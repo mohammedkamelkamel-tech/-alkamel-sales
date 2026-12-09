@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -139,16 +141,48 @@ val robolectricDeps by configurations.creating {
 }
 
 val robolectricDepsDirProvider = layout.buildDirectory.dir("robolectric-deps")
+val robolectricSdkJarName = "android-all-instrumented-15-robolectric-12650502-i7.jar"
 
-val prepareRobolectricDependencies = tasks.register<Copy>("prepareRobolectricDependencies") {
-    from(robolectricDeps)
-    into(robolectricDepsDirProvider)
+fun isValidJarFile(file: File): Boolean {
+    if (!file.isFile || file.length() < 1_000_000L) return false
+    return try {
+        ZipFile(file).use { it.size() > 0 }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+val prepareRobolectricDependencies = tasks.register("prepareRobolectricDependencies") {
+    outputs.upToDateWhen {
+        val dir = robolectricDepsDirProvider.get().asFile
+        isValidJarFile(File(dir, robolectricSdkJarName))
+    }
     doLast {
         val dir = robolectricDepsDirProvider.get().asFile
-        val expectedJar = File(dir, "android-all-instrumented-15-robolectric-12650502-i7.jar")
-        if (!expectedJar.isFile || expectedJar.length() == 0L) {
+        dir.mkdirs()
+        val expectedJar = File(dir, robolectricSdkJarName)
+        if (isValidJarFile(expectedJar)) {
+            logger.lifecycle("Robolectric SDK 35 already cached at ${expectedJar.absolutePath} — skipping download.")
+            return@doLast
+        }
+        if (expectedJar.exists()) {
+            expectedJar.delete()
+        }
+        val resolvedFiles = robolectricDeps.resolve()
+        resolvedFiles.forEach { src ->
+            val target = File(dir, src.name)
+            val tmp = File(dir, "${src.name}.tmp")
+            src.copyTo(tmp, overwrite = true)
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+        if (!isValidJarFile(expectedJar)) {
+            expectedJar.delete()
             throw GradleException(
-                "Missing pre-fetched Robolectric SDK jar at ${expectedJar.absolutePath}. " +
+                "Missing or corrupted pre-fetched Robolectric SDK jar at ${expectedJar.absolutePath}. " +
                     "Cannot run offline Robolectric tests."
             )
         }
