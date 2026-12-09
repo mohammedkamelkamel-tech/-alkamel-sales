@@ -1,3 +1,4 @@
+import java.time.Duration
 import java.util.zip.ZipFile
 
 plugins {
@@ -50,9 +51,9 @@ android {
         System.getenv(primary)?.trim('\r', '\n')?.takeIf { it.isNotBlank() }
             ?: System.getenv(legacy)?.trim('\r', '\n')?.takeIf { it.isNotBlank() }
 
-    val releaseKeystorePath = readSigningEnv("SIGNING_KEY_PATH", "ALKAMEL_SALES_KEYSTORE_PATH")
+    val releaseKeystorePath = readSigningEnv("SIGNING_KEY_PATH", "ALKAMEL_SALES_KEYSTORE_PATH")?.trim()
     val releaseStorePassword = readSigningEnv("KEY_STORE_PASSWORD", "ALKAMEL_SALES_STORE_PASSWORD")
-    val releaseKeyAlias = readSigningEnv("KEY_ALIAS", "ALKAMEL_SALES_KEY_ALIAS")
+    val releaseKeyAlias = readSigningEnv("KEY_ALIAS", "ALKAMEL_SALES_KEY_ALIAS")?.trim()
     val releaseKeyPassword = readSigningEnv("KEY_PASSWORD", "ALKAMEL_SALES_KEY_PASSWORD")
     val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }?.takeIf { it.isFile && it.length() > 0L }
     val hasReleaseSigningConfig = releaseKeystoreFile != null &&
@@ -191,6 +192,7 @@ val prepareRobolectricDependencies = tasks.register("prepareRobolectricDependenc
 
 tasks.withType<Test>().configureEach {
     dependsOn(prepareRobolectricDependencies)
+    timeout.set(Duration.ofMinutes(8))
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricDepsDirProvider.get().asFile.absolutePath)
     systemProperty("robolectric.enabledSdks", "35")

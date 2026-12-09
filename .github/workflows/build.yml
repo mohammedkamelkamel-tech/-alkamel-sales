@@ -45,13 +45,10 @@ jobs:
           EFF_ALIAS="${KEY_ALIAS:-$LEGACY_KEY_ALIAS}"
           EFF_KEY_PASS="${KEY_PASSWORD:-$LEGACY_KEY_PASSWORD}"
 
-          # Strip accidental trailing CR/LF from secret values
-          EFF_STORE_PASS="${EFF_STORE_PASS%$'\r'}"
-          EFF_STORE_PASS="${EFF_STORE_PASS%$'\n'}"
-          EFF_ALIAS="${EFF_ALIAS%$'\r'}"
-          EFF_ALIAS="${EFF_ALIAS%$'\n'}"
-          EFF_KEY_PASS="${EFF_KEY_PASS%$'\r'}"
-          EFF_KEY_PASS="${EFF_KEY_PASS%$'\n'}"
+          # Strip accidental CR/LF (and surrounding spaces on alias) from copied secret values
+          EFF_STORE_PASS="$(printf '%s' "$EFF_STORE_PASS" | tr -d '\r\n')"
+          EFF_ALIAS="$(printf '%s' "$EFF_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          EFF_KEY_PASS="$(printf '%s' "$EFF_KEY_PASS" | tr -d '\r\n')"
 
           MISSING=()
           [ -z "$B64_VALUE" ] && MISSING+=("SIGNING_KEY")
@@ -147,7 +144,7 @@ jobs:
   unit-tests:
     name: Automated QA Unit & Robolectric Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -171,7 +168,7 @@ jobs:
           key: robolectric-sdk-15-12650502-i7-${{ runner.os }}
 
       - name: Pre-fetch & Verify Robolectric Android 15 SDK
-        timeout-minutes: 8
+        timeout-minutes: 6
         shell: bash
         run: |
           set -euo pipefail
@@ -203,7 +200,7 @@ jobs:
           exit 1
 
       - name: Run Unit & Robolectric Tests
-        timeout-minutes: 15
+        timeout-minutes: 10
         run: |
           gradle :app:testDebugUnitTest --no-daemon --stacktrace \
             -Dorg.gradle.internal.http.connectionTimeout=30000 \
