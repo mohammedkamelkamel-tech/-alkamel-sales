@@ -24,32 +24,70 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Decode Release Keystore from Secrets (when configured)
+      - name: Decode Release Keystore from Secrets
         id: keystore
         shell: bash
         env:
-          KEYSTORE_B64: ${{ secrets.ALKAMEL_SALES_KEYSTORE_BASE64 }}
+          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY }}
+          LEGACY_KEYSTORE_B64: ${{ secrets.ALKAMEL_SALES_KEYSTORE_BASE64 }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          LEGACY_STORE_PASSWORD: ${{ secrets.ALKAMEL_SALES_STORE_PASSWORD }}
+          LEGACY_KEY_ALIAS: ${{ secrets.ALKAMEL_SALES_KEY_ALIAS }}
+          LEGACY_KEY_PASSWORD: ${{ secrets.ALKAMEL_SALES_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/alkamel-sales-release.jks"
-            echo "path=$RUNNER_TEMP/alkamel-sales-release.jks" >> "$GITHUB_OUTPUT"
-            echo "Release keystore configured securely."
+          KEYSTORE_FILE="$RUNNER_TEMP/keystore.jks"
+          B64_VALUE="${SIGNING_KEY_B64:-$LEGACY_KEYSTORE_B64}"
+          EFF_STORE_PASS="${KEY_STORE_PASSWORD:-$LEGACY_STORE_PASSWORD}"
+          EFF_ALIAS="${KEY_ALIAS:-$LEGACY_KEY_ALIAS}"
+          EFF_KEY_PASS="${KEY_PASSWORD:-$LEGACY_KEY_PASSWORD}"
+
+          if [ -n "$B64_VALUE" ]; then
+            if [ -z "$EFF_STORE_PASS" ] || [ -z "$EFF_ALIAS" ] || [ -z "$EFF_KEY_PASS" ]; then
+              echo "::error::SIGNING_KEY is set, but one or more of KEY_STORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD is missing."
+              exit 1
+            fi
+            printf '%s' "$B64_VALUE" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+            if [ ! -s "$KEYSTORE_FILE" ]; then
+              echo "::error::Decoded keystore.jks is empty. Verify SIGNING_KEY Base64 secret."
+              exit 1
+            fi
+            chmod 600 "$KEYSTORE_FILE"
+            echo "path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "Release keystore decoded to temporary keystore.jks successfully."
           else
             echo "path=" >> "$GITHUB_OUTPUT"
-            echo "No release keystore secret set; release build will fall back to debug signing."
+            echo "::warning::SIGNING_KEY secret is not configured; release build will fall back to debug signing."
           fi
 
       - name: Build Debug & Release APKs
         env:
+          SIGNING_KEY_PATH: ${{ steps.keystore.outputs.path }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ALKAMEL_SALES_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ALKAMEL_SALES_STORE_PASSWORD: ${{ secrets.ALKAMEL_SALES_STORE_PASSWORD }}
           ALKAMEL_SALES_KEY_ALIAS: ${{ secrets.ALKAMEL_SALES_KEY_ALIAS }}
           ALKAMEL_SALES_KEY_PASSWORD: ${{ secrets.ALKAMEL_SALES_KEY_PASSWORD }}
         run: gradle :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
 
+      - name: Verify Release APK Signing Certificate
+        if: steps.keystore.outputs.path != ''
+        shell: bash
+        run: |
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$RELEASE_APK" ]; then
+            echo "::error::Release APK not found."
+            exit 1
+          fi
+          keytool -printcert -jarfile "$RELEASE_APK" | grep -E "Owner:|SHA256:" || true
+
       - name: Clean up temporary keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/alkamel-sales-release.jks"
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/keystore.jks" "$RUNNER_TEMP/alkamel-sales-release.jks"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

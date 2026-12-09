@@ -32,30 +32,37 @@ android {
         jvmTarget = "17"
     }
 
-    val releaseKeystorePath = System.getenv("ALKAMEL_SALES_KEYSTORE_PATH")
-    val releaseStorePassword = System.getenv("ALKAMEL_SALES_STORE_PASSWORD")
-    val releaseKeyAlias = System.getenv("ALKAMEL_SALES_KEY_ALIAS")
-    val releaseKeyPassword = System.getenv("ALKAMEL_SALES_KEY_PASSWORD")
-    val hasExternalReleaseKeystore = !releaseKeystorePath.isNullOrBlank() &&
+    val releaseKeystorePath = System.getenv("SIGNING_KEY_PATH")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ALKAMEL_SALES_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val releaseStorePassword = System.getenv("KEY_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ALKAMEL_SALES_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ALKAMEL_SALES_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ALKAMEL_SALES_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val hasReleaseSigningConfig = !releaseKeystorePath.isNullOrBlank() &&
         !releaseStorePassword.isNullOrBlank() &&
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPassword.isNullOrBlank() &&
         file(releaseKeystorePath).exists()
 
     signingConfigs {
-        if (hasExternalReleaseKeystore) {
-            create("release") {
+        create("release") {
+            if (hasReleaseSigningConfig) {
                 storeFile = file(releaseKeystorePath!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
             }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
         getByName("release") {
-            signingConfig = if (hasExternalReleaseKeystore) {
+            signingConfig = if (hasReleaseSigningConfig) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
