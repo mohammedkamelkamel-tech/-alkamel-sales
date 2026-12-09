@@ -95,7 +95,9 @@ class AlKamelBackgroundService : Service() {
         }
 
         private val contestWakeLock = Any()
-        private val contestScheduler = Executors.newSingleThreadScheduledExecutor()
+        private val contestScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "alkamel-contest-scheduler").apply { isDaemon = true }
+        }
         private var pendingContestWake: ScheduledFuture<*>? = null
 
         fun scheduleContestExpiryWake(context: Context, delayMs: Long) {

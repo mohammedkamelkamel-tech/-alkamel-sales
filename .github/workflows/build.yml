@@ -202,8 +202,8 @@ jobs:
           echo "::error::Failed to prepare valid Robolectric Android 15 SDK jar within timeout."
           exit 1
 
-      - name: Run Unit & Robolectric Tests Strictly Offline
-        timeout-minutes: 12
+      - name: Run Unit & Robolectric Tests
+        timeout-minutes: 15
         run: |
           gradle :app:testDebugUnitTest --no-daemon --stacktrace \
             -Dorg.gradle.internal.http.connectionTimeout=30000 \

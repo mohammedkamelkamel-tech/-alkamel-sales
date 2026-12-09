@@ -7,7 +7,9 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 object CardQueueProcessor {
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "alkamel-card-queue").apply { isDaemon = true }
+    }
 
     fun process(context: Context) {
         val appContext = context.applicationContext
