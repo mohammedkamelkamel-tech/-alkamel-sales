@@ -39,8 +39,8 @@ class Phase9QaDataMigrationIndependenceTest {
         // Application ID must NOT collide with legacy ye.alkamel.cardsender
         assertEquals("ye.alkamel.sales", BuildConfig.APPLICATION_ID)
         assertNotEquals("ye.alkamel.cardsender", BuildConfig.APPLICATION_ID)
-        assertEquals(1, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.0", BuildConfig.VERSION_NAME)
+        assertTrue("versionCode must be >= 100 for monotonic upgrades: ${BuildConfig.VERSION_CODE}", BuildConfig.VERSION_CODE >= 100)
+        assertTrue("versionName must follow X.Y.Z format: ${BuildConfig.VERSION_NAME}", BuildConfig.VERSION_NAME.matches(Regex("^\\d+\\.\\d+\\.\\d+$")))
         assertEquals("الكامل اونلاين برو", context.getString(R.string.app_name))
         assertEquals("الكامل اونلاين برو", StorageConstants.APP_DISPLAY_NAME)
 

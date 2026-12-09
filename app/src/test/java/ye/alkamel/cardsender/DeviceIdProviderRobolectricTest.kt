@@ -132,4 +132,24 @@ class DeviceIdProviderRobolectricTest {
         assertEquals(id1.replace("-", ""), DeviceIdProvider.normalizeCompact("  ${id1.lowercase()}  "))
         assertEquals(id1, DeviceIdProvider.formatDeviceId(id1.replace("-", "")))
     }
+
+    @Test
+    fun `legacy random fallback seed is purged and replaced by stable ANDROID_ID derivation`() {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "1122334455667788")
+        val prefs = context.getSharedPreferences(StorageConstants.PREF_LICENSE, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("v2_fallback_device_seed", "LEGACY-RANDOM-UUID-1234")
+            .putString(DeviceIdProvider.KEY_PERSISTED_DEVICE_ID, "AAAA-BBBB-CCCC-DDDD")
+            .commit()
+
+        val migratedId = DeviceIdProvider.getDeviceId(context)
+        assertNotEquals("AAAA-BBBB-CCCC-DDDD", migratedId)
+        assertFalse("Legacy random seed must be removed", prefs.contains("v2_fallback_device_seed"))
+
+        // Full wipe (uninstall + reinstall) must yield exact same migratedId regardless of BuildConfig.VERSION_CODE
+        assertTrue(BuildConfig.VERSION_CODE >= 100)
+        prefs.edit().clear().commit()
+        val afterReinstallId = DeviceIdProvider.getDeviceId(context)
+        assertEquals(migratedId, afterReinstallId)
+    }
 }

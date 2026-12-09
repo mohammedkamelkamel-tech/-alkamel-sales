@@ -24,7 +24,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Decode Release Keystore from Secrets
+      - name: Decode & Validate Release Keystore from Secrets
         id: keystore
         shell: bash
         env:
@@ -37,32 +37,51 @@ jobs:
           LEGACY_KEY_ALIAS: ${{ secrets.ALKAMEL_SALES_KEY_ALIAS }}
           LEGACY_KEY_PASSWORD: ${{ secrets.ALKAMEL_SALES_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           KEYSTORE_FILE="$RUNNER_TEMP/keystore.jks"
           B64_VALUE="${SIGNING_KEY_B64:-$LEGACY_KEYSTORE_B64}"
           EFF_STORE_PASS="${KEY_STORE_PASSWORD:-$LEGACY_STORE_PASSWORD}"
           EFF_ALIAS="${KEY_ALIAS:-$LEGACY_KEY_ALIAS}"
           EFF_KEY_PASS="${KEY_PASSWORD:-$LEGACY_KEY_PASSWORD}"
 
-          if [ -n "$B64_VALUE" ]; then
-            if [ -z "$EFF_STORE_PASS" ] || [ -z "$EFF_ALIAS" ] || [ -z "$EFF_KEY_PASS" ]; then
-              echo "::error::SIGNING_KEY is set, but one or more of KEY_STORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD is missing."
-              exit 1
-            fi
-            printf '%s' "$B64_VALUE" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
-            if [ ! -s "$KEYSTORE_FILE" ]; then
-              echo "::error::Decoded keystore.jks is empty. Verify SIGNING_KEY Base64 secret."
-              exit 1
-            fi
-            chmod 600 "$KEYSTORE_FILE"
-            echo "path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
-            echo "Release keystore decoded to temporary keystore.jks successfully."
-          else
-            echo "path=" >> "$GITHUB_OUTPUT"
-            echo "::warning::SIGNING_KEY secret is not configured; release build will fall back to debug signing."
+          # Strip accidental trailing CR/LF from secret values
+          EFF_STORE_PASS="${EFF_STORE_PASS%$'\r'}"
+          EFF_STORE_PASS="${EFF_STORE_PASS%$'\n'}"
+          EFF_ALIAS="${EFF_ALIAS%$'\r'}"
+          EFF_ALIAS="${EFF_ALIAS%$'\n'}"
+          EFF_KEY_PASS="${EFF_KEY_PASS%$'\r'}"
+          EFF_KEY_PASS="${EFF_KEY_PASS%$'\n'}"
+
+          MISSING=()
+          [ -z "$B64_VALUE" ] && MISSING+=("SIGNING_KEY")
+          [ -z "$EFF_ALIAS" ] && MISSING+=("KEY_ALIAS")
+          [ -z "$EFF_STORE_PASS" ] && MISSING+=("KEY_STORE_PASSWORD")
+          [ -z "$EFF_KEY_PASS" ] && MISSING+=("KEY_PASSWORD")
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required Release signing GitHub Secrets: ${MISSING[*]}. Release builds must never fall back to a temporary debug keystore."
+            exit 1
           fi
+
+          printf '%s' "$B64_VALUE" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Decoded keystore.jks is empty. Verify SIGNING_KEY Base64 secret."
+            exit 1
+          fi
+          chmod 600 "$KEYSTORE_FILE"
+
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$EFF_STORE_PASS" -alias "$EFF_ALIAS" >/dev/null; then
+            echo "::error::Failed to verify decoded keystore.jks with KEY_ALIAS and KEY_STORE_PASSWORD."
+            exit 1
+          fi
+
+          echo "path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+          echo "Release keystore decoded and validated successfully."
 
       - name: Build Debug & Release APKs
         env:
+          REQUIRE_RELEASE_SIGNING: "true"
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
           SIGNING_KEY_PATH: ${{ steps.keystore.outputs.path }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -73,16 +92,33 @@ jobs:
           ALKAMEL_SALES_KEY_PASSWORD: ${{ secrets.ALKAMEL_SALES_KEY_PASSWORD }}
         run: gradle :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify Release APK Signing Certificate
-        if: steps.keystore.outputs.path != ''
+      - name: Verify Release APK Signing Certificate & Version
         shell: bash
         run: |
-          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          set -euo pipefail
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
           if [ -z "$RELEASE_APK" ]; then
             echo "::error::Release APK not found."
             exit 1
           fi
-          keytool -printcert -jarfile "$RELEASE_APK" | grep -E "Owner:|SHA256:" || true
+          if [[ "$RELEASE_APK" == *"-unsigned.apk" ]]; then
+            echo "::error::Release APK is unsigned ($RELEASE_APK). Check signing secrets."
+            exit 1
+          fi
+          CERT_INFO=$(keytool -printcert -jarfile "$RELEASE_APK")
+          echo "$CERT_INFO" | grep -E "Owner:|SHA256:"
+          if echo "$CERT_INFO" | grep -qi "CN=Android Debug"; then
+            echo "::error::Release APK was signed with a temporary Android Debug certificate instead of the permanent Release keystore!"
+            exit 1
+          fi
+          if ! echo "$CERT_INFO" | grep -q "SHA256:"; then
+            echo "::error::Unable to verify Release APK signing certificate SHA256."
+            exit 1
+          fi
+          if [ -f "app/build/outputs/apk/release/output-metadata.json" ]; then
+            echo "Release output-metadata:"
+            grep -E '"applicationId"|"versionCode"|"versionName"' app/build/outputs/apk/release/output-metadata.json || true
+          fi
 
       - name: Clean up temporary keystore
         if: always()

@@ -49,7 +49,11 @@ object DeviceIdProvider {
     /**
      * Returns the stable formatted Device ID (`XXXX-XXXX-XXXX-XXXX`) for this device
      * and persists it locally in [StorageConstants.PREF_LICENSE].
+     *
+     * Thread-safe and Direct-Boot-safe: even if SharedPreferences is temporarily
+     * unavailable before device unlock, returns the exact same deterministic hardware-derived ID.
      */
+    @Synchronized
     fun getDeviceId(context: Context): String {
         val app = context.applicationContext
         val rawAndroidId = runCatching {
@@ -78,7 +82,10 @@ object DeviceIdProvider {
         )
         val sourceHash = sha256Hex("$DOMAIN_PREFIX|$hardwareSeed|$manufacturer|$brand|$model")
 
-        val prefs = app.getSharedPreferences(StorageConstants.PREF_LICENSE, Context.MODE_PRIVATE)
+        val prefs = runCatching {
+            app.getSharedPreferences(StorageConstants.PREF_LICENSE, Context.MODE_PRIVATE)
+        }.getOrNull() ?: return computedDeviceId
+
         val persistedId = prefs.getString(KEY_PERSISTED_DEVICE_ID, null)
         val persistedHash = prefs.getString(KEY_PERSISTED_SOURCE_HASH, null)
         val hasLegacyRandomSeed = prefs.contains(KEY_LEGACY_RANDOM_FALLBACK_SEED)
@@ -91,11 +98,13 @@ object DeviceIdProvider {
             return formatDeviceId(persistedId)
         }
 
-        prefs.edit()
-            .remove(KEY_LEGACY_RANDOM_FALLBACK_SEED)
-            .putString(KEY_PERSISTED_DEVICE_ID, computedDeviceId)
-            .putString(KEY_PERSISTED_SOURCE_HASH, sourceHash)
-            .commit()
+        runCatching {
+            prefs.edit()
+                .remove(KEY_LEGACY_RANDOM_FALLBACK_SEED)
+                .putString(KEY_PERSISTED_DEVICE_ID, computedDeviceId)
+                .putString(KEY_PERSISTED_SOURCE_HASH, sourceHash)
+                .commit()
+        }
 
         return computedDeviceId
     }

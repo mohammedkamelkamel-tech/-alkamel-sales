@@ -13,12 +13,20 @@ android {
     namespace = "ye.alkamel.cardsender"
     compileSdk = 35
 
+    val baseVersionCode = 100
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+    val resolvedVersionCode = System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+        ?: ciRunNumber?.let { baseVersionCode + it }
+        ?: baseVersionCode
+    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotBlank() }
+        ?: if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0.0"
+
     defaultConfig {
         applicationId = "ye.alkamel.sales"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
         resourceConfigurations += listOf("ar")
     }
 
@@ -36,24 +44,26 @@ android {
         jvmTarget = "17"
     }
 
-    val releaseKeystorePath = System.getenv("SIGNING_KEY_PATH")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("ALKAMEL_SALES_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-    val releaseStorePassword = System.getenv("KEY_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("ALKAMEL_SALES_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
-    val releaseKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("ALKAMEL_SALES_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-    val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("ALKAMEL_SALES_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-    val hasReleaseSigningConfig = !releaseKeystorePath.isNullOrBlank() &&
+    fun readSigningEnv(primary: String, legacy: String): String? =
+        System.getenv(primary)?.trim('\r', '\n')?.takeIf { it.isNotBlank() }
+            ?: System.getenv(legacy)?.trim('\r', '\n')?.takeIf { it.isNotBlank() }
+
+    val releaseKeystorePath = readSigningEnv("SIGNING_KEY_PATH", "ALKAMEL_SALES_KEYSTORE_PATH")
+    val releaseStorePassword = readSigningEnv("KEY_STORE_PASSWORD", "ALKAMEL_SALES_STORE_PASSWORD")
+    val releaseKeyAlias = readSigningEnv("KEY_ALIAS", "ALKAMEL_SALES_KEY_ALIAS")
+    val releaseKeyPassword = readSigningEnv("KEY_PASSWORD", "ALKAMEL_SALES_KEY_PASSWORD")
+    val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }?.takeIf { it.isFile && it.length() > 0L }
+    val hasReleaseSigningConfig = releaseKeystoreFile != null &&
         !releaseStorePassword.isNullOrBlank() &&
         !releaseKeyAlias.isNullOrBlank() &&
-        !releaseKeyPassword.isNullOrBlank() &&
-        file(releaseKeystorePath).exists()
+        !releaseKeyPassword.isNullOrBlank()
+    val requireReleaseSigning = System.getenv("REQUIRE_RELEASE_SIGNING").equals("true", ignoreCase = true) ||
+        System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
 
     signingConfigs {
         create("release") {
             if (hasReleaseSigningConfig) {
-                storeFile = file(releaseKeystorePath!!)
+                storeFile = releaseKeystoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -66,16 +76,39 @@ android {
 
     buildTypes {
         getByName("release") {
+            // NEVER fall back to debug signing for release builds; release APKs must use the permanent release keystore.
             signingConfig = if (hasReleaseSigningConfig) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
+            )
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        val runningReleasePackage = allTasks.any { task ->
+            task.path.startsWith(":app:") &&
+                task.name.contains("Release", ignoreCase = true) &&
+                (task.name.startsWith("assemble") || task.name.startsWith("package") || task.name.startsWith("bundle"))
+        }
+        if (runningReleasePackage && requireReleaseSigning && !hasReleaseSigningConfig) {
+            val missing = buildList {
+                if (releaseKeystorePath.isNullOrBlank()) add("SIGNING_KEY_PATH")
+                else if (releaseKeystoreFile == null) add("SIGNING_KEY_PATH (file not found or empty: $releaseKeystorePath)")
+                if (releaseStorePassword.isNullOrBlank()) add("KEY_STORE_PASSWORD")
+                if (releaseKeyAlias.isNullOrBlank()) add("KEY_ALIAS")
+                if (releaseKeyPassword.isNullOrBlank()) add("KEY_PASSWORD")
+            }
+            throw GradleException(
+                "Permanent release signing configuration is required and must never fall back to debug signing. " +
+                    "Missing or invalid: ${missing.joinToString(", ")}. " +
+                    "Configure GitHub Secrets: SIGNING_KEY (Base64), KEY_ALIAS, KEY_STORE_PASSWORD, and KEY_PASSWORD."
             )
         }
     }
