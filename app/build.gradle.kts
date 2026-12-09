@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+base {
+    archivesName.set("Alkamel-Online-Pro")
+}
+
 android {
     namespace = "ye.alkamel.cardsender"
     compileSdk = 35

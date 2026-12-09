@@ -274,7 +274,7 @@ fun SalesReportScreen(onBack: () -> Unit) {
     fun buildSummaryText(): String {
         val periodText = if (preset == "ALL") "كل الفترات" else "$fromDate إلى $toDate"
         return buildString {
-            appendLine("تقرير مبيعات الكامل-مبيعات")
+            appendLine("تقرير مبيعات الكامل اونلاين برو")
             appendLine("الشريحة: $simDisplayLabel")
             appendLine("الفترة: $periodText")
             appendLine("عدد الكروت: ${filteredSales.size}")
@@ -297,7 +297,7 @@ fun SalesReportScreen(onBack: () -> Unit) {
     fun shareSummary() {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "تقرير مبيعات الكامل-مبيعات")
+            putExtra(Intent.EXTRA_SUBJECT, "تقرير مبيعات الكامل اونلاين برو")
             putExtra(Intent.EXTRA_TEXT, buildSummaryText())
         }
         runCatching {

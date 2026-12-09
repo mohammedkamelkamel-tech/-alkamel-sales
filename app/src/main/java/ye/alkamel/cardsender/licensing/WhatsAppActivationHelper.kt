@@ -28,7 +28,7 @@ sealed class WhatsAppLaunchResult {
  */
 object WhatsAppActivationHelper {
 
-    const val APP_NAME_AR = "الكامل-مبيعات"
+    const val APP_NAME_AR = "الكامل اونلاين برو"
     const val PKG_WHATSAPP = "com.whatsapp"
     const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
 

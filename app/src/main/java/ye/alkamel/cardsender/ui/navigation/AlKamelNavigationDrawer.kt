@@ -124,7 +124,7 @@ fun AlKamelNavigationDrawerContent(
                                 color = Color.White
                             )
                             Text(
-                                text = "AlKamel Sales • 3D Pro",
+                                text = "Alkamel Online Pro",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.88f)
                             )

@@ -106,9 +106,9 @@ object BackupManager {
             val name = StorageConstants.FULL_BACKUP_PREFIX +
                 SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + ".zip"
             val selectedTree = prefs.getString("backup_tree_uri", null)
-                ?: throw IllegalStateException("حدد مجلد النسخ الاحتياطية أولًا: الكامل-مبيعات/نسخ-احتياطية")
+                ?: throw IllegalStateException("حدد مجلد النسخ الاحتياطية أولًا: الكامل اونلاين برو/نسخ-احتياطية")
             if (selectedTree.isBlank()) {
-                throw IllegalStateException("حدد مجلد النسخ الاحتياطية أولًا: الكامل-مبيعات/نسخ-احتياطية")
+                throw IllegalStateException("حدد مجلد النسخ الاحتياطية أولًا: الكامل اونلاين برو/نسخ-احتياطية")
             }
             val treeUri = Uri.parse(selectedTree)
             val tree = DocumentFile.fromTreeUri(context, treeUri)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">الكامل-مبيعات</string>
+    <string name="app_name">الكامل اونلاين برو</string>
     <string name="app_subtitle">إدارة الكروت والمبيعات والإرسال التلقائي</string>
 
     <!-- Navigation Tabs -->
@@ -11,7 +11,7 @@
     <string name="nav_services">الخدمات</string>
 
     <!-- Offline Device-Bound Licensing (Ed25519) -->
-    <string name="license_screen_title">تفعيل الكامل-مبيعات</string>
+    <string name="license_screen_title">تفعيل الكامل اونلاين برو</string>
     <string name="license_screen_subtitle">نظام ترخيص محلي أوفلاين بتوقيع Ed25519 مرتبط بمعرّف جهازك (بدون إنترنت)</string>
     <string name="license_status_label">حالة الترخيص</string>
     <string name="license_status_unlicensed">غير مفعّل</string>

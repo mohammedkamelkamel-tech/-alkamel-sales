@@ -153,7 +153,7 @@ class SalesReportPdfAndTabsRobolectricTest {
         val record = exportResult.record
         assertNotNull(record)
         record!!
-        assertTrue(record.fileName.startsWith("AlKamel_Sales_Report_"))
+        assertTrue(record.fileName.startsWith("Alkamel_Online_Pro_Report_"))
         assertTrue(record.fileName.endsWith(".pdf"))
         assertTrue(record.sizeBytes > 0L)
         assertTrue(record.fileExists())

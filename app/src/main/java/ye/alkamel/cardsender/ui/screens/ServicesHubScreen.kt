@@ -173,7 +173,7 @@ fun ServicesHubScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "الكامل مبيعات",
+                                text = "الكامل اونلاين برو",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface,

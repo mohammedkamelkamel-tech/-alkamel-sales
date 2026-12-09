@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>أداة البائع — توليد أكواد تفعيل الكامل-مبيعات (Ed25519 أوفلاين)</title>
+<title>أداة البائع — توليد أكواد تفعيل الكامل اونلاين برو (Ed25519 أوفلاين)</title>
 <style>
   :root {
     --bg: #090d16;
@@ -485,7 +485,7 @@
   <!-- Header -->
   <header class="hero">
     <div>
-      <h1>أداة البائع — الكامل-مبيعات (Ed25519 أوفلاين)</h1>
+      <h1>أداة البائع — الكامل اونلاين برو (Ed25519 أوفلاين)</h1>
       <p>توليد وتوقيع أكواد التفعيل المرتبطة بمعرّف الجهاز محلياً بالكامل بدون خادم أو إنترنت + سجل زبائن محفوظ</p>
     </div>
     <div class="hero-actions">
@@ -500,7 +500,7 @@
       <div>
         <h2 class="card-title">1) خزنة المفتاح الخاص (Ed25519 Private Key)</h2>
         <div class="hint">
-          المفتاح العام المضمّن في تطبيق «الكامل-مبيعات»:
+          المفتاح العام المضمّن في تطبيق «الكامل اونلاين برو»:
           <span class="ltr" id="appPubKeyDisplay">0FB70CDB9A88B8BB57761ACD1DE5168A04F2BF1CAA7F3DB261123B8D520F9DAB</span>
         </div>
       </div>
@@ -929,7 +929,7 @@
   // =========================================================================
   // 2. ALKAMEL-SALES LICENSE PROTOCOL CONSTANTS & CODECS
   // =========================================================================
-  const APP_NAME_AR = "الكامل-مبيعات";
+  const APP_NAME_AR = "الكامل اونلاين برو";
   const CODE_PREFIX = "AKM3";
   const PAYLOAD_HEADER = "ALKAMEL-SALES|ED25519|V3";
   const EXPECTED_APP_PUBLIC_KEY_HEX =
@@ -1261,7 +1261,7 @@
     if (derivedPubHex !== EXPECTED_APP_PUBLIC_KEY_HEX) {
       activeSeed32 = null;
       if (!silentIfIncomplete) {
-        updateVaultUI(false, "هذا المفتاح الخاص لا يطابق المفتاح العام المضمّن داخل تطبيق «الكامل-مبيعات».");
+        updateVaultUI(false, "هذا المفتاح الخاص لا يطابق المفتاح العام المضمّن داخل تطبيق «الكامل اونلاين برو».");
       }
       return false;
     }

@@ -41,7 +41,8 @@ class Phase9QaDataMigrationIndependenceTest {
         assertNotEquals("ye.alkamel.cardsender", BuildConfig.APPLICATION_ID)
         assertEquals(1, BuildConfig.VERSION_CODE)
         assertEquals("1.0.0", BuildConfig.VERSION_NAME)
-        assertEquals("الكامل-مبيعات", context.getString(R.string.app_name))
+        assertEquals("الكامل اونلاين برو", context.getString(R.string.app_name))
+        assertEquals("الكامل اونلاين برو", StorageConstants.APP_DISPLAY_NAME)
 
         // Every single storage/DB/pref/work/channel constant must be strictly isolated
         val allIsolatedIdentifiers = listOf(

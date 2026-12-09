@@ -239,7 +239,7 @@ class AlKamelBackgroundService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_alkamel_service)
-            .setContentTitle("الكامل مبيعات نشط في الخلفية")
+            .setContentTitle("الكامل اونلاين برو نشط في الخلفية")
             .setContentText("استقبال التحويلات، سداد السلف، الأرصدة الدائنة وصرف الكروت تلقائياً")
             .setOngoing(true)
             .setSilent(true)

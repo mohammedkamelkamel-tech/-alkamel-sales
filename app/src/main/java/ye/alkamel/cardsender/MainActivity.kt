@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
                     if (showBatteryDialog) {
                         SafetyConfirmDialog(
                             title = "تنبيه مهم",
-                            message = "يجب تفعيل العمل في الخلفية لضمان عمل «الكامل-مبيعات» واستقبال الرسائل عند إغلاق الشاشة.",
+                            message = "يجب تفعيل العمل في الخلفية لضمان عمل «الكامل اونلاين برو» واستقبال الرسائل عند إغلاق الشاشة.",
                             confirmLabel = "فتح إعدادات الخلفية",
                             dismissLabel = "لاحقًا",
                             onConfirm = {

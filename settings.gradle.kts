@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AlKamelSales"
+rootProject.name = "AlkamelOnlinePro"
 include(":app")

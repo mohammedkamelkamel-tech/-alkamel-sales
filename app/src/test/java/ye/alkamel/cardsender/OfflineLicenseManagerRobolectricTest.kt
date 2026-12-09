@@ -192,7 +192,8 @@ class OfflineLicenseManagerRobolectricTest {
         )
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val copiedMsg = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        assertTrue(copiedMsg.contains("الكامل-مبيعات"))
+        assertTrue(copiedMsg.contains("الكامل اونلاين برو"))
+        assertFalse(copiedMsg.contains("الكامل-مبيعات"))
         assertTrue(copiedMsg.contains(deviceId))
         assertTrue(copiedMsg.contains("EXPIRING"))
 
@@ -210,7 +211,8 @@ class OfflineLicenseManagerRobolectricTest {
         assertEquals(Intent.ACTION_SEND, startedDirect.action)
         assertEquals(WhatsAppActivationHelper.PKG_WHATSAPP, startedDirect.`package`)
         val sentText = startedDirect.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        assertTrue(sentText.contains("الكامل-مبيعات"))
+        assertTrue(sentText.contains("الكامل اونلاين برو"))
+        assertFalse(sentText.contains("الكامل-مبيعات"))
         assertTrue(sentText.contains(deviceId))
         assertTrue(sentText.contains("LIFETIME"))
 
@@ -268,7 +270,8 @@ class OfflineLicenseManagerRobolectricTest {
         composeRule.onNodeWithTag("license_whatsapp_request_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val waCopied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        assertTrue(waCopied.contains("الكامل-مبيعات"))
+        assertTrue(waCopied.contains("الكامل اونلاين برو"))
+        assertFalse(waCopied.contains("الكامل-مبيعات"))
         assertTrue(waCopied.contains(deviceId))
         assertTrue(waCopied.contains("EXPIRING"))
 

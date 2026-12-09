@@ -97,7 +97,7 @@ fun DashboardScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // Branded 3D Header matching HTML preview (Tri-Color Cart + Title + Quick Send + Dark/Light + Notifications)
         AlKamelBrandedHeader(
-            title = "الكامل مبيعات",
+            title = "الكامل اونلاين برو",
             subtitle = state.todayDateArabic.ifBlank { "نظام إدارة الكروت والمحافظ" },
             badgeCount = state.totalAlertBadgeCount,
             drawerTag = "dashboard_drawer_button",

@@ -142,7 +142,7 @@ object SalesReportPdfManager {
 
             val stampForFile = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMillis))
             val stampForDisplay = SimpleDateFormat("yyyy-MM-dd • HH:mm", Locale.US).format(Date(nowMillis))
-            val fileName = "AlKamel_Sales_Report_$stampForFile.pdf"
+            val fileName = "Alkamel_Online_Pro_Report_$stampForFile.pdf"
 
             renderDocumentPages(
                 document = document,
@@ -470,7 +470,7 @@ object SalesReportPdfManager {
             val footerPaint = makeTextPaint(8.5f, mutedText, bold = false)
             drawRtlText(
                 c,
-                "الكامل مبيعات • تم التصدير في $exportedAtDisplay • صفحة $pageNo",
+                "الكامل اونلاين برو • تم التصدير في $exportedAtDisplay • صفحة $pageNo",
                 footerPaint,
                 MARGIN_X,
                 footerY,

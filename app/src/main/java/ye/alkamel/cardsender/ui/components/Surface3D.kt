@@ -521,7 +521,7 @@ fun GradientButton3D(
  */
 @Composable
 fun AlKamelBrandedHeader(
-    title: String = "الكامل مبيعات",
+    title: String = "الكامل اونلاين برو",
     subtitle: String,
     badgeCount: Int = 0,
     drawerTag: String = "dashboard_drawer_button",

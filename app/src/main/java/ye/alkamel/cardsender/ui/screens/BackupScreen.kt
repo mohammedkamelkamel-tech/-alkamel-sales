@@ -224,7 +224,7 @@ fun BackupScreen(
                             Text("مسار مجلد النسخ المستقل", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 text = if (folderName != null) "المجلد المحدد: $folderName"
-                                else "لم يتم تحديد مجلد بعد — اختر مجلداً مستقلاً خاصاً بتطبيق الكامل-مبيعات.",
+                                else "لم يتم تحديد مجلد بعد — اختر مجلداً مستقلاً خاصاً بتطبيق الكامل اونلاين برو.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

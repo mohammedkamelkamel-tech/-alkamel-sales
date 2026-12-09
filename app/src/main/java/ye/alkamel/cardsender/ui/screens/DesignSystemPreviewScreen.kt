@@ -105,7 +105,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
             Column(modifier = Modifier.fillMaxSize()) {
                 AlKamelTopBar(
                     title = "نظام التصميم والهوية",
-                    subtitle = "معاينة حية • الكامل-مبيعات",
+                    subtitle = "معاينة حية • الكامل اونلاين برو",
                     onBack = onBack,
                     actions = {
                         Row(
@@ -145,7 +145,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                             ) {
                                 Column {
                                     Text(
-                                        text = "الكامل مبيعات",
+                                        text = "الكامل اونلاين برو",
                                         style = MaterialTheme.typography.headlineMedium,
                                         color = Color.White
                                     )
@@ -601,7 +601,7 @@ fun DesignSystemPreviewScreen(onBack: () -> Unit) {
                     )
                     AlKamelListItem(
                         title = "نسخ احتياطي فوري",
-                        subtitle = "حفظ نسخة مستقلة في مجلد الكامل-مبيعات",
+                        subtitle = "حفظ نسخة مستقلة في مجلد الكامل اونلاين برو",
                         leadingIcon = AlKamelIcons.Backup,
                         accentColor = ext.success,
                         onClick = { showBottomSheet = false }

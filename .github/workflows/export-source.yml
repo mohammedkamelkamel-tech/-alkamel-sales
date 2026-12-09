@@ -1,4 +1,4 @@
-name: Export AlKamel-Sales Source Archive
+name: Export Alkamel-Online-Pro Source Archive
 
 on:
   push:
@@ -10,9 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Export clean AlKamel-Sales source ZIP
+      - name: Export clean Alkamel-Online-Pro source ZIP
         run: |
-          zip -qr AlKamel-Sales-source.zip . \
+          zip -qr Alkamel-Online-Pro-source.zip . \
             -x ".git/*" \
             -x "app/build/*" \
             -x ".gradle/*" \
@@ -25,6 +25,6 @@ jobs:
       - name: Upload clean source archive
         uses: actions/upload-artifact@v4
         with:
-          name: AlKamel-Sales-source
-          path: AlKamel-Sales-source.zip
+          name: Alkamel-Online-Pro-source
+          path: Alkamel-Online-Pro-source.zip
           if-no-files-found: error
