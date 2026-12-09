@@ -276,6 +276,32 @@ object CardQueueProcessor {
             val effectiveSim = simRoute.sim
             val effectiveSubId = simRoute.subscriptionId
 
+            if (deliveryAmount == 0 && repaymentApplied &&
+                !SalafniMessageTemplates.isLoanDeductionNoticeEnabled(context, remainingLoanAfter)
+            ) {
+                val quietNote = if (remainingLoanAfter > 0) {
+                    "تم خصم $deductedLoanAmount ريال من السلفة (المتبقي: $remainingLoanAfter ريال) • بدون إرسال SMS (الصيغة معطّلة)"
+                } else {
+                    "تم سداد كامل السلفة ($deductedLoanAmount ريال) • بدون إرسال SMS (الصيغة معطّلة)"
+                }
+                val opId = OperationLog.start(context, deductedLoanAmount, pending.phone, "", pending.id, effectiveSim)
+                OperationLog.finish(context, opId, true, quietNote)
+                SmsDedup.markProcessed(context, pending.fingerprint)
+                PendingQueue.remove(context, pending.id)
+                android.util.Log.i("AlKamelCardSender", "Skipped disabled Salafni deduction notice SMS for queue ${pending.id}")
+                continue
+            }
+
+            if (deliveryAmount > 0 && repaymentApplied && deductedLoanAmount > 0 &&
+                !SalafniMessageTemplates.isEnabled(context, SalafniMessageTemplateKey.CARD_WITH_LOAN_DEDUCTION)
+            ) {
+                val reason = "تم خصم السلفة $deductedLoanAmount ريال، لكن صيغة «إرسال الكرت وخصم السلفة بنفس الوقت» معطّلة — لم تُرسل رسالة الكرت ($deliveryAmount ريال) تلقائياً"
+                PendingQueue.markForReview(context, pending.id, reason)
+                OperationLog.markQueueReview(context, pending.id, reason)
+                android.util.Log.i("AlKamelCardSender", "Skipped disabled CARD_WITH_LOAN_DEDUCTION SMS for queue ${pending.id}")
+                continue
+            }
+
             if (deliveryAmount > 0) {
                 card = CardStore.takeFirstCard(context, deliveryAmount, effectiveSim)
                 if (card == null) {

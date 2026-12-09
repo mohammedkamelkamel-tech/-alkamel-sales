@@ -77,9 +77,9 @@ object LoanManager {
         val safeDeducted = deductedAmount.coerceAtLeast(0)
         val safeRemaining = remainingAmount.coerceAtLeast(0)
         return if (safeRemaining > 0) {
-            "شبكة الكامل - تم خصم $safeDeducted ريال من رصيد السلفة عليك، المتبقي من السلفة: $safeRemaining ريال. شكراً لاستخدامك شبكة الكامل."
+            "تم خصم $safeDeducted ريال من السلفة، المتبقي: $safeRemaining ريال."
         } else {
-            "شبكة الكامل - تم خصم $safeDeducted ريال وتم سداد كامل السلفة التي عليك (المتبقي: 0 ريال). شكراً لاستخدامك شبكة الكامل."
+            "شبكة الكامل: تم خصم $safeDeducted ريال وسداد كامل السلفة (المتبقي 0)."
         }
     }
 

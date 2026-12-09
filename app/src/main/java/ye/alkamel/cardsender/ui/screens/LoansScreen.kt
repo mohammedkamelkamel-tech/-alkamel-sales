@@ -93,6 +93,9 @@ fun LoansScreen(
     val savedSalafniTemplates = remember(refreshKey, templatesVersion) {
         SalafniMessageTemplates.loadAll(context)
     }
+    val salafniTemplatesEnabled = remember(refreshKey, templatesVersion) {
+        SalafniMessageTemplates.loadAllEnabled(context)
+    }
     val templateDrafts = remember {
         mutableStateMapOf<SalafniMessageTemplateKey, String>().apply {
             putAll(SalafniMessageTemplates.loadAll(context))
@@ -595,10 +598,22 @@ fun LoansScreen(
                         templates = filteredTemplates,
                         drafts = templateDrafts,
                         savedTemplates = savedSalafniTemplates,
+                        enabledStates = salafniTemplatesEnabled,
                         hasUnsavedChanges = hasUnsavedTemplateChanges,
                         customizedCount = customizedTemplatesCount,
                         onDraftChange = { key, value ->
                             templateDrafts[key] = value
+                        },
+                        onToggleEnabled = { key, enabled ->
+                            if (SalafniMessageTemplates.setEnabled(context, key, enabled)) {
+                                refreshKey++
+                                onDataChanged()
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "تم تفعيل «${key.title}»" else "تم تعطيل «${key.title}» — لن تُرسل تلقائياً",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         },
                         onSaveSingle = { key ->
                             val text = templateDrafts[key].orEmpty()
@@ -794,7 +809,7 @@ fun LoansScreen(
     if (showResetAllTemplatesConfirm) {
         AlKamelConfirmDialog(
             title = "استعادة جميع صيغ سلفني للافتراضي",
-            message = "هل تريد إعادة جميع صيغ رسائل خدمة «سلفني» إلى نصوصها الافتراضية؟",
+            message = "هل تريد إعادة جميع صيغ رسائل خدمة «سلفني» إلى نصوصها الافتراضية وتفعيلها جميعاً؟",
             confirmLabel = "استعادة الكل",
             isDestructive = true,
             onConfirm = {

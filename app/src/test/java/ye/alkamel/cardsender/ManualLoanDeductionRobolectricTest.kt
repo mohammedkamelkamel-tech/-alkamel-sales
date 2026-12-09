@@ -190,7 +190,7 @@ class ManualLoanDeductionRobolectricTest {
         assertTrue("Expected deducted 150 in SMS: $sentText", sentText.contains("150"))
         assertTrue(
             "Expected combined loan deduction wording in SMS: $sentText",
-            sentText.contains("تم خصم مبلغ السلفة 150 ريال من حوالتك")
+            sentText.contains("خصم سلفة 150 ريال")
         )
     }
 

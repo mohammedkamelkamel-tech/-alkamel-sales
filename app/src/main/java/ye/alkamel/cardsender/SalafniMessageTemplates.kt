@@ -31,8 +31,9 @@ data class SalafniTemplateValues(
 )
 
 /**
- * All SMS templates used across the «سلفني» (Salafni loans & subscriber credit) flows.
- * Ordered with the primary templates first so the operator finds them immediately.
+ * All 11 SMS templates used across the «سلفني» (Salafni loans & subscriber credit) flows.
+ * Every default template is strictly <= 69 UTF-16 characters (including `\n` line breaks,
+ * spaces, symbols, and placeholder tokens) to fit cleanly within a single Arabic SMS segment.
  */
 enum class SalafniMessageTemplateKey(
     val storageKey: String,
@@ -67,7 +68,7 @@ enum class SalafniMessageTemplateKey(
         storageKey = "card_with_loan_deduction",
         title = "صيغة إرسال الكرت وخصم السلفة بنفس الوقت",
         description = "تُرسل عند تحويل مبلغ يكفي لسداد السلفة وصرف كرت بالفائض في نفس الرسالة.",
-        defaultTemplate = "شبكة الكامل - كرت {الفئة} ريال\nرقم الكرت👈{رقم_الكرت}\nتم خصم مبلغ السلفة {مبلغ_السلفة} ريال من حوالتك. شكراً لاستخدامك شبكة الكامل.",
+        defaultTemplate = "كرت {الفئة} ريال\nرقم الكرت👈{رقم_الكرت}\nخصم سلفة {مبلغ_السلفة} ريال",
         variables = listOf(
             SalafniTemplateVariable("{الفئة}", "فئة الكرت"),
             SalafniTemplateVariable("{رقم_الكرت}", "رقم الكرت"),
@@ -90,7 +91,7 @@ enum class SalafniMessageTemplateKey(
         storageKey = "loan_deduction_full",
         title = "صيغة خصم السلفة (سداد كامل)",
         description = "تُرسل عند خصم حوالة المشترك لسداد كامل مبلغ السلفة القائمة دون فائض.",
-        defaultTemplate = "شبكة الكامل - تم خصم {مبلغ_السلفة} ريال وتم سداد كامل السلفة التي عليك (المتبقي: 0 ريال). شكراً لاستخدامك شبكة الكامل.",
+        defaultTemplate = "شبكة الكامل: تم خصم {مبلغ_السلفة} ريال وسداد كامل السلفة (المتبقي 0).",
         variables = listOf(
             SalafniTemplateVariable("{مبلغ_السلفة}", "المبلغ المخصوم"),
             SalafniTemplateVariable("{المتبقي}", "المتبقي من السلفة"),
@@ -107,7 +108,7 @@ enum class SalafniMessageTemplateKey(
         storageKey = "loan_deduction_partial",
         title = "صيغة خصم السلفة (خصم جزئي مع متبقٍ)",
         description = "تُرسل عند خصم جزء من مبلغ السلفة من حوالة المشترك وبقاء رصيد متبقٍ عليه.",
-        defaultTemplate = "شبكة الكامل - تم خصم {مبلغ_السلفة} ريال من رصيد السلفة عليك، المتبقي من السلفة: {المتبقي} ريال. شكراً لاستخدامك شبكة الكامل.",
+        defaultTemplate = "تم خصم {مبلغ_السلفة} ريال من السلفة، المتبقي: {المتبقي} ريال.",
         variables = listOf(
             SalafniTemplateVariable("{مبلغ_السلفة}", "المبلغ المخصوم"),
             SalafniTemplateVariable("{المتبقي}", "المتبقي من السلفة"),
@@ -137,7 +138,7 @@ enum class SalafniMessageTemplateKey(
         storageKey = "not_eligible_purchases",
         title = "صيغة عدم استيفاء عدد المشتريات المطلوب",
         description = "تُرسل عند طلب «سلفني» قبل إتمام الحد الأدنى من المشتريات المؤكدة.",
-        defaultTemplate = "عذراً، لا يمكنك استخدام خدمة سلفني إلا بعد شراء {المطلوب} كروت على الأقل. مشترياتك الحالية: {المشتريات}.",
+        defaultTemplate = "سلفني تتطلب شراء {المطلوب} كروت على الأقل. مشترياتك: {المشتريات}.",
         variables = listOf(
             SalafniTemplateVariable("{المطلوب}", "الحد الأدنى"),
             SalafniTemplateVariable("{المشتريات}", "مشتريات العميل"),
@@ -154,7 +155,7 @@ enum class SalafniMessageTemplateKey(
         storageKey = "already_has_loan",
         title = "صيغة وجود سلفة سابقة لم تُسدد",
         description = "تُرسل إذا طلب المشترك سلفة جديدة ولديه سلفة قائمة لم تُسدد بعد.",
-        defaultTemplate = "عذراً، لديك سلفة سابقة لم يتم سدادها. لا يمكن طلب سلفة أخرى قبل السداد.",
+        defaultTemplate = "عذراً، لديك سلفة غير مسددة. لا يمكن طلب سلفة قبل السداد.",
         variables = listOf(
             SalafniTemplateVariable("{رقم_العميل}", "رقم العميل"),
             SalafniTemplateVariable("{المتبقي}", "المتبقي من السلفة"),
@@ -217,7 +218,7 @@ enum class SalafniMessageTemplateKey(
         storageKey = "credit_remaining_suffix",
         title = "صيغة إشعار الرصيد الدائن المتبقي",
         description = "تُضاف تلقائياً لرسالة الكرت عند بقاء رصيد دائن موجب للمشترك بعد الصرف أو سداد السلفة.",
-        defaultTemplate = "الرصيد الدائن المتبقي لك: {الرصيد_الدائن} ريال. شكراً لاستخدامك شبكة الكامل.",
+        defaultTemplate = "الرصيد الدائن المتبقي لك: {الرصيد_الدائن} ريال. شكراً لك.",
         variables = listOf(
             SalafniTemplateVariable("{الرصيد_الدائن}", "الرصيد الدائن المتبقي"),
             SalafniTemplateVariable("{المتبقي}", "الرصيد المتبقي"),
@@ -233,13 +234,18 @@ enum class SalafniMessageTemplateKey(
 }
 
 /**
- * Persistent store and variable-rendering engine for all «سلفني» SMS templates.
+ * Persistent store, per-template enable/disable controller, and variable-rendering engine
+ * for all «سلفني» SMS templates.
  *
- * Persisted synchronously in [StorageConstants.PREF_SALFNI_SETTINGS] so edits survive
- * app close/device reboot immediately and are automatically included in full Backup/Restore.
+ * Persisted synchronously in [StorageConstants.PREF_SALFNI_SETTINGS] so template texts and
+ * enable/disable switches survive app close/device reboot immediately and are automatically
+ * included in full Backup/Restore.
  */
 object SalafniMessageTemplates {
+    const val MAX_RECOMMENDED_LENGTH = 69
+
     private const val PREF_KEY_PREFIX = "salafni_msg_tpl_"
+    private const val PREF_ENABLED_PREFIX = "salafni_msg_enabled_"
     private val _changes = MutableStateFlow(0L)
     val changes: StateFlow<Long> = _changes.asStateFlow()
 
@@ -247,10 +253,42 @@ object SalafniMessageTemplates {
         _changes.update { it + 1L }
     }
 
+    /**
+     * Exact SMS character count including `\n` line breaks (normalizing `\r\n` to `\n`).
+     */
+    fun charLength(text: String): Int = text.replace("\r\n", "\n").length
+
     private fun prefs(context: Context) =
         context.getSharedPreferences(StorageConstants.PREF_SALFNI_SETTINGS, Context.MODE_PRIVATE)
 
     private fun prefKey(key: SalafniMessageTemplateKey): String = "$PREF_KEY_PREFIX${key.storageKey}"
+
+    private fun enabledPrefKey(key: SalafniMessageTemplateKey): String = "$PREF_ENABLED_PREFIX${key.storageKey}"
+
+    fun isEnabled(context: Context, key: SalafniMessageTemplateKey): Boolean =
+        prefs(context).getBoolean(enabledPrefKey(key), true)
+
+    fun loadAllEnabled(context: Context): Map<SalafniMessageTemplateKey, Boolean> {
+        val shared = prefs(context)
+        return SalafniMessageTemplateKey.entries.associateWith { key ->
+            shared.getBoolean(enabledPrefKey(key), true)
+        }
+    }
+
+    fun setEnabled(context: Context, key: SalafniMessageTemplateKey, enabled: Boolean): Boolean {
+        val ok = prefs(context).edit().putBoolean(enabledPrefKey(key), enabled).commit()
+        notifyExternalChange()
+        return ok
+    }
+
+    fun isLoanDeductionNoticeEnabled(context: Context, remainingAmount: Int): Boolean {
+        val key = if (remainingAmount > 0) {
+            SalafniMessageTemplateKey.LOAN_DEDUCTION_PARTIAL
+        } else {
+            SalafniMessageTemplateKey.LOAN_DEDUCTION_FULL
+        }
+        return isEnabled(context, key)
+    }
 
     fun load(context: Context, key: SalafniMessageTemplateKey): String {
         val saved = prefs(context).getString(prefKey(key), null)
@@ -307,6 +345,7 @@ object SalafniMessageTemplates {
         val editor = prefs(context).edit()
         SalafniMessageTemplateKey.entries.forEach { key ->
             editor.remove(prefKey(key))
+            editor.remove(enabledPrefKey(key))
         }
         val ok = editor.commit()
         notifyExternalChange()
@@ -516,6 +555,7 @@ object SalafniMessageTemplates {
     ): String {
         val safeCredit = remainingCredit.coerceAtLeast(0)
         if (safeCredit <= 0) return ""
+        if (!isEnabled(context, SalafniMessageTemplateKey.CREDIT_REMAINING_SUFFIX)) return ""
         return renderTemplate(
             rawTemplate = load(context, SalafniMessageTemplateKey.CREDIT_REMAINING_SUFFIX),
             values = SalafniTemplateValues(

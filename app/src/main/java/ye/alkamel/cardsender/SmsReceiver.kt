@@ -284,31 +284,45 @@ class SmsReceiver : BroadcastReceiver() {
         // Disabling the service blocks only NEW loan issuance. Existing loans are
         // still collected by CardQueueProcessor during normal purchases.
         if (!LoanManager.isServiceEnabled(context)) {
-            sendPlainReply(
-                context,
-                sender,
-                sim,
-                subscriptionId,
-                SalafniMessageTemplates.formatServiceDisabled(context, phone)
-            )
+            if (SalafniMessageTemplates.isEnabled(context, SalafniMessageTemplateKey.SERVICE_DISABLED)) {
+                sendPlainReply(
+                    context,
+                    sender,
+                    sim,
+                    subscriptionId,
+                    SalafniMessageTemplates.formatServiceDisabled(context, phone)
+                )
+            }
             return
         }
         val eligibility = LoanManager.eligibility(context, phone)
         if (!eligibility.eligible) {
-            val message = if (eligibility.reason.contains("سلفة")) {
-                SalafniMessageTemplates.formatAlreadyHasLoan(
-                    context = context,
-                    phone = phone,
-                    activeLoan = LoanManager.active(context, phone)
-                )
+            val isAlreadyHasLoan = eligibility.reason.contains("سلفة")
+            val templateKey = if (isAlreadyHasLoan) {
+                SalafniMessageTemplateKey.ALREADY_HAS_LOAN
             } else {
-                SalafniMessageTemplates.formatNotEligiblePurchases(
-                    context = context,
-                    phone = phone,
-                    currentPurchases = eligibility.count
-                )
+                SalafniMessageTemplateKey.NOT_ELIGIBLE_PURCHASES
             }
-            sendPlainReply(context, sender, sim, subscriptionId, message)
+            if (SalafniMessageTemplates.isEnabled(context, templateKey)) {
+                val message = if (isAlreadyHasLoan) {
+                    SalafniMessageTemplates.formatAlreadyHasLoan(
+                        context = context,
+                        phone = phone,
+                        activeLoan = LoanManager.active(context, phone)
+                    )
+                } else {
+                    SalafniMessageTemplates.formatNotEligiblePurchases(
+                        context = context,
+                        phone = phone,
+                        currentPurchases = eligibility.count
+                    )
+                }
+                sendPlainReply(context, sender, sim, subscriptionId, message)
+            }
+            return
+        }
+        if (!SalafniMessageTemplates.isEnabled(context, SalafniMessageTemplateKey.CARD_DISPATCH)) {
+            Log.i(TAG, "Skipped automatic Salafni card dispatch: CARD_DISPATCH template is disabled")
             return
         }
         val sendRoute = SimRouting.resolveForSending(context, sim, subscriptionId)
@@ -320,25 +334,29 @@ class SmsReceiver : BroadcastReceiver() {
         val effectiveSubId = sendRoute.subscriptionId
         val loanId = LoanManager.createPending(context, phone, effectiveSim)
         if (loanId == null) {
-            sendPlainReply(
-                context,
-                sender,
-                effectiveSim,
-                effectiveSubId,
-                SalafniMessageTemplates.formatRequestInProgress(context, phone)
-            )
+            if (SalafniMessageTemplates.isEnabled(context, SalafniMessageTemplateKey.REQUEST_IN_PROGRESS)) {
+                sendPlainReply(
+                    context,
+                    sender,
+                    effectiveSim,
+                    effectiveSubId,
+                    SalafniMessageTemplates.formatRequestInProgress(context, phone)
+                )
+            }
             return
         }
         val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, effectiveSim)
         if (card.isNullOrBlank()) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(
-                context,
-                sender,
-                effectiveSim,
-                effectiveSubId,
-                SalafniMessageTemplates.formatOutOfStock(context, phone, LoanManager.LOAN_AMOUNT)
-            )
+            if (SalafniMessageTemplates.isEnabled(context, SalafniMessageTemplateKey.OUT_OF_STOCK)) {
+                sendPlainReply(
+                    context,
+                    sender,
+                    effectiveSim,
+                    effectiveSubId,
+                    SalafniMessageTemplates.formatOutOfStock(context, phone, LoanManager.LOAN_AMOUNT)
+                )
+            }
             return
         }
         LoanManager.attachCard(context, loanId, card)
@@ -379,18 +397,21 @@ class SmsReceiver : BroadcastReceiver() {
             }
         } catch (e: Exception) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(
-                context,
-                sender,
-                effectiveSim,
-                effectiveSubId,
-                SalafniMessageTemplates.formatSendFailed(context, phone, LoanManager.LOAN_AMOUNT)
-            )
+            if (SalafniMessageTemplates.isEnabled(context, SalafniMessageTemplateKey.SEND_FAILED)) {
+                sendPlainReply(
+                    context,
+                    sender,
+                    effectiveSim,
+                    effectiveSubId,
+                    SalafniMessageTemplates.formatSendFailed(context, phone, LoanManager.LOAN_AMOUNT)
+                )
+            }
             Log.e(TAG, "Loan send submission failed", e)
         }
     }
 
     private fun sendPlainReply(context: Context, phone: String, sim: Int, subscriptionId: Int, message: String) {
+        if (message.isBlank()) return
         try {
             val route = SimRouting.resolveForSending(context, sim, subscriptionId)
             if (!route.isValid) {

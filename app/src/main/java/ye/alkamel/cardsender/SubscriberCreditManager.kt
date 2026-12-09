@@ -117,7 +117,7 @@ object SubscriberCreditManager {
     fun buildCreditCardSuffix(remainingCredit: Int): String {
         val safeCredit = remainingCredit.coerceAtLeast(0)
         return if (safeCredit > 0) {
-            "\nالرصيد الدائن المتبقي لك: $safeCredit ريال. شكراً لاستخدامك شبكة الكامل."
+            "\nالرصيد الدائن المتبقي لك: $safeCredit ريال. شكراً لك."
         } else {
             ""
         }

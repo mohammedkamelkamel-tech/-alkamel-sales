@@ -804,6 +804,12 @@ object QuickCardDispatcher {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
             return DispatchOutcome(false, "يلزم منح صلاحية إرسال الرسائل SMS قبل صرف السلفة")
         }
+        if (!ye.alkamel.cardsender.SalafniMessageTemplates.isEnabled(context, ye.alkamel.cardsender.SalafniMessageTemplateKey.CARD_DISPATCH)) {
+            return DispatchOutcome(
+                false,
+                "صيغة «إرسال كرت السلفة» معطّلة حالياً — فعّلها من تبويب «جميع صيغ الرسائل الخاصة بسلفني» لإرسال السلفة"
+            )
+        }
         val safeSim = SimRouting.normalizeSim(sim)
         val available = CardStore.count(context, amount, safeSim)
         if (available <= 0) {

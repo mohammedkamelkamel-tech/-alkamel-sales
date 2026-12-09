@@ -250,6 +250,11 @@ object WalletTransferEngine {
                     } else {
                         "سداد كامل السلفة (خصم $loanDeductedPlanned ريال)"
                     }
+                    val deductionNoticeEnabled = SalafniMessageTemplates.isLoanDeductionNoticeEnabled(
+                        app,
+                        loanRemainingAfterPlanned
+                    )
+                    val opNote = if (deductionNoticeEnabled) noteSummary else "$noteSummary • بدون إرسال SMS (الصيغة معطّلة)"
                     val claimed = db.claimAndRecordNonSendingOperation(
                         walletId = wallet.id,
                         transferUid = transferUid,
@@ -268,8 +273,8 @@ object WalletTransferEngine {
                             senderAddress = senderDisplay,
                             rawMessage = rawBody,
                             sim = noticeRoute.sim,
-                            status = WalletOperationStatus.PENDING,
-                            failureReason = noteSummary,
+                            status = if (deductionNoticeEnabled) WalletOperationStatus.PENDING else WalletOperationStatus.SUCCESS,
+                            failureReason = opNote,
                             timestamp = effectiveTimestamp
                         )
                     )
@@ -284,23 +289,28 @@ object WalletTransferEngine {
                         purchaseAmount = loanDeductedPlanned
                     )
                     val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", noticeRoute.sim)
-                    OperationLog.finish(app, opLogId, true, noteSummary)
-                    PendingDispatch(
-                        walletName = wallet.name,
-                        subscriberName = subscriber.extractedName,
-                        subscriberPhone = subscriber.phone,
-                        cardCategory = 0,
-                        cardNumber = "",
-                        cardSim = noticeRoute.sim,
-                        resolvedSubscriptionId = noticeRoute.subscriptionId,
-                        operationUid = operationUid,
-                        noticeMessage = LoanManager.buildDeductionNoticeSms(
-                            context = app,
-                            deductedAmount = outcome.deductedAmount,
-                            remainingAmount = outcome.remainingAmount,
-                            phone = subscriber.phone
+                    OperationLog.finish(app, opLogId, true, opNote)
+                    if (!deductionNoticeEnabled) {
+                        Log.i(TAG, "Skipped disabled Salafni deduction notice SMS for wallet transfer uid=$transferUid")
+                        null
+                    } else {
+                        PendingDispatch(
+                            walletName = wallet.name,
+                            subscriberName = subscriber.extractedName,
+                            subscriberPhone = subscriber.phone,
+                            cardCategory = 0,
+                            cardNumber = "",
+                            cardSim = noticeRoute.sim,
+                            resolvedSubscriptionId = noticeRoute.subscriptionId,
+                            operationUid = operationUid,
+                            noticeMessage = LoanManager.buildDeductionNoticeSms(
+                                context = app,
+                                deductedAmount = outcome.deductedAmount,
+                                remainingAmount = outcome.remainingAmount,
+                                phone = subscriber.phone
+                            )
                         )
-                    )
+                    }
                 } else {
                     // Resolve target delivery category & candidate cards:
                     // In credit/surplus flow, find exact match or largest deliverable category <= availablePool.
@@ -464,6 +474,46 @@ object WalletTransferEngine {
                                 timestamp = effectiveTimestamp
                             )
                         )
+                        return true
+                    }
+
+                    if (activeLoan != null && loanDeductedPlanned > 0 &&
+                        !SalafniMessageTemplates.isEnabled(app, SalafniMessageTemplateKey.CARD_WITH_LOAN_DEDUCTION)
+                    ) {
+                        val disabledReason = "تم خصم السلفة $loanDeductedPlanned ريال، لكن صيغة «إرسال الكرت وخصم السلفة بنفس الوقت» معطّلة — لم تُرسل رسالة الكرت ($deliveryCategory ريال) تلقائياً"
+                        val claimed = db.claimAndRecordNonSendingOperation(
+                            walletId = wallet.id,
+                            transferUid = transferUid,
+                            op = WalletOperation(
+                                id = 0L,
+                                operationUid = operationUid,
+                                transferUid = transferUid,
+                                walletId = wallet.id,
+                                walletName = wallet.name,
+                                subscriberName = subscriber.extractedName,
+                                subscriberPhone = subscriber.phone,
+                                transferAmount = parsed.amount,
+                                cardCategory = deliveryCategory,
+                                cardNumber = "",
+                                remainingBalance = parsed.remainingBalance.orEmpty(),
+                                senderAddress = senderDisplay,
+                                rawMessage = rawBody,
+                                sim = routableCandidates.first().second,
+                                status = WalletOperationStatus.FAILED,
+                                failureReason = disabledReason,
+                                timestamp = effectiveTimestamp
+                            )
+                        )
+                        if (claimed) {
+                            val outcome = LoanManager.applyDeductionForReference(
+                                context = app,
+                                phone = subscriber.phone,
+                                refId = "wallet:$transferUid",
+                                purchaseAmount = loanDeductedPlanned
+                            )
+                            val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, "", "wallet:$operationUid", routableCandidates.first().second)
+                            OperationLog.finish(app, opLogId, true, disabledReason)
+                        }
                         return true
                     }
 
