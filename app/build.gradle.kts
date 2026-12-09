@@ -119,13 +119,17 @@ android {
         }
     }
 
+    val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            val robolectricDir = layout.buildDirectory.dir("robolectric-deps").get().asFile
+            val dirPath = robolectricDepsDir.get().asFile.absolutePath
             it.dependsOn("prepareRobolectricDependencies")
             it.systemProperty("robolectric.offline", "true")
-            it.systemProperty("robolectric.dependency.dir", robolectricDir.absolutePath)
+            it.systemProperty("robolectric.dependency.dir", dirPath)
+            it.systemProperty("robolectric.enabledSdks", "35")
+            it.maxHeapSize = "2048m"
         }
     }
 }
@@ -134,9 +138,28 @@ val robolectricDeps by configurations.creating {
     isTransitive = false
 }
 
-tasks.register<Copy>("prepareRobolectricDependencies") {
+val robolectricDepsDirProvider = layout.buildDirectory.dir("robolectric-deps")
+
+val prepareRobolectricDependencies = tasks.register<Copy>("prepareRobolectricDependencies") {
     from(robolectricDeps)
-    into(layout.buildDirectory.dir("robolectric-deps"))
+    into(robolectricDepsDirProvider)
+    doLast {
+        val dir = robolectricDepsDirProvider.get().asFile
+        val expectedJar = File(dir, "android-all-instrumented-15-robolectric-12650502-i7.jar")
+        if (!expectedJar.isFile || expectedJar.length() == 0L) {
+            throw GradleException(
+                "Missing pre-fetched Robolectric SDK jar at ${expectedJar.absolutePath}. " +
+                    "Cannot run offline Robolectric tests."
+            )
+        }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricDependencies)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDepsDirProvider.get().asFile.absolutePath)
+    systemProperty("robolectric.enabledSdks", "35")
 }
 
 dependencies {
@@ -169,7 +192,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:4.14.1") {
+        // Hard-block MavenArtifactFetcher / HttpURLConnection network downloads during unit tests
+        exclude(group = "org.robolectric", module = "plugins-maven-dependency-resolver")
+    }
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     robolectricDeps("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")

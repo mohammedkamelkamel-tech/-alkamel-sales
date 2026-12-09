@@ -157,5 +157,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Pre-fetch Robolectric SDK via Gradle & Run Unit Tests (Offline)
-        run: gradle :app:prepareRobolectricDependencies :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Cache Pre-fetched Robolectric Android 15 SDK
+        uses: actions/cache@v4
+        with:
+          path: app/build/robolectric-deps
+          key: robolectric-sdk-15-12650502-i7-${{ runner.os }}
+
+      - name: Pre-fetch & Verify Robolectric Android 15 SDK via Gradle
+        run: |
+          set -euo pipefail
+          gradle :app:prepareRobolectricDependencies --no-daemon --stacktrace
+          test -s "app/build/robolectric-deps/android-all-instrumented-15-robolectric-12650502-i7.jar"
+          ls -lh app/build/robolectric-deps/
+
+      - name: Run Unit & Robolectric Tests Strictly Offline
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon --stacktrace \
+            -Drobolectric.offline=true \
+            -Drobolectric.dependency.dir="${{ github.workspace }}/app/build/robolectric-deps" \
+            -Drobolectric.enabledSdks=35
