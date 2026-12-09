@@ -11,19 +11,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,34 +41,30 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.LoanRecord
+import ye.alkamel.cardsender.SalafniMessageTemplateKey
+import ye.alkamel.cardsender.SalafniMessageTemplates
 import ye.alkamel.cardsender.SubscriberCreditManager
 import ye.alkamel.cardsender.SubscriberCreditRecord
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelCard
-import ye.alkamel.cardsender.ui.components.AlKamelChoiceChipsRow
 import ye.alkamel.cardsender.ui.components.AlKamelConfirmDialog
 import ye.alkamel.cardsender.ui.components.AlKamelDangerButton
 import ye.alkamel.cardsender.ui.components.AlKamelEmptyState
+import ye.alkamel.cardsender.ui.components.AlKamelFilterChip
 import ye.alkamel.cardsender.ui.components.AlKamelListItem
 import ye.alkamel.cardsender.ui.components.AlKamelPrimaryButton
 import ye.alkamel.cardsender.ui.components.AlKamelSearchBar
 import ye.alkamel.cardsender.ui.components.AlKamelTopBar
 import ye.alkamel.cardsender.ui.components.BadgeTone
-import ye.alkamel.cardsender.ui.components.JewelledKpiCard
 import ye.alkamel.cardsender.ui.components.SectionHeader
 import ye.alkamel.cardsender.ui.theme.AlKamelIcons
 import ye.alkamel.cardsender.ui.theme.AlKamelSpacing
 import ye.alkamel.cardsender.ui.theme.AlKamelTheme
 import ye.alkamel.cardsender.ui.theme.ArabicTextFormat
-import ye.alkamel.cardsender.ui.theme.KpiAmberAccent
-import ye.alkamel.cardsender.ui.theme.KpiAmberEnd
-import ye.alkamel.cardsender.ui.theme.KpiAmberStart
-import ye.alkamel.cardsender.ui.theme.KpiEmeraldAccent
-import ye.alkamel.cardsender.ui.theme.KpiEmeraldEnd
-import ye.alkamel.cardsender.ui.theme.KpiEmeraldStart
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -74,16 +77,42 @@ fun LoansScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     val loanVersion by LoanManager.changes.collectAsStateWithLifecycle()
     val creditVersion by SubscriberCreditManager.changes.collectAsStateWithLifecycle()
+    val templatesVersion by SalafniMessageTemplates.changes.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         refreshKey++
     }
 
-    var tab by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE | CREDITS | HISTORY | ELIGIBLE
+    var tab by rememberSaveable { mutableStateOf("ACTIVE") } // ACTIVE | CREDITS | HISTORY | ELIGIBLE | TEMPLATES
     var query by rememberSaveable { mutableStateOf("") }
     var pendingPayLoan by remember { mutableStateOf<LoanRecord?>(null) }
     var pendingClearCredit by remember { mutableStateOf<SubscriberCreditRecord?>(null) }
     var pendingDispenseCredit by remember { mutableStateOf<SubscriberCreditRecord?>(null) }
     var showClearClosedConfirm by remember { mutableStateOf(false) }
+    var showResetAllTemplatesConfirm by remember { mutableStateOf(false) }
+
+    val savedSalafniTemplates = remember(refreshKey, templatesVersion) {
+        SalafniMessageTemplates.loadAll(context)
+    }
+    val templateDrafts = remember {
+        mutableStateMapOf<SalafniMessageTemplateKey, String>().apply {
+            putAll(SalafniMessageTemplates.loadAll(context))
+        }
+    }
+    var lastSyncedSavedTemplates by remember { mutableStateOf(savedSalafniTemplates) }
+    LaunchedEffect(templatesVersion) {
+        val latest = SalafniMessageTemplates.loadAll(context)
+        SalafniMessageTemplateKey.entries.forEach { key ->
+            val prevSaved = lastSyncedSavedTemplates[key] ?: key.defaultTemplate
+            val currentDraft = templateDrafts[key] ?: prevSaved
+            val newSaved = latest[key] ?: key.defaultTemplate
+            if (currentDraft == prevSaved) {
+                templateDrafts[key] = newSaved
+            }
+        }
+        lastSyncedSavedTemplates = latest
+    }
+    val tabsListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
 
     val serviceEnabled = remember(refreshKey, loanVersion) { LoanManager.isServiceEnabled(context) }
     val allRecords = remember(refreshKey, loanVersion) { LoanManager.records(context) }
@@ -134,6 +163,30 @@ fun LoansScreen(
             it.first.contains(q) || subName.contains(q, ignoreCase = true)
         }
     }
+    val filteredTemplates = remember(q, savedSalafniTemplates) {
+        if (q.isEmpty()) {
+            SalafniMessageTemplateKey.entries
+        } else {
+            SalafniMessageTemplateKey.entries.filter { key ->
+                val currentText = savedSalafniTemplates[key].orEmpty()
+                key.title.contains(q, ignoreCase = true) ||
+                    key.description.contains(q, ignoreCase = true) ||
+                    currentText.contains(q, ignoreCase = true) ||
+                    key.defaultTemplate.contains(q, ignoreCase = true)
+            }
+        }
+    }
+    val customizedTemplatesCount = remember(savedSalafniTemplates) {
+        SalafniMessageTemplateKey.entries.count { key ->
+            val saved = savedSalafniTemplates[key]?.replace("\r\n", "\n")?.trim().orEmpty()
+            saved.isNotEmpty() && saved != key.defaultTemplate.trim()
+        }
+    }
+    val hasUnsavedTemplateChanges = SalafniMessageTemplateKey.entries.any { key ->
+        val draft = (templateDrafts[key] ?: savedSalafniTemplates[key] ?: key.defaultTemplate).replace("\r\n", "\n").trim()
+        val saved = (savedSalafniTemplates[key] ?: key.defaultTemplate).replace("\r\n", "\n").trim()
+        draft != saved
+    }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -148,7 +201,8 @@ fun LoansScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .testTag("loans_main_list"),
             contentPadding = PaddingValues(
                 horizontal = AlKamelSpacing.screenHorizontal,
                 vertical = AlKamelSpacing.sm
@@ -217,25 +271,44 @@ fun LoansScreen(
                 AlKamelSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = "ابحث برقم العميل أو رقم الكرت…",
+                    placeholder = if (tab == "TEMPLATES") "ابحث في صيغ رسائل سلفني…" else "ابحث برقم العميل أو رقم الكرت…",
                     tag = "loans_search_bar"
                 )
             }
 
             item {
-                AlKamelChoiceChipsRow(
-                    items = listOf(
-                        "ACTIVE" to "القائمة (${ArabicTextFormat.number(activeLoans.size)})",
-                        "CREDITS" to "الأرصدة الدائنة (${ArabicTextFormat.number(creditRecords.size)})",
-                        "HISTORY" to "المسددة (${ArabicTextFormat.number(closedLoans.size)})",
-                        "ELIGIBLE" to "عداد المشتريات (${ArabicTextFormat.number(customers.size)})"
-                    ),
-                    selected = tab,
-                    onSelect = {
-                        tab = it
-                        refreshKey++
-                    }
+                val tabItems = listOf(
+                    "ACTIVE" to "القائمة (${ArabicTextFormat.number(activeLoans.size)})",
+                    "CREDITS" to "الأرصدة الدائنة (${ArabicTextFormat.number(creditRecords.size)})",
+                    "HISTORY" to "المسددة (${ArabicTextFormat.number(closedLoans.size)})",
+                    "ELIGIBLE" to "عداد المشتريات (${ArabicTextFormat.number(customers.size)})",
+                    "TEMPLATES" to "جميع صيغ الرسائل الخاصة بسلفني (${ArabicTextFormat.number(SalafniMessageTemplateKey.entries.size)})"
                 )
+                LazyRow(
+                    state = tabsListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .testTag("loans_tabs_row"),
+                    horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    itemsIndexed(tabItems, key = { _, pair -> pair.first }) { index, (tabKey, label) ->
+                        AlKamelFilterChip(
+                            label = label,
+                            selected = tab == tabKey,
+                            icon = if (tabKey == "TEMPLATES") AlKamelIcons.SmsTemplate else null,
+                            tag = "loans_tab_$tabKey",
+                            onClick = {
+                                tab = tabKey
+                                refreshKey++
+                                coroutineScope.launch {
+                                    tabsListState.animateScrollToItem(index)
+                                }
+                            }
+                        )
+                    }
+                }
             }
 
             when (tab) {
@@ -517,6 +590,58 @@ fun LoansScreen(
                     }
                 }
 
+                "TEMPLATES" -> {
+                    salafniMessageTemplatesItems(
+                        templates = filteredTemplates,
+                        drafts = templateDrafts,
+                        savedTemplates = savedSalafniTemplates,
+                        hasUnsavedChanges = hasUnsavedTemplateChanges,
+                        customizedCount = customizedTemplatesCount,
+                        onDraftChange = { key, value ->
+                            templateDrafts[key] = value
+                        },
+                        onSaveSingle = { key ->
+                            val text = templateDrafts[key].orEmpty()
+                            if (SalafniMessageTemplates.save(context, key, text)) {
+                                templateDrafts[key] = SalafniMessageTemplates.load(context, key)
+                                refreshKey++
+                                onDataChanged()
+                                Toast.makeText(context, "تم حفظ «${key.title}» بنجاح", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onResetSingle = { key ->
+                            if (SalafniMessageTemplates.reset(context, key)) {
+                                templateDrafts[key] = key.defaultTemplate
+                                refreshKey++
+                                onDataChanged()
+                                Toast.makeText(context, "تمت استعادة الصيغة الافتراضية لـ «${key.title}»", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onSaveAll = {
+                            val blankKey = SalafniMessageTemplateKey.entries.firstOrNull { key ->
+                                (templateDrafts[key] ?: savedSalafniTemplates[key] ?: key.defaultTemplate).isBlank()
+                            }
+                            if (blankKey != null) {
+                                Toast.makeText(
+                                    context,
+                                    "لا يمكن ترك «${blankKey.title}» فارغة — استخدم استعادة الافتراضي",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                val toSave = SalafniMessageTemplateKey.entries.associateWith { key ->
+                                    templateDrafts[key] ?: savedSalafniTemplates[key] ?: key.defaultTemplate
+                                }
+                                if (SalafniMessageTemplates.saveAll(context, toSave)) {
+                                    refreshKey++
+                                    onDataChanged()
+                                    Toast.makeText(context, "تم حفظ جميع صيغ رسائل سلفني بنجاح", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onRequestResetAll = { showResetAllTemplatesConfirm = true }
+                    )
+                }
+
                 else -> {
                     item { SectionHeader(title = "مشتريات العملاء والأهلية") }
                     if (filteredCustomers.isEmpty()) {
@@ -663,6 +788,26 @@ fun LoansScreen(
                 Toast.makeText(context, "تم تنظيف $removed سجل مغلق", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showClearClosedConfirm = false }
+        )
+    }
+
+    if (showResetAllTemplatesConfirm) {
+        AlKamelConfirmDialog(
+            title = "استعادة جميع صيغ سلفني للافتراضي",
+            message = "هل تريد إعادة جميع صيغ رسائل خدمة «سلفني» إلى نصوصها الافتراضية؟",
+            confirmLabel = "استعادة الكل",
+            isDestructive = true,
+            onConfirm = {
+                SalafniMessageTemplates.resetAll(context)
+                SalafniMessageTemplateKey.entries.forEach { key ->
+                    templateDrafts[key] = key.defaultTemplate
+                }
+                showResetAllTemplatesConfirm = false
+                refreshKey++
+                onDataChanged()
+                Toast.makeText(context, "تمت استعادة جميع صيغ رسائل سلفني للافتراضي", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetAllTemplatesConfirm = false }
         )
     }
 }

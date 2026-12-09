@@ -52,6 +52,7 @@ object CardQueueProcessor {
             var deductedLoanAmount = (pending.originalAmount - pending.amount).takeIf { it > 0 } ?: 0
             var remainingLoanAfter = pending.loanRemainingAfter.coerceAtLeast(0)
             var creditSettledAlready = pending.creditSettled
+            var remainingCreditAfter = pending.creditSavedAfter.coerceAtLeast(0)
 
             if (pending.loanSettled) {
                 val effectiveDeducted = if (pending.creditSettled) {
@@ -79,7 +80,12 @@ object CardQueueProcessor {
                     suffix = LoanManager.buildRepaymentCardSuffix(deductedLoanAmount, pending.creditSavedAfter)
                 }
             } else if (creditSettledAlready && pending.creditSavedAfter > 0 && deliveryAmount > 0) {
-                suffix = SubscriberCreditManager.buildCreditCardSuffix(pending.creditSavedAfter)
+                suffix = SubscriberCreditManager.buildCreditCardSuffix(
+                    context = context,
+                    remainingCredit = pending.creditSavedAfter,
+                    phone = pending.phone,
+                    cardAmount = deliveryAmount
+                )
             } else if (!creditSettledAlready) {
                 val activeLoan = LoanManager.active(context, pending.phone)
                 if (activeLoan != null) {
@@ -245,10 +251,16 @@ object CardQueueProcessor {
                         }
                         deliveryAmount = bestCardAmount
                         creditSettledAlready = true
+                        remainingCreditAfter = leftoverCredit
                         suffix = if (repaymentApplied) {
                             LoanManager.buildRepaymentCardSuffix(deductedLoanAmount, leftoverCredit)
                         } else {
-                            SubscriberCreditManager.buildCreditCardSuffix(leftoverCredit)
+                            SubscriberCreditManager.buildCreditCardSuffix(
+                                context = context,
+                                remainingCredit = leftoverCredit,
+                                phone = pending.phone,
+                                cardAmount = bestCardAmount
+                            )
                         }
                     }
                 }
@@ -290,11 +302,30 @@ object CardQueueProcessor {
 
             val loggedAmount = if (deliveryAmount == 0 && repaymentApplied) deductedLoanAmount else deliveryAmount
             OperationLog.start(context, loggedAmount, pending.phone, card.orEmpty(), pending.id, effectiveSim)
-            val result = if (deliveryAmount == 0 && repaymentApplied) {
-                val noticeText = LoanManager.buildDeductionNoticeSms(deductedLoanAmount, remainingLoanAfter)
-                CardSmsSender.sendNotice(context, pending.phone, noticeText, effectiveSubId, pending.id, effectiveSim)
-            } else {
-                CardSmsSender.send(context, pending.phone, card.orEmpty(), deliveryAmount, effectiveSubId, pending.id, suffix, effectiveSim)
+            val result = when {
+                deliveryAmount == 0 && repaymentApplied -> {
+                    val noticeText = LoanManager.buildDeductionNoticeSms(
+                        context = context,
+                        deductedAmount = deductedLoanAmount,
+                        remainingAmount = remainingLoanAfter,
+                        phone = pending.phone
+                    )
+                    CardSmsSender.sendNotice(context, pending.phone, noticeText, effectiveSubId, pending.id, effectiveSim)
+                }
+                deliveryAmount > 0 && repaymentApplied && deductedLoanAmount > 0 -> {
+                    val combinedText = LoanManager.buildCardWithLoanDeductionSms(
+                        context = context,
+                        cardAmount = deliveryAmount,
+                        cardNumber = card.orEmpty(),
+                        deductedLoanAmount = deductedLoanAmount,
+                        phone = pending.phone,
+                        remainingCredit = remainingCreditAfter
+                    )
+                    CardSmsSender.sendNotice(context, pending.phone, combinedText, effectiveSubId, pending.id, effectiveSim)
+                }
+                else -> {
+                    CardSmsSender.send(context, pending.phone, card.orEmpty(), deliveryAmount, effectiveSubId, pending.id, suffix, effectiveSim)
+                }
             }
             if (result.success) {
                 // SmsManager returning normally only means the request was accepted.

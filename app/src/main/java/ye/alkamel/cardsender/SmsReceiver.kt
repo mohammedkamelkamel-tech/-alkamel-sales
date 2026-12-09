@@ -280,18 +280,34 @@ class SmsReceiver : BroadcastReceiver() {
     }
 
     private fun handleLoanRequest(context: Context, sender: String, subscriptionId: Int, sim: Int) {
+        val phone = LoanManager.normalizePhone(sender)
         // Disabling the service blocks only NEW loan issuance. Existing loans are
         // still collected by CardQueueProcessor during normal purchases.
         if (!LoanManager.isServiceEnabled(context)) {
-            sendPlainReply(context, sender, sim, subscriptionId, "خدمة سلفني متوقفة حالياً. لا يتم صرف سلف جديدة.")
+            sendPlainReply(
+                context,
+                sender,
+                sim,
+                subscriptionId,
+                SalafniMessageTemplates.formatServiceDisabled(context, phone)
+            )
             return
         }
-        val phone = LoanManager.normalizePhone(sender)
         val eligibility = LoanManager.eligibility(context, phone)
         if (!eligibility.eligible) {
-            val message = if (eligibility.reason.contains("سلفة"))
-                "عذراً، لديك سلفة سابقة لم يتم سدادها. لا يمكن طلب سلفة أخرى قبل السداد."
-            else "عذراً، لا يمكنك استخدام خدمة سلفني إلا بعد شراء 10 كروت على الأقل. مشترياتك الحالية: ${eligibility.count}."
+            val message = if (eligibility.reason.contains("سلفة")) {
+                SalafniMessageTemplates.formatAlreadyHasLoan(
+                    context = context,
+                    phone = phone,
+                    activeLoan = LoanManager.active(context, phone)
+                )
+            } else {
+                SalafniMessageTemplates.formatNotEligiblePurchases(
+                    context = context,
+                    phone = phone,
+                    currentPurchases = eligibility.count
+                )
+            }
             sendPlainReply(context, sender, sim, subscriptionId, message)
             return
         }
@@ -304,18 +320,35 @@ class SmsReceiver : BroadcastReceiver() {
         val effectiveSubId = sendRoute.subscriptionId
         val loanId = LoanManager.createPending(context, phone, effectiveSim)
         if (loanId == null) {
-            sendPlainReply(context, sender, effectiveSim, effectiveSubId, "طلبك قيد المعالجة أو لديك سلفة قائمة. لا يمكن تكرار الطلب.")
+            sendPlainReply(
+                context,
+                sender,
+                effectiveSim,
+                effectiveSubId,
+                SalafniMessageTemplates.formatRequestInProgress(context, phone)
+            )
             return
         }
         val card = CardStore.takeFirstCard(context, LoanManager.LOAN_AMOUNT, effectiveSim)
         if (card.isNullOrBlank()) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, effectiveSim, effectiveSubId, "عذراً، لا يتوفر حالياً كرت سلفة بقيمة 100 ريال. حاول لاحقاً.")
+            sendPlainReply(
+                context,
+                sender,
+                effectiveSim,
+                effectiveSubId,
+                SalafniMessageTemplates.formatOutOfStock(context, phone, LoanManager.LOAN_AMOUNT)
+            )
             return
         }
         LoanManager.attachCard(context, loanId, card)
         try {
-            val message = "شبكة الكامل - سلفة 100 ريال - رقم الكرت👇\n$card"
+            val message = SalafniMessageTemplates.formatLoanCardDispatch(
+                context = context,
+                phone = phone,
+                amount = LoanManager.LOAN_AMOUNT,
+                cardNumber = card
+            )
             val manager = SimRouting.smsManagerForSubscription(context, effectiveSubId)
             val parts = manager.divideMessage(message)
             val sentIntents = ArrayList<android.app.PendingIntent>(parts.size)
@@ -346,7 +379,13 @@ class SmsReceiver : BroadcastReceiver() {
             }
         } catch (e: Exception) {
             LoanManager.finishRequest(context, loanId, false)
-            sendPlainReply(context, sender, effectiveSim, effectiveSubId, "تعذر إرسال كرت السلفة حالياً. حاول لاحقاً.")
+            sendPlainReply(
+                context,
+                sender,
+                effectiveSim,
+                effectiveSubId,
+                SalafniMessageTemplates.formatSendFailed(context, phone, LoanManager.LOAN_AMOUNT)
+            )
             Log.e(TAG, "Loan send submission failed", e)
         }
     }
@@ -358,8 +397,13 @@ class SmsReceiver : BroadcastReceiver() {
                 Log.w(TAG, "Skipped plain reply due to unresolved SIM route: ${route.errorMessage}")
                 return
             }
-            SimRouting.smsManagerForSubscription(context, route.subscriptionId)
-                .sendTextMessage(phone, null, message, null, null)
+            val smsManager = SimRouting.smsManagerForSubscription(context, route.subscriptionId)
+            val parts = smsManager.divideMessage(message)
+            if (parts.size <= 1) {
+                smsManager.sendTextMessage(phone, null, message, null, null)
+            } else {
+                smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), null, null)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Unable to send loan reply", e)
         }

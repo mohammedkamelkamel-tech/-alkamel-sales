@@ -512,10 +512,11 @@
 
     <div id="vaultBody" class="vault-body">
       <div class="field">
-        <label for="privateKeyInput">أدخل المفتاح الخاص Ed25519 (يدعم Hex 64 حرفاً أو Base64 أو PKCS#8 / PEM)</label>
+        <label for="privateKeyInput">أدخل المفتاح الخاص Ed25519 (يدعم Hex 64 حرفاً أو Base64 أو PKCS#8 / PEM — أو الصق النص كاملاً)</label>
         <input id="privateKeyInput" type="password" class="ltr" autocomplete="off"
-               placeholder="الصق المفتاح الخاص هنا (يُحفظ محلياً في متصفحك فقط ولا يُرسل لأي جهة)..." />
-        <div class="hint">تتحقق الأداة تلقائياً من أن المفتاح الخاص يولّد نفس المفتاح العام المضمّن داخل ملف APK للتطبيق بنسبة 100%.</div>
+               placeholder="الصق المفتاح الخاص هنا — سيتم التحقق والتفعيل تلقائياً فوراً..." />
+        <div class="hint">تتحقق الأداة تلقائياً فور اللصق من أن المفتاح الخاص يولّد نفس المفتاح العام المضمّن داخل ملف APK للتطبيق بنسبة 100%.</div>
+        <div id="vaultStorageNote" class="hint" style="color:var(--amber); display:none;"></div>
         <div id="vaultError" class="error-text"></div>
       </div>
       <div class="btn-row" style="align-items:center; justify-content:space-between;">
@@ -525,7 +526,10 @@
         </label>
         <div class="btn-row">
           <button type="button" id="toggleKeyVisibilityBtn" class="btn-secondary btn-sm">إظهار المفتاح</button>
+          <button type="button" id="importKeyFileBtn" class="btn-secondary btn-sm">فتح ملف مفتاح</button>
+          <input type="file" id="importKeyFileInput" accept=".txt,.key,.pem,text/plain" style="display:none;" />
           <button type="button" id="saveKeyBtn" class="btn-secondary btn-sm" style="border-color:var(--green); color:var(--green);">تحقق وحفظ المفتاح</button>
+          <button type="button" id="downloadPersonalHtmlBtn" class="btn-secondary btn-sm" style="display:none; border-color:var(--blue); color:var(--blue);">تنزيل نسخة شخصية جاهزة</button>
           <button type="button" id="clearKeyBtn" class="btn-danger btn-sm">مسح المفتاح</button>
         </div>
       </div>
@@ -930,9 +934,22 @@
   const PAYLOAD_HEADER = "ALKAMEL-SALES|ED25519|V3";
   const EXPECTED_APP_PUBLIC_KEY_HEX =
     "0FB70CDB9A88B8BB57761ACD1DE5168A04F2BF1CAA7F3DB261123B8D520F9DAB";
+  // Intentionally empty in repository builds (never commit private keys to source control).
+  // Filled locally ONLY when the vendor clicks "تنزيل نسخة شخصية جاهزة" on their own device.
+  const EMBEDDED_LOCAL_PRIV_HEX = "";
   const STORAGE_KEY_LEDGER = "alkamel_sales_vendor_ledger_v1";
   const STORAGE_KEY_PRIVKEY = "alkamel_sales_vendor_ed25519_priv_v1";
   const STORAGE_KEY_THEME = "alkamel_sales_vendor_theme_v1";
+
+  function utf8ToBytes(str) {
+    if (typeof TextEncoder !== "undefined") {
+      return new TextEncoder().encode(str);
+    }
+    const encoded = unescape(encodeURIComponent(str));
+    const out = new Uint8Array(encoded.length);
+    for (let i = 0; i < encoded.length; i++) out[i] = encoded.charCodeAt(i);
+    return out;
+  }
 
   function bytesToHex(bytes) {
     return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
@@ -967,21 +984,18 @@
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   }
 
-  /**
-   * Parses Ed25519 Private Key from Raw 32-byte Hex, Raw 32-byte Base64,
-   * or RFC 8410 PKCS#8 DER Base64 / PEM (48 bytes where last 32 bytes are the seed).
-   */
-  function parsePrivateKeySeed(rawInput) {
-    const stripped = rawInput
-      .replace(/-----BEGIN [A-Z ]+-----/g, "")
-      .replace(/-----END [A-Z ]+-----/g, "")
-      .replace(/\s+/g, "");
-    if (!stripped) return null;
+  function extractSeedFromSingleToken(token) {
+    const clean = String(token || "")
+      .replace(/-----BEGIN [A-Z0-9 ]+-----/gi, "")
+      .replace(/-----END [A-Z0-9 ]+-----/gi, "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF`'"\s]+/g, "");
+    if (!clean) return null;
 
-    if (/^[0-9a-fA-F]{64}$/.test(stripped)) {
-      return hexToBytes(stripped);
+    const hexNoDash = clean.replace(/[-:]/g, "");
+    if (/^[0-9a-fA-F]{64}$/.test(hexNoDash)) {
+      return hexToBytes(hexNoDash);
     }
-    const b64Bytes = base64ToBytes(stripped);
+    const b64Bytes = base64ToBytes(clean);
     if (!b64Bytes) return null;
     if (b64Bytes.length === 32) return b64Bytes;
     // RFC 8410 Ed25519 PKCS#8 DER prefix: 30 2e 02 01 00 30 05 06 03 2b 65 70 04 22 04 20
@@ -989,6 +1003,59 @@
       return b64Bytes.slice(16, 48);
     }
     return null;
+  }
+
+  /**
+   * Extracts all candidate 32-byte Ed25519 seeds from raw input.
+   * Resilient to pasted Arabic labels, backticks, quotes, RTL/zero-width marks,
+   * PEM headers, Raw Hex (64 chars), Raw Base64 (32B), or PKCS#8 DER/PEM (48B).
+   */
+  function extractPrivateKeyCandidates(rawInput) {
+    const text = String(rawInput || "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "");
+    const found = [];
+    const seen = new Set();
+    const pushSeed = (seed) => {
+      if (!seed || seed.length !== 32) return;
+      const h = bytesToHex(seed);
+      if (!seen.has(h)) {
+        seen.add(h);
+        found.push(seed);
+      }
+    };
+
+    // 1. Direct full-input parse (handles clean Hex / Base64 / multi-line PEM)
+    pushSeed(extractSeedFromSingleToken(text));
+
+    // 2. Embedded 64-char hex substrings (e.g. copied whole chat line with Arabic text)
+    for (const m of text.matchAll(/[0-9a-fA-F]{64}/g)) {
+      pushSeed(hexToBytes(m[0]));
+    }
+
+    // 3. Embedded PKCS#8 or raw Base64 tokens (43..68 chars)
+    for (const m of text.matchAll(/[A-Za-z0-9+/_-]{43,68}={0,2}/g)) {
+      pushSeed(extractSeedFromSingleToken(m[0]));
+    }
+
+    return found;
+  }
+
+  /**
+   * Parses Ed25519 Private Key from Raw 32-byte Hex, Raw 32-byte Base64,
+   * or RFC 8410 PKCS#8 DER Base64 / PEM (even if wrapped with labels/quotes).
+   */
+  function parsePrivateKeySeed(rawInput) {
+    const candidates = extractPrivateKeyCandidates(rawInput);
+    if (candidates.length === 0) return null;
+    // Prefer the candidate whose derived Ed25519 public key matches the APK
+    for (const seed of candidates) {
+      try {
+        if (bytesToHex(ed25519GetPublicKey(seed)) === EXPECTED_APP_PUBLIC_KEY_HEX) {
+          return seed;
+        }
+      } catch {}
+    }
+    return candidates[0];
   }
 
   function normalizeDeviceId(raw) {
@@ -1041,7 +1108,7 @@
       codePrefix = `${CODE_PREFIX}.E.${expiryCompact}`;
     }
 
-    const payloadBytes = new TextEncoder().encode(payloadText);
+    const payloadBytes = utf8ToBytes(payloadText);
     const sig64 = ed25519Sign(payloadBytes, seed32);
     const expectedPub = hexToBytes(EXPECTED_APP_PUBLIC_KEY_HEX);
     if (!ed25519Verify(sig64, payloadBytes, expectedPub)) {
@@ -1098,52 +1165,138 @@
     }
   }
 
+  function isLocalStorageWritable() {
+    try {
+      const probe = "__alkamel_ls_probe__";
+      localStorage.setItem(probe, "1");
+      localStorage.removeItem(probe);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function savePrivateKeyToBrowserStorage(hexKey) {
+    let savedToLocal = false;
+    try {
+      localStorage.setItem(STORAGE_KEY_PRIVKEY, hexKey);
+      savedToLocal = localStorage.getItem(STORAGE_KEY_PRIVKEY) === hexKey;
+    } catch {
+      savedToLocal = false;
+    }
+    try {
+      sessionStorage.setItem(STORAGE_KEY_PRIVKEY, hexKey);
+    } catch {}
+    return savedToLocal;
+  }
+
+  function loadPrivateKeyFromBrowserStorage() {
+    if (EMBEDDED_LOCAL_PRIV_HEX && EMBEDDED_LOCAL_PRIV_HEX.length === 64) {
+      return EMBEDDED_LOCAL_PRIV_HEX;
+    }
+    try {
+      const fromLocal = localStorage.getItem(STORAGE_KEY_PRIVKEY);
+      if (fromLocal) return fromLocal;
+    } catch {}
+    try {
+      const fromSession = sessionStorage.getItem(STORAGE_KEY_PRIVKEY);
+      if (fromSession) return fromSession;
+    } catch {}
+    return "";
+  }
+
   function updateVaultUI(verified, message) {
     const badge = el("vaultStatusBadge");
     const heroBadge = el("heroKeyStatus");
     const err = el("vaultError");
+    const dlBtn = el("downloadPersonalHtmlBtn");
+    const storageNote = el("vaultStorageNote");
     err.textContent = "";
+
+    if (!isLocalStorageWritable() && !EMBEDDED_LOCAL_PRIV_HEX) {
+      storageNote.style.display = "block";
+      storageNote.textContent = "ملاحظة: متصفحك يقيد الحفظ التلقائي (LocalStorage) عند فتح الملف محلياً. بعد إدخال المفتاح يمكنك الضغط على «تنزيل نسخة شخصية جاهزة» لحفظ نسخة تعمل مباشرة على جهازك دون إعادة إدخال المفتاح.";
+    } else {
+      storageNote.style.display = "none";
+    }
 
     if (verified) {
       badge.className = "pill pill-ok";
       badge.textContent = "متطابق 100% مع التطبيق ✓";
       heroBadge.textContent = "مفتاح Ed25519 جاهز ✓";
+      dlBtn.style.display = "inline-flex";
       el("vaultBody").classList.add("collapsed");
     } else if (message) {
       badge.className = "pill pill-err";
       badge.textContent = "مفتاح غير مطابق";
       heroBadge.textContent = "مفتاح غير مطابق ✕";
+      dlBtn.style.display = "none";
       err.textContent = message;
       el("vaultBody").classList.remove("collapsed");
     } else {
       badge.className = "pill pill-warn";
       badge.textContent = "غير مُعدّ بعد";
       heroBadge.textContent = "بانتظار المفتاح الخاص";
+      dlBtn.style.display = "none";
       el("vaultBody").classList.remove("collapsed");
     }
   }
 
-  function verifyAndActivatePrivateKey(rawKey, persist) {
-    const seed = parsePrivateKeySeed(rawKey);
+  function verifyAndActivatePrivateKey(rawKey, persist, silentIfIncomplete) {
+    const trimmed = String(rawKey || "").trim();
+    if (!trimmed) {
+      activeSeed32 = null;
+      updateVaultUI(false);
+      return false;
+    }
+    const seed = parsePrivateKeySeed(trimmed);
     if (!seed) {
       activeSeed32 = null;
-      updateVaultUI(false, "صيغة المفتاح الخاص غير صالحة — الصق Raw Hex (64 حرفاً) أو Base64 أو PKCS#8.");
+      if (!silentIfIncomplete) {
+        updateVaultUI(false, "صيغة المفتاح الخاص غير صالحة — الصق Raw Hex (64 حرفاً) أو Base64 أو PKCS#8.");
+      }
       return false;
     }
     const derivedPubHex = bytesToHex(ed25519GetPublicKey(seed));
     if (derivedPubHex !== EXPECTED_APP_PUBLIC_KEY_HEX) {
       activeSeed32 = null;
-      updateVaultUI(false, "هذا المفتاح الخاص لا يطابق المفتاح العام المضمّن داخل تطبيق «الكامل-مبيعات».");
+      if (!silentIfIncomplete) {
+        updateVaultUI(false, "هذا المفتاح الخاص لا يطابق المفتاح العام المضمّن داخل تطبيق «الكامل-مبيعات».");
+      }
       return false;
     }
     activeSeed32 = seed;
+    const cleanHex = bytesToHex(seed);
+    el("privateKeyInput").value = cleanHex;
     if (persist) {
-      try { localStorage.setItem(STORAGE_KEY_PRIVKEY, bytesToHex(seed)); } catch {}
+      savePrivateKeyToBrowserStorage(cleanHex);
     } else {
       try { localStorage.removeItem(STORAGE_KEY_PRIVKEY); } catch {}
+      try { sessionStorage.removeItem(STORAGE_KEY_PRIVKEY); } catch {}
     }
     updateVaultUI(true);
     return true;
+  }
+
+  function downloadPersonalReadyHtml() {
+    if (!activeSeed32) return;
+    const cleanHex = bytesToHex(activeSeed32);
+    const fullDoc = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+    const markerPattern = /const EMBEDDED_LOCAL_PRIV_HEX = "[0-9A-Fa-f]*";/;
+    if (!markerPattern.test(fullDoc)) {
+      showToast("تعذر إنشاء النسخة الشخصية في هذا المتصفح");
+      return;
+    }
+    const personalHtml = fullDoc.replace(
+      markerPattern,
+      `const EMBEDDED_LOCAL_PRIV_HEX = "${cleanHex}";`
+    );
+    downloadBlob(
+      "alkamel-sales-keygen-PRIVATE-DO-NOT-SHARE.html",
+      personalHtml,
+      "text/html;charset=utf-8"
+    );
+    showToast("تم تنزيل نسختك الشخصية الجاهزة — احتفظ بها سراً ولا تشاركها ✓");
   }
 
   function setLicenseType(type) {
@@ -1461,14 +1614,55 @@
   });
 
   el("saveKeyBtn").addEventListener("click", () => {
-    const ok = verifyAndActivatePrivateKey(el("privateKeyInput").value, el("rememberKeyCheckbox").checked);
-    if (ok) showToast("تم التحقق من المفتاح الخاص وحفظه محلياً ✓");
+    const ok = verifyAndActivatePrivateKey(el("privateKeyInput").value, el("rememberKeyCheckbox").checked, false);
+    if (ok) showToast("تم التحقق من المفتاح الخاص وتفعيله بنجاح ✓");
   });
+
+  // Auto-verify and activate immediately when the user pastes or types the Private Key
+  el("privateKeyInput").addEventListener("input", () => {
+    const raw = el("privateKeyInput").value;
+    if (raw.trim().length >= 43) {
+      const ok = verifyAndActivatePrivateKey(raw, el("rememberKeyCheckbox").checked, true);
+      if (ok) showToast("تم التعرف على المفتاح الخاص وتفعيله تلقائياً ✓");
+    } else if (!raw.trim()) {
+      activeSeed32 = null;
+      updateVaultUI(false);
+    }
+  });
+
+  el("privateKeyInput").addEventListener("paste", () => {
+    setTimeout(() => {
+      const raw = el("privateKeyInput").value;
+      if (raw.trim()) {
+        const ok = verifyAndActivatePrivateKey(raw, el("rememberKeyCheckbox").checked, false);
+        if (ok) showToast("تم التعرف على المفتاح الخاص وتفعيله تلقائياً ✓");
+      }
+    }, 0);
+  });
+
+  el("importKeyFileBtn").addEventListener("click", () => el("importKeyFileInput").click());
+  el("importKeyFileInput").addEventListener("change", async evt => {
+    const file = evt.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      el("privateKeyInput").value = text.trim();
+      const ok = verifyAndActivatePrivateKey(text, el("rememberKeyCheckbox").checked, false);
+      if (ok) showToast("تم استيراد المفتاح الخاص وتفعيله بنجاح ✓");
+    } catch {
+      showToast("تعذر قراءة ملف المفتاح");
+    } finally {
+      evt.target.value = "";
+    }
+  });
+
+  el("downloadPersonalHtmlBtn").addEventListener("click", downloadPersonalReadyHtml);
 
   el("clearKeyBtn").addEventListener("click", () => {
     activeSeed32 = null;
     el("privateKeyInput").value = "";
     try { localStorage.removeItem(STORAGE_KEY_PRIVKEY); } catch {}
+    try { sessionStorage.removeItem(STORAGE_KEY_PRIVKEY); } catch {}
     updateVaultUI(false);
     showToast("تم مسح المفتاح الخاص من المتصفح");
   });
@@ -1538,8 +1732,12 @@
     const formErr = el("formError");
     formErr.textContent = "";
 
+    if (!activeSeed32 && el("privateKeyInput").value.trim()) {
+      verifyAndActivatePrivateKey(el("privateKeyInput").value, el("rememberKeyCheckbox").checked, false);
+    }
+
     if (!activeSeed32) {
-      formErr.textContent = "يرجى إدخال المفتاح الخاص Ed25519 والتحقق منه أولاً في القسم (1).";
+      formErr.textContent = "يرجى لصق المفتاح الخاص Ed25519 في القسم (1) أولاً.";
       el("vaultBody").classList.remove("collapsed");
       return;
     }
@@ -1668,12 +1866,16 @@
   try {
     const savedTheme = localStorage.getItem(STORAGE_KEY_THEME) || "dark";
     applyTheme(savedTheme);
-    const savedPriv = localStorage.getItem(STORAGE_KEY_PRIVKEY);
-    if (savedPriv) {
-      el("privateKeyInput").value = savedPriv;
-      verifyAndActivatePrivateKey(savedPriv, true);
-    }
-  } catch {}
+  } catch {
+    applyTheme("dark");
+  }
+  const savedPriv = loadPrivateKeyFromBrowserStorage();
+  if (savedPriv) {
+    el("privateKeyInput").value = savedPriv;
+    verifyAndActivatePrivateKey(savedPriv, !EMBEDDED_LOCAL_PRIV_HEX, false);
+  } else {
+    updateVaultUI(false);
+  }
   loadLedger();
   renderLedger();
 })();

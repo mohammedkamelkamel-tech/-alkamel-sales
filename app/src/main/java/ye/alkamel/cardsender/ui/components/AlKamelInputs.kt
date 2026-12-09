@@ -186,7 +186,9 @@ fun AlKamelFilterChip(
         label = {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false
             )
         },
         leadingIcon = icon?.let {

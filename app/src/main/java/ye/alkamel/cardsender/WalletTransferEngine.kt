@@ -294,7 +294,12 @@ object WalletTransferEngine {
                         cardSim = noticeRoute.sim,
                         resolvedSubscriptionId = noticeRoute.subscriptionId,
                         operationUid = operationUid,
-                        noticeMessage = LoanManager.buildDeductionNoticeSms(outcome.deductedAmount, outcome.remainingAmount)
+                        noticeMessage = LoanManager.buildDeductionNoticeSms(
+                            context = app,
+                            deductedAmount = outcome.deductedAmount,
+                            remainingAmount = outcome.remainingAmount,
+                            phone = subscriber.phone
+                        )
                     )
                 } else {
                     // Resolve target delivery category & candidate cards:
@@ -490,6 +495,7 @@ object WalletTransferEngine {
                         )
                         when (claim) {
                             WalletClaimResult.Claimed -> {
+                                var combinedLoanCardMsg: String? = null
                                 val suffix = if (activeLoan != null && loanDeductedPlanned > 0) {
                                     val outcome = LoanManager.applyDeductionForReference(
                                         context = app,
@@ -503,9 +509,22 @@ object WalletTransferEngine {
                                     }
                                     val opLogId = OperationLog.start(app, outcome.deductedAmount, subscriber.phone, cardNumber, "wallet:$operationUid", cardSim)
                                     OperationLog.finish(app, opLogId, true, logNote)
-                                    LoanManager.buildRepaymentCardSuffix(outcome.deductedAmount, leftoverCredit)
+                                    combinedLoanCardMsg = LoanManager.buildCardWithLoanDeductionSms(
+                                        context = app,
+                                        cardAmount = deliveryCategory,
+                                        cardNumber = cardNumber,
+                                        deductedLoanAmount = outcome.deductedAmount,
+                                        phone = subscriber.phone,
+                                        remainingCredit = leftoverCredit
+                                    )
+                                    ""
                                 } else {
-                                    SubscriberCreditManager.buildCreditCardSuffix(leftoverCredit)
+                                    SubscriberCreditManager.buildCreditCardSuffix(
+                                        context = app,
+                                        remainingCredit = leftoverCredit,
+                                        phone = subscriber.phone,
+                                        cardAmount = deliveryCategory
+                                    )
                                 }
 
                                 if (inCreditFlow && (priorCredit > 0 || leftoverCredit > 0)) {
@@ -545,6 +564,7 @@ object WalletTransferEngine {
                                     cardSim = cardSim,
                                     resolvedSubscriptionId = resolvedSubId,
                                     operationUid = operationUid,
+                                    noticeMessage = combinedLoanCardMsg,
                                     messageSuffix = suffix
                                 )
                                 break

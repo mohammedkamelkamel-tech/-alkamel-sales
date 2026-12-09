@@ -83,6 +83,36 @@ object LoanManager {
         }
     }
 
+    /** Context-aware loan deduction SMS using the operator's saved Salafni templates. */
+    fun buildDeductionNoticeSms(
+        context: Context,
+        deductedAmount: Int,
+        remainingAmount: Int,
+        phone: String = ""
+    ): String = SalafniMessageTemplates.formatLoanDeductionNotice(
+        context = context,
+        deductedAmount = deductedAmount,
+        remainingAmount = remainingAmount,
+        phone = phone
+    )
+
+    /** Combined card delivery + loan deduction SMS using the operator's saved Salafni template. */
+    fun buildCardWithLoanDeductionSms(
+        context: Context,
+        cardAmount: Int,
+        cardNumber: String,
+        deductedLoanAmount: Int,
+        phone: String = "",
+        remainingCredit: Int = 0
+    ): String = SalafniMessageTemplates.formatCardWithLoanDeduction(
+        context = context,
+        cardAmount = cardAmount,
+        cardNumber = cardNumber,
+        deductedLoanAmount = deductedLoanAmount,
+        phone = phone,
+        remainingCredit = remainingCredit
+    )
+
     /** Suffix appended to a surplus card SMS when the transfer fully settled an active loan. */
     fun buildRepaymentCardSuffix(deductedAmount: Int, remainingCredit: Int = 0): String {
         val safeDeducted = deductedAmount.coerceAtLeast(0)

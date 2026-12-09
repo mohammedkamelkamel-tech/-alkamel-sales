@@ -123,6 +123,18 @@ object SubscriberCreditManager {
         }
     }
 
+    fun buildCreditCardSuffix(
+        context: Context,
+        remainingCredit: Int,
+        phone: String = "",
+        cardAmount: Int = 0
+    ): String = SalafniMessageTemplates.formatCreditRemainingSuffix(
+        context = context,
+        remainingCredit = remainingCredit,
+        phone = phone,
+        cardAmount = cardAmount
+    )
+
     /**
      * Atomically adds [surplusAmount] to [phone]'s saved credit balance for [refId].
      * Strictly idempotent: repeated calls with the same [refId] do nothing and return [alreadyApplied]=true.

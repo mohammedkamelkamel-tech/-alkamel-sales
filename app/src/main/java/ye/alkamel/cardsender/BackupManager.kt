@@ -523,6 +523,9 @@ object BackupManager {
             }
 
             CardStore.initializeFiles(context)
+            LoanManager.notifyExternalChange()
+            SubscriberCreditManager.notifyExternalChange()
+            SalafniMessageTemplates.notifyExternalChange()
             ContestManager.notifyExternalChange()
             runCatching { ContestManager.scheduleBackgroundSettlement(context) }
 

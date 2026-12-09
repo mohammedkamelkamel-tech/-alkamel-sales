@@ -188,7 +188,10 @@ class ManualLoanDeductionRobolectricTest {
         assertNotNull(sentText)
         assertTrue("Expected surplus card code in SMS: $sentText", sentText!!.contains("100778899"))
         assertTrue("Expected deducted 150 in SMS: $sentText", sentText.contains("150"))
-        assertTrue("Expected full repayment suffix in SMS: $sentText", sentText.contains("سداد كامل السلفة"))
+        assertTrue(
+            "Expected combined loan deduction wording in SMS: $sentText",
+            sentText.contains("تم خصم مبلغ السلفة 150 ريال من حوالتك")
+        )
     }
 
     @Test

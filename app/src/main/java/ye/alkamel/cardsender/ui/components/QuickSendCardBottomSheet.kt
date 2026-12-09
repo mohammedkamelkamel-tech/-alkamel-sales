@@ -832,7 +832,12 @@ object QuickCardDispatcher {
         }
         LoanManager.attachCard(context, loanId, card)
         return try {
-            val message = "شبكة الكامل - سلفة $amount ريال - رقم الكرت👇\n$card"
+            val message = ye.alkamel.cardsender.SalafniMessageTemplates.formatLoanCardDispatch(
+                context = context,
+                phone = phone,
+                amount = amount,
+                cardNumber = card
+            )
             val manager = SimRouting.smsManagerForSubscription(context, simResolution.subscriptionId)
             val parts = manager.divideMessage(message)
             val sentIntents = ArrayList<PendingIntent>(parts.size)
