@@ -1,7 +1,13 @@
 package ye.alkamel.cardsender.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -194,8 +205,9 @@ fun SubscriberEditorSheet(
     wallet: AutoWallet,
     editingSubscriber: WalletSubscriber?,
     onDismiss: () -> Unit,
-    onSave: (pastedMessage: String, phone: String) -> Unit
+    onSave: (pastedMessage: String, phone: String, fallbackContactName: String) -> Unit
 ) {
+    val context = LocalContext.current
     val ext = AlKamelTheme.colors
     var pastedMessage by remember(editingSubscriber) {
         mutableStateOf(editingSubscriber?.sourceMessage.orEmpty())
@@ -203,15 +215,124 @@ fun SubscriberEditorSheet(
     var phone by remember(editingSubscriber) {
         mutableStateOf(editingSubscriber?.phone.orEmpty())
     }
+    var pickedContactName by remember(editingSubscriber) {
+        mutableStateOf(
+            if (editingSubscriber != null && editingSubscriber.sourceMessage.isBlank()) {
+                editingSubscriber.extractedName
+            } else {
+                ""
+            }
+        )
+    }
+    var phoneFeedback by remember(editingSubscriber) { mutableStateOf<String?>(null) }
+    var phoneFeedbackIsError by remember(editingSubscriber) { mutableStateOf(false) }
+    var pendingContactIntent by remember { mutableStateOf<Intent?>(null) }
 
     val extracted = remember(pastedMessage, wallet.sampleMessage) {
         if (pastedMessage.isBlank()) null
         else WalletMessageParser.extractSubscriberFromMessage(wallet.sampleMessage, pastedMessage)
     }
 
+    fun applyPickedContactResult(data: Intent?, onSecurityError: (() -> Unit)?) {
+        try {
+            val info = SubscriberContactHelper.extractContactFromPickerResult(context, data)
+            if (!info.phone.isNullOrBlank()) {
+                phone = info.phone
+                val shouldUpdateName = extracted == null &&
+                    pastedMessage.isBlank() &&
+                    pickedContactName.isBlank() &&
+                    !info.displayName.isNullOrBlank()
+                if (shouldUpdateName) {
+                    pickedContactName = info.displayName!!
+                }
+                phoneFeedbackIsError = false
+                phoneFeedback = if (shouldUpdateName) {
+                    "تم جلب الرقم واسم المشترك (${info.displayName}) من جهات الاتصال"
+                } else {
+                    "تم جلب رقم الجوال من جهات الاتصال بنجاح"
+                }
+            } else {
+                phoneFeedbackIsError = true
+                phoneFeedback = "جهة الاتصال المختارة لا تحتوي على رقم جوال صالح؛ يمكنك لصق الرقم أو كتابته يدوياً"
+            }
+        } catch (_: SecurityException) {
+            if (onSecurityError != null) {
+                onSecurityError()
+            } else {
+                phoneFeedbackIsError = true
+                phoneFeedback = "يرجى منح صلاحية جهات الاتصال لقراءة الرقم، أو يمكنك لصقه أو كتابته يدوياً"
+            }
+        } catch (_: Exception) {
+            phoneFeedbackIsError = true
+            phoneFeedback = "تعذر قراءة الرقم من جهة الاتصال؛ يمكنك لصق الرقم أو كتابته يدوياً"
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val deferred = pendingContactIntent
+        pendingContactIntent = null
+        if (deferred != null) {
+            if (granted) {
+                applyPickedContactResult(deferred, onSecurityError = null)
+            } else {
+                phoneFeedbackIsError = true
+                phoneFeedback = "تم رفض صلاحية جهات الاتصال؛ يمكنك لصق الرقم من الحافظة أو كتابته يدوياً"
+            }
+        }
+    }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            applyPickedContactResult(result.data) {
+                pendingContactIntent = result.data
+                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }
+        }
+    }
+
+    fun launchContactPicker() {
+        phoneFeedback = null
+        phoneFeedbackIsError = false
+        for (intent in SubscriberContactHelper.buildContactPickerIntents()) {
+            try {
+                contactPickerLauncher.launch(intent)
+                return
+            } catch (_: Exception) {
+                // Try next picker intent
+            }
+        }
+        phoneFeedbackIsError = true
+        phoneFeedback = "لا يوجد تطبيق جهات اتصال متاح على هذا الجهاز؛ يمكنك اللصق أو الكتابة يدوياً"
+    }
+
+    fun pastePhoneFromClipboard() {
+        when (val pasted = SubscriberContactHelper.readPhoneFromClipboard(context)) {
+            is SubscriberContactHelper.ClipboardPasteResult.Success -> {
+                phone = pasted.phone
+                phoneFeedbackIsError = false
+                phoneFeedback = "تم لصق رقم الجوال من الحافظة"
+            }
+            SubscriberContactHelper.ClipboardPasteResult.Empty -> {
+                phoneFeedbackIsError = true
+                phoneFeedback = "الحافظة فارغة حالياً؛ انسخ رقم الجوال ثم اضغط لصق"
+            }
+            SubscriberContactHelper.ClipboardPasteResult.NoValidPhone -> {
+                phoneFeedbackIsError = true
+                phoneFeedback = "النص المنسوخ لا يحتوي على رقم جوال صالح (7 أرقام على الأقل)"
+            }
+        }
+    }
+
+    val usingContactFallbackName = extracted == null && pastedMessage.isBlank() && pickedContactName.isNotBlank()
+    val hasValidSubscriberName = extracted != null || usingContactFallbackName
+
     AlKamelBottomSheet(
         title = if (editingSubscriber == null) "إضافة مشترك جديد" else "تعديل بيانات المشترك",
-        subtitle = "محفظة: ${wallet.name} • ألصق رسالة الحوالة كاملة ليتم استخراج اسم المشترك تلقائياً دون كتابة يدوية.",
+        subtitle = "محفظة: ${wallet.name} • ألصق رسالة الحوالة كاملة لاستخراج الاسم تلقائياً، واختر رقم الجوال من جهات الاتصال أو ألصقه مباشرة.",
         onDismiss = onDismiss
     ) {
         AlKamelTextField(
@@ -225,20 +346,22 @@ fun SubscriberEditorSheet(
             tag = "subscriber_message_input"
         )
 
-        // Read-only automatic name extraction preview (no manual name entry!)
+        // Automatic name extraction preview (with optional contact name fallback if no message pasted yet)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(AlKamelRadius.md),
             color = when {
-                pastedMessage.isBlank() -> MaterialTheme.colorScheme.surfaceVariant
                 extracted != null -> ext.successContainer
+                usingContactFallbackName -> ext.brandBlue.copy(alpha = if (ext.isDark) 0.14f else 0.09f)
+                pastedMessage.isBlank() -> MaterialTheme.colorScheme.surfaceVariant
                 else -> ext.dangerContainer
             },
             border = BorderStroke(
                 1.dp,
                 when {
-                    pastedMessage.isBlank() -> ext.cardBorder
                     extracted != null -> ext.successStroke
+                    usingContactFallbackName -> ext.brandBlue.copy(alpha = 0.40f)
+                    pastedMessage.isBlank() -> ext.cardBorder
                     else -> ext.dangerStroke
                 }
             )
@@ -255,28 +378,44 @@ fun SubscriberEditorSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "اسم المشترك المستخرج تلقائياً",
+                        text = if (usingContactFallbackName) "اسم المشترك (من جهات الاتصال)" else "اسم المشترك المستخرج تلقائياً",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (extracted != null) {
                         AlKamelBadge(label = "تم الاستخراج", tone = BadgeTone.SUCCESS, showDot = false)
+                    } else if (usingContactFallbackName) {
+                        AlKamelBadge(label = "من جهات الاتصال", tone = BadgeTone.INFO, showDot = false)
                     }
                 }
                 when {
-                    pastedMessage.isBlank() -> {
-                        Text(
-                            text = "بانتظار لصق رسالة الحوالة لاستخراج الاسم تلقائياً…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     extracted != null -> {
                         Text(
                             text = extracted.senderName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = ext.success
+                        )
+                    }
+                    usingContactFallbackName -> {
+                        Text(
+                            text = pickedContactName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ext.brandBlue,
+                            modifier = Modifier.testTag("subscriber_contact_name_preview")
+                        )
+                        Text(
+                            text = "تم جلب الاسم من جهة الاتصال؛ وعند لصق رسالة الحوالة سيُعتمد الاسم المستخرج من الرسالة تلقائياً.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    pastedMessage.isBlank() -> {
+                        Text(
+                            text = "بانتظار لصق رسالة الحوالة لاستخراج الاسم تلقائياً أو اختيار جهة اتصال…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     else -> {
@@ -290,26 +429,113 @@ fun SubscriberEditorSheet(
             }
         }
 
-        AlKamelTextField(
-            value = phone,
-            onValueChange = { phone = it },
-            label = "رقم جوال المشترك (لإرسال رقم الكرت)",
-            placeholder = "مثال: 772072056",
-            leadingIcon = AlKamelIcons.SmsTemplate,
-            forceLtrContent = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            tag = "subscriber_phone_input"
-        )
+        // Phone Input + Quick Contacts Picker & Clipboard Paste Actions
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AlKamelTextField(
+                    value = phone,
+                    onValueChange = {
+                        phone = it
+                        phoneFeedback = null
+                        phoneFeedbackIsError = false
+                    },
+                    label = "رقم جوال المشترك (لإرسال رقم الكرت)",
+                    placeholder = "مثال: 772072056",
+                    leadingIcon = AlKamelIcons.SmsTemplate,
+                    forceLtrContent = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.weight(1f),
+                    tag = "subscriber_phone_input"
+                )
+
+                Surface(
+                    onClick = { launchContactPicker() },
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .size(width = 50.dp, height = 56.dp)
+                        .testTag("subscriber_pick_contact_btn"),
+                    shape = RoundedCornerShape(AlKamelRadius.md),
+                    color = ext.brandBlue.copy(alpha = if (ext.isDark) 0.18f else 0.11f),
+                    border = BorderStroke(1.dp, ext.brandBlue.copy(alpha = if (ext.isDark) 0.45f else 0.35f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Contacts,
+                            contentDescription = "اختيار من جهات الاتصال",
+                            tint = ext.brandBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { pastePhoneFromClipboard() },
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .size(width = 50.dp, height = 56.dp)
+                        .testTag("subscriber_paste_phone_btn"),
+                    shape = RoundedCornerShape(AlKamelRadius.md),
+                    color = ext.brandOrange.copy(alpha = if (ext.isDark) 0.18f else 0.11f),
+                    border = BorderStroke(1.dp, ext.brandOrange.copy(alpha = if (ext.isDark) 0.45f else 0.35f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = "لصق الرقم من الحافظة",
+                            tint = ext.brandOrange,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!phoneFeedback.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .testTag("subscriber_phone_feedback"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (phoneFeedbackIsError) AlKamelIcons.Warning else AlKamelIcons.Success,
+                        contentDescription = null,
+                        tint = if (phoneFeedbackIsError) ext.danger else ext.success,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = phoneFeedback!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (phoneFeedbackIsError) ext.danger else ext.success
+                    )
+                }
+            } else {
+                Text(
+                    text = "اختر من جهات الاتصال، أو الصق الرقم من الحافظة بنقرة واحدة، أو اكتبه يدوياً.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.textMuted,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(AlKamelSpacing.xxs))
 
         AlKamelPrimaryButton(
             text = "حفظ المشترك",
             icon = AlKamelIcons.Success,
-            enabled = extracted != null && WalletMessageParser.normalizePhone(phone).length >= 7,
+            enabled = hasValidSubscriberName && WalletMessageParser.normalizePhone(phone).length >= 7,
             modifier = Modifier.fillMaxWidth(),
             tag = "subscriber_save_btn",
-            onClick = { onSave(pastedMessage, phone) }
+            onClick = { onSave(pastedMessage, phone, pickedContactName) }
         )
     }
 }

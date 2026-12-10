@@ -412,12 +412,13 @@ fun AutoWalletsScreen(
             wallet = walletForSub,
             editingSubscriber = editingSubscriber,
             onDismiss = { showSubscriberEditor = false },
-            onSave = { pastedMessage, phone ->
+            onSave = { pastedMessage, phone, fallbackContactName ->
                 viewModel.saveSubscriber(
                     wallet = walletForSub,
                     editingId = editingSubscriber?.id,
                     pastedMessage = pastedMessage,
-                    phone = phone
+                    phone = phone,
+                    fallbackName = fallbackContactName
                 ) { outcome ->
                     Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
                     if (outcome.success) {

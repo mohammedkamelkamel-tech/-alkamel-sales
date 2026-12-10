@@ -218,10 +218,29 @@ class AutoWalletsViewModel(application: Application) : AndroidViewModel(applicat
         editingId: Long?,
         pastedMessage: String,
         phone: String,
+        fallbackName: String = "",
         onDone: (ActionOutcome) -> Unit
     ) {
-        val parsed = WalletMessageParser.extractSubscriberFromMessage(wallet.sampleMessage, pastedMessage)
-        if (parsed == null) {
+        val parsed = if (pastedMessage.isNotBlank()) {
+            WalletMessageParser.extractSubscriberFromMessage(wallet.sampleMessage, pastedMessage)
+        } else {
+            null
+        }
+        val effectiveName: String
+        val effectiveNormalizedName: String
+        if (parsed != null) {
+            effectiveName = parsed.senderName
+            effectiveNormalizedName = parsed.normalizedName
+        } else if (pastedMessage.isBlank() && fallbackName.isNotBlank()) {
+            val cleaned = WalletMessageParser.cleanDisplayName(fallbackName)
+            val normalized = WalletMessageParser.normalizeArabicName(cleaned)
+            if (normalized.isBlank()) {
+                onDone(ActionOutcome(false, "تعذر قراءة اسم المشترك؛ ألصق رسالة حوالة كاملة مطابقة لصيغة المحفظة"))
+                return
+            }
+            effectiveName = cleaned
+            effectiveNormalizedName = normalized
+        } else {
             onDone(
                 ActionOutcome(
                     false,
@@ -239,28 +258,28 @@ class AutoWalletsViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 AutoWalletDb(getApplication()).use { db ->
-                    if (db.hasSubscriberNameConflict(wallet.id, parsed.normalizedName, excludeSubscriberId = editingId)) {
+                    if (db.hasSubscriberNameConflict(wallet.id, effectiveNormalizedName, excludeSubscriberId = editingId)) {
                         return@use ActionOutcome(
                             false,
-                            "المشترك «${parsed.senderName}» مسجل مسبقاً في هذه المحفظة"
+                            "المشترك «$effectiveName» مسجل مسبقاً في هذه المحفظة"
                         )
                     }
                     if (editingId == null) {
                         db.insertSubscriber(
                             walletId = wallet.id,
-                            extractedName = parsed.senderName,
+                            extractedName = effectiveName,
                             phone = cleanPhone,
                             sourceMessage = pastedMessage
                         )
-                        ActionOutcome(true, "تم حفظ المشترك «${parsed.senderName}» بنجاح")
+                        ActionOutcome(true, "تم حفظ المشترك «$effectiveName» بنجاح")
                     } else {
                         db.updateSubscriber(
                             subscriberId = editingId,
-                            extractedName = parsed.senderName,
+                            extractedName = effectiveName,
                             phone = cleanPhone,
                             sourceMessage = pastedMessage
                         )
-                        ActionOutcome(true, "تم تحديث بيانات المشترك «${parsed.senderName}»")
+                        ActionOutcome(true, "تم تحديث بيانات المشترك «$effectiveName»")
                     }
                 }
             }
