@@ -403,46 +403,13 @@ class SmsReceiver : BroadcastReceiver() {
                 return true
             }
 
-            // A low-value transfer for which this SIM has no matching denomination
-            // or no card in stock receives one configurable notice per resolved mobile,
-            // EXCEPT when the subscriber has an active loan or a saved credit balance
-            // (both must be routed to CardQueueProcessor to settle/accumulate cleanly).
-            val activeLoan = LoanManager.active(context, destination)
-            val savedCredit = SubscriberCreditManager.balance(context, destination)
-            val activeLoanAmount = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
-            val expectedDeliveryAmount = if (activeLoan != null) {
-                (amount - activeLoanAmount).coerceAtLeast(0)
-            } else {
-                amount
-            }
-            val stockAvailable = expectedDeliveryAmount == 0 ||
-                (categories.contains(expectedDeliveryAmount) && CardStore.count(context, expectedDeliveryAmount, sim) > 0)
-            // With an outstanding loan or saved credit balance, always queue the transaction:
-            // the queue processor settles debt, saves any surplus as credit without pending/SMS,
-            // or combines saved credit + transfer to deliver the completed card automatically.
-            if (!stockAvailable && activeLoan == null && savedCredit <= 0) {
-                if (amount < 500 && UnavailableCardManager.isEnabled(context)) {
-                    UnavailableCardManager.sendOnce(context, destination, amount, sim, subscriptionId, amount)
-                    OperationLog.review(
-                        context,
-                        amount,
-                        destination,
-                        "${prefixNote}لا توجد فئة/كرت متوفر حالياً لفئة $amount ريال (${SimRouting.label(sim)}) — تم تفعيل إشعار الكروت غير المتوفرة؛ يمكنك إعادة الإرسال عند توفر الكرت",
-                        body,
-                        sim
-                    )
-                } else {
-                    val reason = if (amount >= 500) "لا توجد فئة/كرت مطابق؛ لم يُرسل إشعار لأن المبلغ 500 ريال أو أكثر"
-                    else "لا توجد فئة/كرت مطابق، وخدمة إشعار الكروت غير المتوفرة متوقفة"
-                    OperationLog.review(context, amount, destination, "$prefixNote$reason", body, sim)
-                }
-                SmsDedup.markProcessed(context, fingerprint)
-                return true
-            }
-
-            // لا نرسل مباشرة من مستقبل الرسائل.
-            // نضع عملية البيع في طابور دائم أولاً، ثم يتولى المعالج إرسالها بالتسلسل.
-            // هذا يمنع فقدان الحوالة أثناء وضع الصيانة ويمنع تداخل عمليتي إرسال.
+            // Every valid transfer (with or without an active loan or prior credit) is routed
+            // into PendingQueue so CardQueueProcessor handles:
+            // 1) Active loan deduction and post-loan surplus accumulation,
+            // 2) Direct card delivery when stock matches the transfer amount, and
+            // 3) Generalized partial credit accumulation for non-loan transfers when no
+            //    in-stock card category matches yet (auto-dispensing once cumulative transfers
+            //    reach an available denomination, and clearly logging accumulated balance in REVIEW).
             val queued = PendingQueue.enqueue(
                 context,
                 fingerprint,

@@ -150,32 +150,42 @@ object CardQueueProcessor {
                 }
             }
 
-            // Surplus Credit Balance Accumulation & Card Completion:
-            // Triggered whenever a transfer either repaid a loan with remaining surplus OR
-            // the subscriber already holds a saved credit balance from a prior transfer.
+            // Partial & Surplus Credit Balance Accumulation + Automatic Card Completion:
+            // Applies whenever there is no remaining active loan and transferAfterLoan > 0, AND either:
+            // 1) A loan was just settled with remaining surplus (repaymentApplied), OR
+            // 2) The subscriber already holds a saved partial/credit balance (priorCredit > 0), OR
+            // 3) A regular non-loan transfer does not match any available in-stock card category
+            //    (bestCardAmount == null) — saved as pending partial credit to accumulate with
+            //    subsequent transfers until an available in-stock denomination is completed.
             val normalizedSim = SimRouting.normalizeSim(pending.sim)
             if (!creditSettledAlready) {
                 val priorCredit = SubscriberCreditManager.balance(context, pending.phone)
                 val transferAfterLoan = deliveryAmount.coerceAtLeast(0)
                 val availablePool = priorCredit + transferAfterLoan
-                val inCreditFlow = remainingLoanAfter == 0 &&
-                    transferAfterLoan > 0 &&
-                    (repaymentApplied || priorCredit > 0)
-
-                if (inCreditFlow && availablePool > 0) {
-                    val bestCardAmount = SubscriberCreditManager.findBestDeliverableCategory(
+                val bestCardAmount = if (remainingLoanAfter == 0 && transferAfterLoan > 0 && availablePool > 0) {
+                    SubscriberCreditManager.findBestDeliverableCategory(
                         context = context,
                         availableAmount = availablePool,
                         sim = normalizedSim
                     )
+                } else {
+                    null
+                }
+                val inCreditFlow = remainingLoanAfter == 0 &&
+                    transferAfterLoan > 0 &&
+                    (repaymentApplied || priorCredit > 0 || bestCardAmount == null)
+
+                if (inCreditFlow && availablePool > 0) {
                     if (bestCardAmount == null) {
-                        // Surplus does not yet complete any available card denomination:
-                        // save as subscriber credit balance immediately, do NOT keep pending in queue,
-                        // and do NOT send any SMS.
-                        val creditNote = if (repaymentApplied) {
-                            "سداد السلفة ($deductedLoanAmount ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الإجمالي: $availablePool ريال)"
-                        } else {
-                            "تجميع رصيد دائن: إضافة $transferAfterLoan ريال إلى الرصيد السابق ($priorCredit ريال) • الإجمالي: $availablePool ريال"
+                        // Accumulated pool does not yet match any available in-stock card denomination:
+                        // save transferAfterLoan into SubscriberCreditManager immediately and remove from PendingQueue.
+                        val creditNote = when {
+                            repaymentApplied ->
+                                "سداد السلفة ($deductedLoanAmount ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الإجمالي: $availablePool ريال)"
+                            priorCredit > 0 ->
+                                "تجميع رصيد جزئي: إضافة $transferAfterLoan ريال إلى الرصيد السابق ($priorCredit ريال) • الرصيد المتراكم: $availablePool ريال (بانتظار اكتمال فئة كرت متاحة)"
+                            else ->
+                                "حفظ مبلغ جزئي $transferAfterLoan ريال كرصيد معلّق للمشترك (الرصيد المتراكم: $availablePool ريال) • بانتظار اكتمال فئة كرت متاحة"
                         }
                         val creditOutcome = SubscriberCreditManager.addCreditForReference(
                             context = context,
@@ -191,18 +201,37 @@ object CardQueueProcessor {
                             OperationLog.markQueueReview(context, pending.id, reason)
                             continue
                         }
-                        val opLogNote = if (repaymentApplied) {
-                            "سداد السلفة ($deductedLoanAmount ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الرصيد الدائن: ${creditOutcome.newBalance} ريال) • بدون إرسال SMS"
+                        if (repaymentApplied) {
+                            val opLogNote = "سداد السلفة ($deductedLoanAmount ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الرصيد الدائن: ${creditOutcome.newBalance} ريال) • بدون إرسال SMS"
+                            val opId = OperationLog.start(context, pending.originalAmount, pending.phone, "", pending.id, normalizedSim)
+                            OperationLog.finish(context, opId, true, opLogNote)
                         } else {
-                            "تجميع رصيد دائن: إضافة $transferAfterLoan ريال (الرصيد الدائن: ${creditOutcome.newBalance} ريال) • بانتظار اكتمال فئة كرت"
+                            // Optional one-time unavailable-card notice for low-value transfers if enabled by operator.
+                            if (pending.originalAmount < 500 && UnavailableCardManager.isEnabled(context)) {
+                                UnavailableCardManager.sendOnce(
+                                    context,
+                                    pending.phone,
+                                    creditOutcome.newBalance,
+                                    normalizedSim,
+                                    pending.subscriptionId,
+                                    pending.originalAmount
+                                )
+                            }
+                            val reviewReason = buildString {
+                                if (priorCredit > 0) {
+                                    append("تم تجميع مبلغ جزئي $transferAfterLoan ريال مع الرصيد السابق ($priorCredit ريال) — الرصيد المتراكم للمشترك: ${creditOutcome.newBalance} ريال")
+                                } else {
+                                    append("تم حفظ مبلغ جزئي $transferAfterLoan ريال كرصيد معلّق للمشترك — الرصيد المتراكم: ${creditOutcome.newBalance} ريال")
+                                }
+                                append(" • لم يُصرف كرت بعد لعدم توفر فئة كرت متاحة في مخزون ${SimRouting.label(normalizedSim)} تطابق ${creditOutcome.newBalance} ريال؛ سيتم التجميع والصرف تلقائياً عند اكتمال فئة متاحة")
+                            }
+                            OperationLog.review(context, pending.originalAmount, pending.phone, reviewReason, "", normalizedSim)
                         }
-                        val opId = OperationLog.start(context, pending.originalAmount, pending.phone, "", pending.id, normalizedSim)
-                        OperationLog.finish(context, opId, true, opLogNote)
                         SmsDedup.markProcessed(context, pending.fingerprint)
                         PendingQueue.remove(context, pending.id)
                         android.util.Log.i(
                             "AlKamelCardSender",
-                            "Surplus saved as subscriber credit (no pending, no SMS): phone=${pending.phone} added=$transferAfterLoan newBalance=${creditOutcome.newBalance}"
+                            "Partial/surplus amount saved as subscriber credit (no pending): phone=${pending.phone} added=$transferAfterLoan newBalance=${creditOutcome.newBalance} loanRepaid=$repaymentApplied"
                         )
                         continue
                     } else {
@@ -503,6 +532,65 @@ object CardQueueProcessor {
         val simRoute = SimRouting.resolveForSending(app, sim, android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID)
         if (!simRoute.isValid) {
             return CardSendResult(false, simRoute.errorMessage ?: "تعذر تحديد ${SimRouting.label(sim)} للإرسال")
+        }
+
+        // Guard against double-crediting when reprocessing a REVIEW entry whose amount was already
+        // saved into SubscriberCreditManager as accumulated partial credit.
+        if (op.error.contains("الرصيد المتراكم")) {
+            val savedBalance = SubscriberCreditManager.balance(app, cleanPhone)
+            if (savedBalance <= 0) {
+                return CardSendResult(
+                    false,
+                    "تم استهلاك الرصيد المتراكم لهذه الحوالة مسبقاً ضمن عملية صرف كرت مكتملة؛ لا يمكن إعادة إضافتها مرتين"
+                )
+            }
+            val readyCategory = SubscriberCreditManager.findBestDeliverableCategory(app, savedBalance, simRoute.sim)
+                ?: return CardSendResult(
+                    false,
+                    "المبلغ محفوظ بالفعل ضمن رصيد المشترك المتراكم ($savedBalance ريال)، ولا توجد فئة كرت متاحة في مخزون ${SimRouting.label(simRoute.sim)} تطابقه حالياً؛ سيُصرف تلقائياً عند اكتمال فئة متاحة أو عبر تبويب الأرصدة الدائنة"
+                )
+            val leftover = (savedBalance - readyCategory).coerceAtLeast(0)
+            val fingerprint = "reprocess_credit:${op.id}:${System.currentTimeMillis()}"
+            val queued = PendingQueue.enqueue(
+                context = app,
+                fingerprint = fingerprint,
+                amount = readyCategory,
+                phone = cleanPhone,
+                sim = simRoute.sim,
+                subscriptionId = simRoute.subscriptionId
+            )
+            if (!queued) {
+                return CardSendResult(false, "تعذر إضافة عملية صرف الرصيد إلى الطابور")
+            }
+            val created = PendingQueue.pending(app).lastOrNull { it.fingerprint == fingerprint }
+                ?: return CardSendResult(false, "تعذر العثور على طلب الصرف في الطابور")
+            val settled = SubscriberCreditManager.settleCombinedForReference(
+                context = app,
+                phone = cleanPhone,
+                refId = created.id,
+                transferAfterLoan = 0,
+                deliveredCardAmount = readyCategory,
+                sim = simRoute.sim,
+                note = "صرف كرت $readyCategory ريال من الرصيد المتراكم ($savedBalance ريال) عبر إعادة المعالجة"
+            )
+            if (!settled.applied) {
+                PendingQueue.remove(app, created.id)
+                return CardSendResult(false, "تعذر خصم الرصيد المتراكم للمشترك؛ لم يتم صرف الكرت")
+            }
+            PendingQueue.applyCreditSettlement(app, created.id, readyCategory, savedBalance, leftover)
+            PendingQueue.allow(app, created.id)
+            OperationLog.updateStatus(
+                app,
+                op.id,
+                "PROCESSING",
+                "تم صرف الرصيد المتراكم ($readyCategory ريال -> $cleanPhone عبر ${SimRouting.label(simRoute.sim)})"
+            )
+            if (drainSynchronously) {
+                processBlocking(app)
+            } else {
+                process(app)
+            }
+            return CardSendResult(true)
         }
 
         val fingerprint = "reprocess:${op.id}:${System.currentTimeMillis()}"

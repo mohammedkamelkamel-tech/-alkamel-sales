@@ -338,22 +338,28 @@ object WalletTransferEngine {
                         )
                     }
                 } else {
-                    // Resolve target delivery category & candidate cards:
-                    // In credit/surplus flow, find exact match or largest deliverable category <= availablePool.
-                    val resolvedSelection = if (inCreditFlow) {
-                        findBestWalletCandidatesForPool(app, db, availablePool, sim)
-                    } else {
-                        val direct = listAvailableCandidateCards(app, db, transferAfterLoan, sim)
-                        if (direct.isNotEmpty()) transferAfterLoan to direct else null
-                    }
+                    // Resolve target delivery category & candidate cards using the exact combined pool
+                    // (priorCredit + transferAfterLoan) so both loan surpluses AND non-loan partial
+                    // transfers seamlessly accumulate and dispense once an available denomination is reached.
+                    val resolvedSelection = findBestWalletCandidatesForPool(app, db, availablePool, sim)
+                    val effectiveCreditFlow = loanRemainingAfterPlanned == 0 &&
+                        transferAfterLoan > 0 &&
+                        (inCreditFlow || resolvedSelection == null)
 
-                    // Branch B: Credit/surplus flow where availablePool does NOT yet complete any in-stock card:
-                    // settle any active loan, save surplus as subscriber credit balance, do NOT pend and do NOT send SMS.
-                    if (inCreditFlow && resolvedSelection == null) {
-                        val noteSummary = if (activeLoan != null && loanDeductedPlanned > 0) {
-                            "سداد السلفة ($loanDeductedPlanned ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الرصيد الدائن: $availablePool ريال) • بدون إرسال SMS"
-                        } else {
-                            "تجميع رصيد دائن: إضافة $transferAfterLoan ريال (الرصيد الدائن: $availablePool ريال) • بانتظار اكتمال فئة كرت"
+                    // Branch B: No available in-stock card category matches availablePool yet.
+                    // - If an active loan was settled with surplus -> record SUCCESS, settle loan, save surplus silently.
+                    // - If NO active loan (regular non-loan partial transfer) -> record NO_CARD_FOUND with the exact
+                    //   accumulated balance & reason, save transferAfterLoan into SubscriberCreditManager, and record
+                    //   clearly in OperationLog.review so the operator sees why no card was dispensed yet.
+                    if (effectiveCreditFlow && resolvedSelection == null) {
+                        val isLoanSurplus = activeLoan != null && loanDeductedPlanned > 0
+                        val noteSummary = when {
+                            isLoanSurplus ->
+                                "سداد السلفة ($loanDeductedPlanned ريال) وحفظ فائض $transferAfterLoan ريال كرصيد دائن (الرصيد الدائن: $availablePool ريال) • بدون إرسال SMS"
+                            priorCredit > 0 ->
+                                "تم تجميع مبلغ جزئي $transferAfterLoan ريال مع الرصيد السابق ($priorCredit ريال) — الرصيد المتراكم للمشترك: $availablePool ريال • لا توجد فئة كرت متاحة في المخزون تطابق $availablePool ريال بعد؛ سيتم التجميع والصرف تلقائياً عند اكتمال فئة متاحة"
+                            else ->
+                                "تم حفظ مبلغ جزئي $transferAfterLoan ريال كرصيد معلّق للمشترك — الرصيد المتراكم: $availablePool ريال • لا توجد فئة كرت متاحة في المخزون تطابق $availablePool ريال بعد؛ سيتم التجميع والصرف تلقائياً عند اكتمال فئة متاحة"
                         }
                         val claimed = db.claimAndRecordNonSendingOperation(
                             walletId = wallet.id,
@@ -367,22 +373,22 @@ object WalletTransferEngine {
                                 subscriberName = subscriber.extractedName,
                                 subscriberPhone = subscriber.phone,
                                 transferAmount = parsed.amount,
-                                cardCategory = 0,
+                                cardCategory = if (isLoanSurplus) 0 else availablePool,
                                 cardNumber = "",
                                 remainingBalance = parsed.remainingBalance.orEmpty(),
                                 senderAddress = senderDisplay,
                                 rawMessage = rawBody,
                                 sim = sim,
-                                status = WalletOperationStatus.SUCCESS,
+                                status = if (isLoanSurplus) WalletOperationStatus.SUCCESS else WalletOperationStatus.NO_CARD_FOUND,
                                 failureReason = noteSummary,
                                 timestamp = effectiveTimestamp
                             )
                         )
                         if (!claimed) {
-                            Log.w(TAG, "Duplicate wallet credit surplus blocked atomically (uid=$transferUid)")
+                            Log.w(TAG, "Duplicate wallet partial/surplus credit blocked atomically (uid=$transferUid)")
                             return true
                         }
-                        if (activeLoan != null && loanDeductedPlanned > 0) {
+                        if (isLoanSurplus) {
                             LoanManager.applyDeductionForReference(
                                 context = app,
                                 phone = subscriber.phone,
@@ -398,11 +404,15 @@ object WalletTransferEngine {
                             sim = sim,
                             note = noteSummary
                         )
-                        val opLogId = OperationLog.start(app, cardCategory, subscriber.phone, "", "wallet:$operationUid", sim)
-                        OperationLog.finish(app, opLogId, true, noteSummary)
+                        if (isLoanSurplus) {
+                            val opLogId = OperationLog.start(app, cardCategory, subscriber.phone, "", "wallet:$operationUid", sim)
+                            OperationLog.finish(app, opLogId, true, noteSummary)
+                        } else {
+                            OperationLog.review(app, cardCategory, subscriber.phone, noteSummary, rawBody, sim)
+                        }
                         Log.i(
                             TAG,
-                            "Wallet surplus saved as credit (no pending, no SMS): phone=${subscriber.phone} added=$transferAfterLoan newBalance=${creditOutcome.newBalance}"
+                            "Wallet partial/surplus saved as credit: phone=${subscriber.phone} added=$transferAfterLoan newBalance=${creditOutcome.newBalance} loanSurplus=$isLoanSurplus"
                         )
                         return true
                     }
@@ -848,6 +858,15 @@ object WalletTransferEngine {
                 }
 
                 val existingCard = op.cardNumber.trim()
+                val isSavedPartialCreditOp = op.status == WalletOperationStatus.NO_CARD_FOUND &&
+                    existingCard.isBlank() &&
+                    op.failureReason.contains("الرصيد المتراكم")
+                if (isSavedPartialCreditOp) {
+                    val savedCredit = SubscriberCreditManager.balance(app, op.subscriberPhone)
+                    if (savedCredit < op.cardCategory) {
+                        return@synchronized "تم استهلاك الرصيد المتراكم لهذه الحوالة مسبقاً ضمن عملية صرف كرت مكتملة؛ لا يمكن إعادة صرفها مرتين"
+                    }
+                }
                 val resolvedCardAndSim: Pair<String, Int>? = if (existingCard.isNotBlank()) {
                     existingCard to SimRouting.normalizeSim(op.sim)
                 } else {
@@ -870,6 +889,18 @@ object WalletTransferEngine {
                 )
                 if (!prepared) {
                     return@synchronized "تعذر تجهيز الكرت لإعادة الإرسال (قد يكون محجوزاً أو مستهلكاً بالفعل)"
+                }
+
+                if (isSavedPartialCreditOp) {
+                    SubscriberCreditManager.settleCombinedForReference(
+                        context = app,
+                        phone = op.subscriberPhone,
+                        refId = "wallet_resend:${op.operationUid}",
+                        transferAfterLoan = 0,
+                        deliveredCardAmount = op.cardCategory,
+                        sim = route.sim,
+                        note = "صرف كرت ${op.cardCategory} ريال من الرصيد المتراكم عبر إعادة الإرسال الفوري"
+                    )
                 }
 
                 targetPhone = op.subscriberPhone
