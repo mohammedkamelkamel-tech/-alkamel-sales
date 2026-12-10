@@ -58,15 +58,66 @@ object OperationLog {
         read(context).filter { it.status == "PROCESSING" && (sim == null || it.sim == (if (sim == 2) 2 else 1)) }.asReversed()
 
     @Synchronized
+    fun startOrReuseForQueue(
+        context: Context,
+        amount: Int,
+        phone: String,
+        card: String,
+        queueId: String,
+        sim: Int = 1,
+        note: String = ""
+    ): String {
+        if (queueId.isBlank()) return start(context, amount, phone, card, queueId, sim)
+        val rows = read(context).toMutableList()
+        val existingIdx = rows.indexOfLast { it.queueId == queueId && it.status != "SUCCESS" }
+        if (existingIdx >= 0) {
+            val existing = rows[existingIdx]
+            rows[existingIdx] = existing.copy(
+                status = "PROCESSING",
+                amount = amount,
+                phone = clean(phone),
+                card = clean(card).ifBlank { existing.card },
+                error = clean(note),
+                sim = if (sim == 2) 2 else 1
+            )
+            write(context, rows)
+            return existing.id
+        }
+        return start(context, amount, phone, card, queueId, sim)
+    }
+
+    @Synchronized
     fun pendingForQueue(context: Context, queueId: String): Operation? =
         read(context).lastOrNull { it.status == "PROCESSING" && it.queueId == queueId }
 
     @Synchronized
+    fun findById(context: Context, id: String): Operation? =
+        read(context).lastOrNull { it.id == id }
+
+    @Synchronized
+    fun markQueueRetry(context: Context, queueId: String, reason: String) {
+        val rows = read(context).toMutableList()
+        val index = rows.indexOfLast { it.queueId == queueId && it.status != "SUCCESS" }
+        if (index < 0) return
+        rows[index] = rows[index].copy(status = "PROCESSING", error = clean(reason))
+        write(context, rows)
+    }
+
+    @Synchronized
     fun markQueueReview(context: Context, queueId: String, reason: String) {
         val rows = read(context).toMutableList()
-        val index = rows.indexOfLast { it.status == "PROCESSING" && it.queueId == queueId }
+        val index = rows.indexOfLast { it.queueId == queueId && (it.status == "PROCESSING" || it.status == "REVIEW") }
         if (index < 0) return
         rows[index] = rows[index].copy(status = "REVIEW", error = clean(reason))
+        write(context, rows)
+    }
+
+    @Synchronized
+    fun updateStatus(context: Context, id: String, status: String, error: String = "") {
+        val rows = read(context).toMutableList()
+        val index = rows.indexOfFirst { it.id == id }
+        if (index < 0) return
+        rows[index] = rows[index].copy(status = status, error = clean(error))
         write(context, rows)
     }
 

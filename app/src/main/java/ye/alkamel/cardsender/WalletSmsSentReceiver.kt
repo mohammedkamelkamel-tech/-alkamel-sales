@@ -33,7 +33,11 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
         const val EXTRA_OPERATION_UID = "wallet_operation_uid"
         const val EXTRA_PART_INDEX = "wallet_part_index"
         const val EXTRA_PART_COUNT = "wallet_part_count"
-        private val executor = Executors.newSingleThreadExecutor()
+        const val EXTRA_ATTEMPT = "wallet_sms_attempt"
+        const val EXTRA_SIM = "wallet_sms_sim"
+        private val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "alkamel-wallet-sms-sent").apply { isDaemon = true }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -42,18 +46,19 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
         if (operationUid.isBlank()) return
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
+        val attempt = intent.getIntExtra(EXTRA_ATTEMPT, 0)
         val sendResultCode = resultCode
         val pendingResult = goAsync()
         if (pendingResult == null) {
             CardStore.initializeFiles(app)
-            handleSentCallback(app, operationUid, partIndex, partCount, sendResultCode)
+            handleSentCallback(app, operationUid, partIndex, partCount, sendResultCode, attempt = attempt, allowAutoRetry = true)
             return
         }
         executor.execute {
             val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:wallet_sms_sent", 15_000L)
             try {
                 CardStore.initializeFiles(app)
-                handleSentCallback(app, operationUid, partIndex, partCount, sendResultCode)
+                handleSentCallback(app, operationUid, partIndex, partCount, sendResultCode, attempt = attempt, allowAutoRetry = true)
             } catch (e: Exception) {
                 Log.e(TAG, "WalletSmsSentReceiver callback error", e)
             } finally {
@@ -68,8 +73,12 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
         operationUid: String,
         partIndex: Int,
         partCount: Int,
-        sendResultCode: Int
+        sendResultCode: Int,
+        attempt: Int = 0,
+        allowAutoRetry: Boolean = false
     ) {
+        var scheduleRetryAttempt: Int? = null
+
         synchronized(AutoWalletGate.lock) {
             AutoWalletDb(app).use { db ->
                 val operation = db.getOperationByUid(operationUid) ?: return
@@ -97,22 +106,37 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
                 if (sendResultCode != Activity.RESULT_OK) {
                     val hadConfirmedParts = previouslyConfirmedParts.isNotEmpty()
                     tracker.edit().remove(partsKey).commit()
+                    val baseReason = SmsDispatchEngine.describeSendError(sendResultCode, operation.sim)
+
+                    val canAutoRetry = allowAutoRetry &&
+                        SmsDispatchEngine.autoRetryEnabled &&
+                        !hadConfirmedParts &&
+                        SmsDispatchEngine.isRetryableCallbackError(sendResultCode) &&
+                        operation.status == WalletOperationStatus.PENDING &&
+                        operation.subscriberPhone.isNotBlank() &&
+                        operation.cardNumber.isNotBlank() &&
+                        attempt < SmsDispatchEngine.MAX_AUTO_RETRIES
+
+                    if (canAutoRetry) {
+                        val nextAttempt = attempt + 1
+                        val retryNote = "$baseReason — جاري إعادة الإرسال تلقائياً ($nextAttempt/${SmsDispatchEngine.MAX_AUTO_RETRIES})"
+                        db.updatePendingRetryNote(operationUid, retryNote)
+                        scheduleRetryAttempt = nextAttempt
+                        Log.w(TAG, "Wallet SMS failed for $operationUid ($baseReason); scheduling auto-retry $nextAttempt/${SmsDispatchEngine.MAX_AUTO_RETRIES}")
+                        return@synchronized
+                    }
+
                     val isDefiniteNonTransmission = sendResultCode == SmsManager.RESULT_ERROR_NO_SERVICE ||
                         sendResultCode == SmsManager.RESULT_ERROR_RADIO_OFF ||
                         sendResultCode == SmsManager.RESULT_ERROR_NULL_PDU
                     val safeToReleaseLock = !hadConfirmedParts && isDefiniteNonTransmission
-                    val baseReason = when (sendResultCode) {
-                        SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "فشل إرسال SMS (خطأ عام في الشبكة)"
-                        SmsManager.RESULT_ERROR_NO_SERVICE -> "فشل إرسال SMS: لا توجد خدمة شبكة"
-                        SmsManager.RESULT_ERROR_NULL_PDU -> "فشل إرسال SMS: بيانات الرسالة غير صالحة"
-                        SmsManager.RESULT_ERROR_RADIO_OFF -> "فشل إرسال SMS: الشبكة/وضع الطيران متوقف"
-                        else -> "فشل إرسال SMS (رمز الخطأ $sendResultCode)"
-                    }
                     val reason = when {
                         hadConfirmedParts ->
                             "$baseReason — تم إرسال جزء سابق من الرسالة؛ بقي الكرت في المخزون وتم تجميده لمنع تكرار استخدامه"
                         !isDefiniteNonTransmission ->
-                            "$baseReason — نتيجة الشبكة غير حاسمة؛ تم تجميد الكرت لمنع إرساله لمشترك آخر"
+                            "$baseReason — نتيجة الشبكة غير حاسمة؛ تم تجميد الكرت لمنع إرساله لمشترك آخر (يمكنك إعادة الإرسال الفوري)"
+                        attempt > 0 ->
+                            "$baseReason (بعد ${attempt + 1} محاولات إرسال) — يمكنك إعادة الإرسال الفوري من التطبيق"
                         else -> baseReason
                     }
                     // Card is NEVER deleted from CardStore on failure.
@@ -162,6 +186,13 @@ class WalletSmsSentReceiver : BroadcastReceiver() {
                     TAG,
                     "Wallet SMS confirmed for ${operation.walletName}: ${operation.subscriberName} -> ${operation.cardCategory} (${operation.cardNumber})"
                 )
+            }
+        }
+
+        scheduleRetryAttempt?.let { nextAttempt ->
+            val appCtx = app.applicationContext
+            SmsDispatchEngine.scheduleRetry(appCtx, "alkamel:wallet_auto_retry", nextAttempt) {
+                WalletTransferEngine.retryPendingOperation(appCtx, operationUid, nextAttempt)
             }
         }
     }

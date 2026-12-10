@@ -548,6 +548,8 @@ object SimRouting {
         return matched
     }
 
+    private val cacheLock = Any()
+
     private fun cachePrefs(context: Context) =
         context.applicationContext.getSharedPreferences(StorageConstants.PREF_SIM_ROUTING_CACHE, Context.MODE_PRIVATE)
 
@@ -555,35 +557,39 @@ object SimRouting {
         if (activeList.isEmpty()) return
         val sim1Sub = findSubscriptionForSlot(context, activeList, 0)?.subscriptionId
         val sim2Sub = findSubscriptionForSlot(context, activeList, 1)?.subscriptionId
-        val editor = cachePrefs(context).edit()
-        if (sim1Sub != null && sim1Sub >= 0) editor.putInt(KEY_CACHED_SIM1_SUB, sim1Sub)
-        else editor.remove(KEY_CACHED_SIM1_SUB)
-        if (sim2Sub != null && sim2Sub >= 0) editor.putInt(KEY_CACHED_SIM2_SUB, sim2Sub)
-        else editor.remove(KEY_CACHED_SIM2_SUB)
-        editor.commit()
+        synchronized(cacheLock) {
+            val editor = cachePrefs(context).edit()
+            if (sim1Sub != null && sim1Sub >= 0) editor.putInt(KEY_CACHED_SIM1_SUB, sim1Sub)
+            else editor.remove(KEY_CACHED_SIM1_SUB)
+            if (sim2Sub != null && sim2Sub >= 0) editor.putInt(KEY_CACHED_SIM2_SUB, sim2Sub)
+            else editor.remove(KEY_CACHED_SIM2_SUB)
+            editor.commit()
+        }
     }
 
     private fun rememberVerifiedSimSubscription(context: Context, sim: Int, subscriptionId: Int) {
         if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subscriptionId < 0) return
-        val prefs = cachePrefs(context)
-        val key = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM2_SUB else KEY_CACHED_SIM1_SUB
-        val otherKey = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM1_SUB else KEY_CACHED_SIM2_SUB
-        val editor = prefs.edit().putInt(key, subscriptionId)
-        if (prefs.getInt(otherKey, SubscriptionManager.INVALID_SUBSCRIPTION_ID) == subscriptionId) {
-            editor.remove(otherKey)
+        synchronized(cacheLock) {
+            val prefs = cachePrefs(context)
+            val key = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM2_SUB else KEY_CACHED_SIM1_SUB
+            val otherKey = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM1_SUB else KEY_CACHED_SIM2_SUB
+            val editor = prefs.edit().putInt(key, subscriptionId)
+            if (prefs.getInt(otherKey, SubscriptionManager.INVALID_SUBSCRIPTION_ID) == subscriptionId) {
+                editor.remove(otherKey)
+            }
+            editor.commit()
         }
-        editor.commit()
     }
 
-    private fun cachedVerifiedSubscriptionId(context: Context, sim: Int): Int? {
+    private fun cachedVerifiedSubscriptionId(context: Context, sim: Int): Int? = synchronized(cacheLock) {
         val prefs = cachePrefs(context)
         val key = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM2_SUB else KEY_CACHED_SIM1_SUB
         val otherKey = if (normalizeSim(sim) == SIM2) KEY_CACHED_SIM1_SUB else KEY_CACHED_SIM2_SUB
         val subId = prefs.getInt(key, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-        if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subId < 0) return null
+        if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subId < 0) return@synchronized null
         val otherSubId = prefs.getInt(otherKey, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-        if (otherSubId == subId) return null
-        return subId
+        if (otherSubId == subId) return@synchronized null
+        subId
     }
 
     private fun cachedSimForSubscriptionId(context: Context, subscriptionId: Int): Int? {

@@ -14,26 +14,66 @@ class SmsSentReceiver : BroadcastReceiver() {
         const val EXTRA_QUEUE_ID = "queue_id"
         const val EXTRA_PART_INDEX = "part_index"
         const val EXTRA_PART_COUNT = "part_count"
-        private val executor = Executors.newSingleThreadExecutor()
+        const val EXTRA_ATTEMPT = "sms_attempt"
+        const val EXTRA_RESEND_OP_ID = "resend_op_id"
+        const val EXTRA_RESEND_PHONE = "resend_phone"
+        const val EXTRA_RESEND_CARD = "resend_card"
+        const val EXTRA_RESEND_AMOUNT = "resend_amount"
+        const val EXTRA_RESEND_SIM = "resend_sim"
+        private val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "alkamel-sms-sent").apply { isDaemon = true }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        val queueId = intent.getStringExtra(EXTRA_QUEUE_ID) ?: return
+        val resendOpId = intent.getStringExtra(EXTRA_RESEND_OP_ID)?.trim().orEmpty()
+        val queueId = intent.getStringExtra(EXTRA_QUEUE_ID)?.trim().orEmpty()
+        if (queueId.isBlank() && resendOpId.isBlank()) return
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 1)
+        val attempt = intent.getIntExtra(EXTRA_ATTEMPT, 0)
+        val simHint = intent.getIntExtra(EXTRA_RESEND_SIM, SimRouting.SIM1)
+        val resendPhone = intent.getStringExtra(EXTRA_RESEND_PHONE).orEmpty()
+        val resendCard = intent.getStringExtra(EXTRA_RESEND_CARD).orEmpty()
+        val resendAmount = intent.getIntExtra(EXTRA_RESEND_AMOUNT, 0)
         val sendResultCode = resultCode
         val app = context.applicationContext
         val pendingResult = goAsync()
-        if (pendingResult == null) {
+        val runBlock = {
             CardStore.initializeFiles(app)
-            handleSentCallback(app, queueId, partIndex, partCount, sendResultCode, drainSynchronously = true)
+            if (resendOpId.isNotBlank()) {
+                handleDirectResendCallback(
+                    context = app,
+                    operationId = resendOpId,
+                    phone = resendPhone,
+                    card = resendCard,
+                    amount = resendAmount,
+                    sim = simHint,
+                    partIndex = partIndex,
+                    partCount = partCount,
+                    sendResultCode = sendResultCode
+                )
+            } else {
+                handleSentCallback(
+                    context = app,
+                    queueId = queueId,
+                    partIndex = partIndex,
+                    partCount = partCount,
+                    sendResultCode = sendResultCode,
+                    drainSynchronously = true,
+                    attempt = attempt,
+                    allowAutoRetry = true
+                )
+            }
+        }
+        if (pendingResult == null) {
+            runBlock()
             return
         }
         executor.execute {
             val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:sms_sent", 15_000L)
             try {
-                CardStore.initializeFiles(app)
-                handleSentCallback(app, queueId, partIndex, partCount, sendResultCode, drainSynchronously = true)
+                runBlock()
             } catch (e: Exception) {
                 Log.e("AlKamelCardSender", "SmsSentReceiver callback error", e)
             } finally {
@@ -43,17 +83,69 @@ class SmsSentReceiver : BroadcastReceiver() {
         }
     }
 
+    internal fun handleDirectResendCallback(
+        context: Context,
+        operationId: String,
+        phone: String,
+        card: String,
+        amount: Int,
+        sim: Int,
+        partIndex: Int,
+        partCount: Int,
+        sendResultCode: Int
+    ) {
+        val app = context.applicationContext
+        val tracker = app.getSharedPreferences(StorageConstants.PREF_SMS_SENT_PARTS, Context.MODE_PRIVATE)
+        val key = "resend_$operationId"
+        if (sendResultCode != android.app.Activity.RESULT_OK) {
+            tracker.edit().remove(key).commit()
+            val reason = SmsDispatchEngine.describeSendError(sendResultCode, sim)
+            OperationLog.updateStatus(app, operationId, "FAILED", "فشل إعادة الإرسال الفوري: $reason")
+            Log.e("AlKamelCardSender", "Direct resend failed for op $operationId: $reason")
+            return
+        }
+        val received = tracker.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (!received.add(partIndex.toString())) return
+        if (received.size < partCount.coerceAtLeast(1)) {
+            tracker.edit().putStringSet(key, received).commit()
+            return
+        }
+        tracker.edit().remove(key).commit()
+        if (amount > 0 && card.isNotBlank() && phone.isNotBlank()) {
+            CardStore.deleteCard(app, amount, card, sim)
+            CardStore.markCardPermanentlyConsumed(app, card)
+            val alreadyRecorded = CardStore.sales(app, sim).any { it.card == card }
+            if (!alreadyRecorded) {
+                CardStore.recordSale(app, amount, phone, card, sim)
+                SaleCounter.recordConfirmed(app, phone)
+            }
+        }
+        OperationLog.updateStatus(app, operationId, "SUCCESS", "تمت إعادة إرسال الكرت بنجاح عبر ${SimRouting.label(sim)}")
+        Log.i("AlKamelCardSender", "Direct resend confirmed for op $operationId (card=$card)")
+    }
+
     internal fun handleSentCallback(
         context: Context,
         queueId: String,
         partIndex: Int,
         partCount: Int,
         sendResultCode: Int,
-        drainSynchronously: Boolean = false
+        drainSynchronously: Boolean = false,
+        attempt: Int = 0,
+        allowAutoRetry: Boolean = false
     ) {
         val app = context.applicationContext
         val tracker = app.getSharedPreferences(StorageConstants.PREF_SMS_SENT_PARTS, Context.MODE_PRIVATE)
         val key = "parts_$queueId"
+        val pendingRow = PendingQueue.findById(app, queueId)
+        val effectiveSim = pendingRow?.sim ?: SimRouting.SIM1
+
+        // Ignore stale callbacks from an older attempt if a newer retry is already active.
+        if (pendingRow != null && attempt < pendingRow.smsAttempt) {
+            Log.w("AlKamelCardSender", "Ignoring stale SMS callback attempt=$attempt for queue=$queueId (current=${pendingRow.smsAttempt})")
+            return
+        }
+
         if (partCount < 1 || partIndex !in 0 until partCount) {
             tracker.edit().remove(key).commit()
             val reason = "تعذر التحقق من أجزاء رسالة SMS؛ تحقق من الرسائل قبل إعادة المحاولة"
@@ -63,19 +155,44 @@ class SmsSentReceiver : BroadcastReceiver() {
             return
         }
         if (sendResultCode != android.app.Activity.RESULT_OK) {
+            val previouslyConfirmed = tracker.getStringSet(key, emptySet())?.toSet().orEmpty()
+            val hadEarlierConfirmedParts = previouslyConfirmed.isNotEmpty()
             tracker.edit().remove(key).commit()
-            val reason = when (sendResultCode) {
-                SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "فشل إرسال SMS (خطأ عام)"
-                SmsManager.RESULT_ERROR_NO_SERVICE -> "فشل إرسال SMS: لا توجد خدمة شبكة"
-                SmsManager.RESULT_ERROR_NULL_PDU -> "فشل إرسال SMS: بيانات الرسالة غير صالحة"
-                SmsManager.RESULT_ERROR_RADIO_OFF -> "فشل إرسال SMS: الراديو/الشبكة متوقف"
-                else -> "لم يؤكد Android إرسال الرسالة (الرمز $sendResultCode)"
+            val baseReason = SmsDispatchEngine.describeSendError(sendResultCode, effectiveSim)
+
+            val effectiveAttempt = if (pendingRow != null) maxOf(attempt, pendingRow.smsAttempt) else attempt
+            val canAutoRetry = allowAutoRetry &&
+                SmsDispatchEngine.autoRetryEnabled &&
+                !hadEarlierConfirmedParts &&
+                SmsDispatchEngine.isRetryableCallbackError(sendResultCode) &&
+                pendingRow != null &&
+                pendingRow.state == "PROCESSING" &&
+                effectiveAttempt < SmsDispatchEngine.MAX_AUTO_RETRIES
+
+            if (canAutoRetry) {
+                val nextAttempt = effectiveAttempt + 1
+                val retryReason = "$baseReason — جاري إعادة الإرسال تلقائياً ($nextAttempt/${SmsDispatchEngine.MAX_AUTO_RETRIES})"
+                if (PendingQueue.scheduleAutoRetry(app, queueId, retryReason, nextAttempt)) {
+                    OperationLog.markQueueRetry(app, queueId, retryReason)
+                    SmsDispatchEngine.scheduleRetry(app, "alkamel:queue_callback_retry", nextAttempt) {
+                        CardQueueProcessor.processBlocking(app)
+                    }
+                    CardQueueFlushWorker.schedule(app)
+                    Log.w("AlKamelCardSender", "SMS callback failed for $queueId ($baseReason); scheduled auto-retry $nextAttempt/${SmsDispatchEngine.MAX_AUTO_RETRIES}")
+                    return
+                }
             }
-            // Ambiguous failures stay in PROCESSING for manual review; never auto-send a
-            // second card where the carrier may already have accepted the first one.
-            PendingQueue.markForReview(app, queueId, reason)
-            OperationLog.markQueueReview(app, queueId, reason)
-            Log.e("AlKamelCardSender", "SMS callback failed for $queueId: $reason")
+
+            val finalReason = when {
+                hadEarlierConfirmedParts ->
+                    "$baseReason — تم إرسال جزء سابق من الرسالة؛ تحقق قبل إعادة الإرسال الفوري"
+                pendingRow != null && pendingRow.smsAttempt > 0 ->
+                    "$baseReason (بعد ${pendingRow.smsAttempt + 1} محاولات إرسال) — يمكنك إعادة الإرسال الفوري من التطبيق"
+                else -> baseReason
+            }
+            PendingQueue.markForReview(app, queueId, finalReason)
+            OperationLog.markQueueReview(app, queueId, finalReason)
+            Log.e("AlKamelCardSender", "SMS callback failed for $queueId: $finalReason")
             // REVIEW rows are never replayed automatically; allow later independent rows to proceed.
             drainNextQueued(app, drainSynchronously)
             return
@@ -94,9 +211,12 @@ class SmsSentReceiver : BroadcastReceiver() {
         tracker.edit().remove(key).commit()
         val pending = PendingQueue.pending(app).firstOrNull { it.id == queueId && it.state == "PROCESSING" } ?: return
         val operation = OperationLog.pendingForQueue(app, queueId)
+        val effectiveCard = operation?.card?.takeIf { it.isNotBlank() } ?: pending.allocatedCard
         try {
-            if (operation != null && pending.amount > 0 && operation.card.isNotBlank()) {
-                CardStore.recordSale(app, pending.amount, pending.phone, operation.card, pending.sim)
+            if (pending.amount > 0 && effectiveCard.isNotBlank()) {
+                CardStore.deleteCard(app, pending.amount, effectiveCard, pending.sim)
+                CardStore.markCardPermanentlyConsumed(app, effectiveCard)
+                CardStore.recordSale(app, pending.amount, pending.phone, effectiveCard, pending.sim)
                 SaleCounter.recordConfirmed(app, pending.phone)
                 val gifts = RewardManager.recordPurchaseAll(app, pending.phone, pending.amount, pending.sim, pending.subscriptionId)
                 gifts.forEach { gift ->
@@ -144,6 +264,7 @@ class SmsSentReceiver : BroadcastReceiver() {
                             else -> ""
                         }
                     }
+                    pending.smsAttempt > 0 -> "تم الإرسال بنجاح بعد إعادة المحاولة التلقائية (${pending.smsAttempt + 1})"
                     else -> ""
                 }
                 OperationLog.finish(app, operation.id, true, completionNote)

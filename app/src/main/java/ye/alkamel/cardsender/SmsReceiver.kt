@@ -17,8 +17,76 @@ import java.util.regex.Pattern
 class SmsReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "AlKamelCardSender"
-        private val executor = Executors.newSingleThreadExecutor()
+
+        /** Dedicated fast daemon executor strictly for incoming SMS parsing + queue persistence. */
+        private val ingestExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "alkamel-sms-ingest").apply { isDaemon = true }
+        }
+
         private val phonePattern = Pattern.compile("""(?<!\d)(7\d{8})(?!\d)""")
+
+        internal fun normalizeTextForMatching(rawBody: String): String =
+            normalizeSmsTextStatic(normalizeDigitsStatic(rawBody))
+
+        internal fun normalizeDigitsStatic(value: String): String = buildString(value.length) {
+            value.forEach { ch ->
+                append(
+                    when (ch) {
+                        in '\u0660'..'\u0669' -> ('0'.code + (ch.code - '\u0660'.code)).toChar()
+                        in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - '\u06F0'.code)).toChar()
+                        else -> ch
+                    }
+                )
+            }
+        }
+
+        internal fun normalizeSmsTextStatic(value: String): String {
+            return value
+                // Arabic hamza/alif variants should not change keyword matching.
+                .replace(Regex("[أإآٱ]"), "ا")
+                // Providers sometimes insert a hyphen before the beneficiary number.
+                .replace(Regex("[-‐‑‒–—−]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        internal fun normalizeSenderStatic(sender: String): String =
+            sender.trim().lowercase().replace(" ", "").replace("-", "")
+
+        internal fun isTrustedSenderStatic(sender: String): Boolean {
+            val norm = normalizeSenderStatic(sender)
+            return norm == "jaib" || norm == "jawali"
+        }
+
+        /**
+         * Unified incoming SMS ingestion entrypoint used by both live [SmsReceiver] broadcasts
+         * and [IncomingSmsReconciler] read-only inbox recovery.
+         *
+         * @return true if the message was handled, queued, or explicitly recorded in review/error log.
+         */
+        internal fun ingestIncomingSms(
+            context: Context,
+            originating: String,
+            displayOriginating: String,
+            rawBody: String,
+            smsTimestamp: Long,
+            resolvedSim: Int?,
+            resolvedSubId: Int?,
+            drainSynchronously: Boolean,
+            sourceLabel: String = ""
+        ): Boolean {
+            return SmsReceiver().processSingleMessage(
+                context = context,
+                originating = originating,
+                displayOriginating = displayOriginating,
+                rawBody = rawBody,
+                smsTimestamp = smsTimestamp,
+                resolvedSim = resolvedSim,
+                resolvedSubId = resolvedSubId,
+                drainSynchronously = drainSynchronously,
+                sourceLabel = sourceLabel
+            )
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,20 +94,25 @@ class SmsReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         val pendingResult = goAsync()
         if (pendingResult == null) {
-            // Direct invocation (e.g. unit tests)
+            // Direct invocation (e.g. unit/Robolectric tests): run synchronously for deterministic assertions.
             try {
                 CardStore.initializeFiles(app)
-                process(app, intent)
+                process(app, intent, drainSynchronously = true)
             } catch (e: Exception) {
                 Log.e(TAG, "SMS processing error", e)
             }
             return
         }
-        executor.execute {
-            val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:sms_receiver", 30_000L)
+        // Real Android broadcast: persist & enqueue rapidly on ingestExecutor without blocking on
+        // SmsManager pacing/retries, then finish goAsync() well before Android's 10s broadcast timeout.
+        ingestExecutor.execute {
+            val wakeLock = BackgroundWakeLock.acquire(app, "alkamel:sms_receiver", 20_000L)
             try {
                 CardStore.initializeFiles(app)
-                process(app, intent)
+                process(app, intent, drainSynchronously = false)
+                // Schedule a short read-only inbox check (with 5-minute burst lookback) to recover
+                // any sibling SMS dropped by the OS during a same-minute burst on SIM 1.
+                IncomingSmsReconciler.schedulePostBroadcastCheck(app)
             } catch (e: Exception) {
                 Log.e(TAG, "SMS processing error", e)
             } finally {
@@ -49,22 +122,19 @@ class SmsReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun process(context: Context, intent: Intent) {
+    private fun process(context: Context, intent: Intent, drainSynchronously: Boolean) {
         val bundle: Bundle = intent.extras ?: return
         val pdus = bundle.get("pdus") as? Array<*> ?: return
         val format = bundle.getString("format")
         val messages = pdus.mapNotNull {
-            try { SmsMessage.createFromPdu(it as ByteArray, format) } catch (_: Exception) { null }
+            try {
+                SmsMessage.createFromPdu(it as ByteArray, format)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to decode SMS PDU", e)
+                null
+            }
         }
         if (messages.isEmpty()) return
-
-        val originating = messages.firstOrNull()?.originatingAddress?.trim().orEmpty()
-        val displayOriginating = messages.firstOrNull()?.displayOriginatingAddress?.trim().orEmpty()
-        val rawBody = messages.joinToString("") { it.messageBody ?: "" }.trim()
-        if (rawBody.isBlank()) return
-        val smsTimestamp = messages.firstOrNull()?.timestampMillis ?: 0L
-        // Normalize Arabic-Indic and Eastern Arabic-Indic numerals before parsing.
-        val body = normalizeSmsText(normalizeDigits(rawBody))
 
         val rawSubId = SimRouting.subscriptionIdFromIntent(intent)
         val explicitSlotSim = SimRouting.explicitSlotSimFromIntent(intent)
@@ -83,200 +153,350 @@ class SmsReceiver : BroadcastReceiver() {
                 ?.subscriptionId
         }
 
-        // Customer-initiated loan request. This branch is deliberately handled before
-        // wallet sender validation because the SMS originates from the subscriber.
-        if (body.equals("سلفني", ignoreCase = true) || body.equals("سلفني ", ignoreCase = true)) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
-            val sim = resolvedSim ?: return
-            val subscriptionId = resolvedSubId ?: return
-            handleLoanRequest(context, originating, subscriptionId, sim)
-            return
+        // Group multipart PDUs strictly by originating sender so distinct senders bundled in one
+        // broadcast are never concatenated into a single body.
+        val groupedBySender = LinkedHashMap<String, MutableList<SmsMessage>>()
+        for (msg in messages) {
+            val key = (msg.originatingAddress?.trim().orEmpty())
+                .ifBlank { msg.displayOriginatingAddress?.trim().orEmpty() }
+            groupedBySender.getOrPut(key) { mutableListOf() }.add(msg)
         }
 
-        // Quiz & Prizes («المسابقة والجوائز»): strictly intercepts subscriber SMS starting
-        // with «ج» + digits while an active question is open; ignores all other messages.
-        val contestResult = ContestManager.handleIncomingSms(
-            context = context,
-            senderRaw = originating,
-            rawBody = rawBody,
-            sim = resolvedSim ?: SimRouting.SIM1,
-            subscriptionId = resolvedSubId ?: android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        )
-        if (contestResult.handled) {
-            return
-        }
+        for ((_, partList) in groupedBySender) {
+            val originating = partList.firstOrNull()?.originatingAddress?.trim().orEmpty()
+            val displayOriginating = partList.firstOrNull()?.displayOriginatingAddress?.trim().orEmpty()
+            val rawBody = partList.joinToString("") { it.messageBody ?: "" }.trim()
+            if (rawBody.isBlank()) continue
+            val smsTimestamp = partList.firstOrNull()?.timestampMillis ?: 0L
 
-        // Independent Auto Wallets & Automatic Transfers module.
-        // Only intercepts SMS whose sender is explicitly registered in AutoWalletDb;
-        // returns false for all other senders so existing Jaib/Jawali flow remains untouched.
-        if (WalletTransferEngine.handleIncomingSms(
+            if (isTrustedSender(originating) || isTrustedSender(displayOriginating)) {
+                IncomingSmsReconciler.recordBroadcastReceipt(
+                    context = context,
+                    originating = originating,
+                    displayOriginating = displayOriginating,
+                    rawBody = rawBody,
+                    smsTimestamp = smsTimestamp
+                )
+            }
+
+            processSingleMessage(
                 context = context,
                 originating = originating,
                 displayOriginating = displayOriginating,
                 rawBody = rawBody,
                 smsTimestamp = smsTimestamp,
-                sim = resolvedSim ?: SimRouting.SIM1,
-                subscriptionId = WalletTransferEngine.resolveDefaultSubscriptionId(resolvedSubId)
+                resolvedSim = resolvedSim,
+                resolvedSubId = resolvedSubId,
+                drainSynchronously = drainSynchronously
             )
-        ) {
-            return
         }
+    }
 
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
+    private fun processSingleMessage(
+        context: Context,
+        originating: String,
+        displayOriginating: String,
+        rawBody: String,
+        smsTimestamp: Long,
+        resolvedSim: Int?,
+        resolvedSubId: Int?,
+        drainSynchronously: Boolean,
+        sourceLabel: String = ""
+    ): Boolean {
+        if (rawBody.isBlank()) return false
+        val body = normalizeSmsText(normalizeDigits(rawBody))
+        val fallbackSim = resolvedSim ?: SimRouting.SIM1
+        val prefixNote = if (sourceLabel.isNotBlank()) "[$sourceLabel] " else ""
 
-        val sim = resolvedSim ?: run {
-            Log.w(TAG, "Incoming SMS SIM could not be determined; ignored")
-            return
+        try {
+            // Customer-initiated loan request. This branch is deliberately handled before
+            // wallet sender validation because the SMS originates from the subscriber.
+            if (body.equals("سلفني", ignoreCase = true) || body.equals("سلفني ", ignoreCase = true)) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return false
+                val sim = resolvedSim ?: return false
+                val subscriptionId = resolvedSubId ?: return false
+                handleLoanRequest(context, originating, subscriptionId, sim)
+                return true
+            }
+
+            // Quiz & Prizes («المسابقة والجوائز»): strictly intercepts subscriber SMS starting
+            // with «ج» + digits while an active question is open; ignores all other messages.
+            val contestResult = ContestManager.handleIncomingSms(
+                context = context,
+                senderRaw = originating,
+                rawBody = rawBody,
+                sim = fallbackSim,
+                subscriptionId = resolvedSubId ?: android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            )
+            if (contestResult.handled) {
+                return true
+            }
+
+            // Independent Auto Wallets & Automatic Transfers module.
+            // Only intercepts SMS whose sender is explicitly registered in AutoWalletDb;
+            // returns false for all other senders (or non-matching Jaib/Jawali transfers) so classic flow handles them.
+            if (WalletTransferEngine.handleIncomingSms(
+                    context = context,
+                    originating = originating,
+                    displayOriginating = displayOriginating,
+                    rawBody = rawBody,
+                    smsTimestamp = smsTimestamp,
+                    sim = fallbackSim,
+                    subscriptionId = WalletTransferEngine.resolveDefaultSubscriptionId(resolvedSubId)
+                )
+            ) {
+                IncomingSmsReconciler.recordBroadcastReceipt(
+                    context = context,
+                    originating = originating,
+                    displayOriginating = displayOriginating,
+                    rawBody = rawBody,
+                    smsTimestamp = smsTimestamp
+                )
+                return true
+            }
+
+            val senderHint = when {
+                isTrustedSender(originating) -> normalizeSender(originating)
+                isTrustedSender(displayOriginating) -> normalizeSender(displayOriginating)
+                else -> return false
+            }
+
+            val isJawali = senderHint == "jawali"
+            val isJaib = senderHint == "jaib"
+            if (!isJawali && !isJaib) {
+                Log.d(TAG, "Ignoring non-Jaib/Jawali sender: $senderHint")
+                return false
+            }
+
+            val lower = body.lowercase()
+            val transactionLike = lower.contains("تحويل") || lower.contains("استلمت") ||
+                lower.contains("اضيف") || lower.contains("أضيف") || lower.contains("اضافة") ||
+                lower.contains("اضافه") || lower.contains("ايداع") || lower.contains("حوالة") ||
+                lower.contains("حواله") || lower.contains("yer") || lower.contains("ريال") ||
+                lower.contains("ر.ي") || lower.contains("مبلغ") || lower.contains("وصل") ||
+                lower.contains("رصيد") || lower.contains("حسابك")
+
+            // Quick extraction helpers so even early failures (missing permission or unresolved SIM)
+            // record full phone/amount details in OperationLog.review for 1-tap recovery.
+            val parsedPhones = extractPhones(body)
+            val quickAmount = extractTransferAmount(body) ?: 0
+            val quickPhone = if (isJaib) {
+                parsedPhones.lastOrNull { it.length >= 9 } ?: findAlternateDestination(context, body, fallbackSim)
+            } else {
+                parsedPhones.firstOrNull { it.length >= 9 }
+            }
+
+            if (!transactionLike) {
+                // Never silently swallow a Jaib/Jawali message that contains a subscriber mobile number
+                // or a parseable transfer amount — log it to review so the operator sees it clearly.
+                if (quickAmount > 0 || !quickPhone.isNullOrBlank()) {
+                    OperationLog.review(
+                        context,
+                        quickAmount,
+                        quickPhone ?: "غير محدد",
+                        "${prefixNote}رسالة من ${if (isJaib) "Jaib" else "Jawali"} بصيغة غير قياسية؛ تحقق منها أو أعد المعالجة",
+                        body,
+                        fallbackSim
+                    )
+                    Log.w(TAG, "Non-standard $senderHint SMS saved for manual review")
+                    return true
+                }
+                return false
+            }
+
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                OperationLog.review(
+                    context,
+                    quickAmount,
+                    quickPhone ?: "غير محدد",
+                    "${prefixNote}صلاحية إرسال الرسائل SMS غير ممنوحة؛ تعذرت المعالجة التلقائية",
+                    body,
+                    fallbackSim
+                )
+                Log.w(TAG, "SEND_SMS permission denied for incoming $senderHint SMS; logged to review")
+                return true
+            }
+
+            val sim = resolvedSim ?: run {
+                OperationLog.review(
+                    context,
+                    quickAmount,
+                    quickPhone ?: "غير محدد",
+                    "${prefixNote}تعذر تحديد شريحة SIM المستقبِلة للرسالة تلقائياً؛ يمكنك إعادة المعالجة والإرسال يدوياً",
+                    body,
+                    SimRouting.SIM1
+                )
+                Log.w(TAG, "Incoming $senderHint SMS SIM could not be determined; logged to review")
+                return true
+            }
+            val subscriptionId = resolvedSubId ?: run {
+                OperationLog.review(
+                    context,
+                    quickAmount,
+                    quickPhone ?: "غير محدد",
+                    "${prefixNote}تعذر تحديد اشتراك الإرسال لـ ${SimRouting.label(sim)}؛ يمكنك إعادة المعالجة والإرسال يدوياً",
+                    body,
+                    sim
+                )
+                Log.w(TAG, "Incoming $senderHint SMS subscriptionId could not be determined; logged to review")
+                return true
+            }
+
+            // منع معالجة نفس رسالة SMS مرتين، وهو أهم إجراء لمنع إرسال كرتين بسبب
+            // تكرار بث الرسالة من النظام أو إعادة تسليم الـ Intent.
+            val fingerprint = fingerprint(originating, displayOriginating, smsTimestamp, body, sim)
+
+            // Categories are SIM-specific. A denomination configured on SIM2 must not
+            // be inferred from SIM1 (or vice versa).
+            val categories = CardStore.categories(context, sim)
+            val configuredAmounts = categories.sortedDescending().joinToString("|") { Pattern.quote(it.toString()) }
+            val amountMatch = if (configuredAmounts.isNotBlank())
+                Pattern.compile("""(?<!\d)($configuredAmounts)(?!\d)""").matcher(body)
+            else null
+            val configuredAmount = amountMatch?.let { if (it.find()) it.group(1)?.toIntOrNull() else null }
+            val amount = extractTransferAmount(body) ?: configuredAmount
+            if (amount == null || amount <= 0) {
+                OperationLog.review(context, 0, quickPhone ?: "غير محدد", "${prefixNote}لم يتضح مبلغ التحويل من الرسالة", body, sim)
+                Log.w(TAG, "SMS saved for manual review: amount unclear")
+                return true
+            }
+
+            // Jaib can send a short alternate ID instead of a full phone number; resolve it through the app's mapping.
+            val alternate = if (isJaib) findAlternateDestination(context, body, sim) else null
+            val destination = if (isJaib) {
+                val fullNumber = parsedPhones.lastOrNull { it.length >= 9 }
+                fullNumber ?: alternate
+            } else {
+                parsedPhones.firstOrNull { it.length >= 9 }
+            }
+
+            if (destination.isNullOrBlank()) {
+                val reason = if (isJaib) "رقم المستفيد مفقود أو الرقم البديل غير مسجل" else "رقم المستفيد غير واضح"
+                OperationLog.review(context, amount, "غير محدد", "$prefixNote$reason", body, sim)
+                Log.w(TAG, "SMS saved for manual review: destination unclear")
+                return true
+            }
+
+            // فحص التكرار أولاً بعد التطبيع وتحديد الشريحة والمستفيد حتى لا يُعاد
+            // معالجة أو تنبيه رسالة مكررة من الشبكة.
+            if (wasAlreadyProcessed(context, fingerprint)) {
+                Log.w(TAG, "Duplicate SMS ignored: $fingerprint")
+                return false
+            }
+
+            // Isolated Delayed-Transfers guard («الحوالات المتأخرة»):
+            // Only intercepts when this subscriber already has an active manual card dispatch
+            // recorded in «الحوالات المتأخرة». Does nothing at all for all other subscribers.
+            if (DelayedTransferManager.interceptIfGuarded(
+                    context = context,
+                    phone = destination,
+                    amount = amount,
+                    sim = sim,
+                    subscriptionId = subscriptionId,
+                    senderLabel = if (isJaib) "محفظة جيب (Jaib)" else "محفظة جوالي (Jawali)",
+                    rawBody = rawBody,
+                    fingerprint = "sms:$fingerprint",
+                    receivedAtMillis = if (smsTimestamp > 0L) smsTimestamp else System.currentTimeMillis()
+                )
+            ) {
+                SmsDedup.markProcessed(context, fingerprint)
+                return true
+            }
+
+            // A low-value transfer for which this SIM has no matching denomination
+            // or no card in stock receives one configurable notice per resolved mobile,
+            // EXCEPT when the subscriber has an active loan or a saved credit balance
+            // (both must be routed to CardQueueProcessor to settle/accumulate cleanly).
+            val activeLoan = LoanManager.active(context, destination)
+            val savedCredit = SubscriberCreditManager.balance(context, destination)
+            val activeLoanAmount = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
+            val expectedDeliveryAmount = if (activeLoan != null) {
+                (amount - activeLoanAmount).coerceAtLeast(0)
+            } else {
+                amount
+            }
+            val stockAvailable = expectedDeliveryAmount == 0 ||
+                (categories.contains(expectedDeliveryAmount) && CardStore.count(context, expectedDeliveryAmount, sim) > 0)
+            // With an outstanding loan or saved credit balance, always queue the transaction:
+            // the queue processor settles debt, saves any surplus as credit without pending/SMS,
+            // or combines saved credit + transfer to deliver the completed card automatically.
+            if (!stockAvailable && activeLoan == null && savedCredit <= 0) {
+                if (amount < 500 && UnavailableCardManager.isEnabled(context)) {
+                    UnavailableCardManager.sendOnce(context, destination, amount, sim, subscriptionId, amount)
+                    OperationLog.review(
+                        context,
+                        amount,
+                        destination,
+                        "${prefixNote}لا توجد فئة/كرت متوفر حالياً لفئة $amount ريال (${SimRouting.label(sim)}) — تم تفعيل إشعار الكروت غير المتوفرة؛ يمكنك إعادة الإرسال عند توفر الكرت",
+                        body,
+                        sim
+                    )
+                } else {
+                    val reason = if (amount >= 500) "لا توجد فئة/كرت مطابق؛ لم يُرسل إشعار لأن المبلغ 500 ريال أو أكثر"
+                    else "لا توجد فئة/كرت مطابق، وخدمة إشعار الكروت غير المتوفرة متوقفة"
+                    OperationLog.review(context, amount, destination, "$prefixNote$reason", body, sim)
+                }
+                SmsDedup.markProcessed(context, fingerprint)
+                return true
+            }
+
+            // لا نرسل مباشرة من مستقبل الرسائل.
+            // نضع عملية البيع في طابور دائم أولاً، ثم يتولى المعالج إرسالها بالتسلسل.
+            // هذا يمنع فقدان الحوالة أثناء وضع الصيانة ويمنع تداخل عمليتي إرسال.
+            val queued = PendingQueue.enqueue(
+                context,
+                fingerprint,
+                amount,
+                destination,
+                sim,
+                subscriptionId
+            )
+            if (!queued) {
+                Log.w(TAG, "Duplicate/pending SMS ignored: $fingerprint")
+                return false
+            }
+
+            Log.i(
+                TAG,
+                "Sale queued: sim=${SimRouting.label(sim)} amount=$amount phone=$destination source=${sourceLabel.ifBlank { "broadcast" }}"
+            )
+            if (drainSynchronously) {
+                CardQueueProcessor.processBlocking(context)
+            } else {
+                // Non-blocking drain on CardQueueProcessor's dedicated background thread with WakeLock,
+                // plus WorkManager safety net so multiple SMS in the same second NEVER block broadcast ingestion.
+                CardQueueProcessor.process(context)
+            }
+            if (ServiceControl.isEnabled(context) &&
+                PendingQueue.pending(context).any { it.state == "QUEUED" || it.state == "RETRYABLE" }
+            ) {
+                CardQueueFlushWorker.schedule(context)
+            }
+            return true
+        } catch (e: Exception) {
+            Log.e(TAG, "Unexpected error ingesting SMS from $originating", e)
+            if (isTrustedSender(originating) || isTrustedSender(displayOriginating)) {
+                val errText = e.localizedMessage?.trim().orEmpty().ifBlank { e.javaClass.simpleName }
+                OperationLog.review(
+                    context,
+                    extractTransferAmount(body) ?: 0,
+                    extractPhones(body).lastOrNull() ?: "غير محدد",
+                    "${prefixNote}خطأ غير متوقع أثناء معالجة الرسالة: $errText",
+                    body,
+                    fallbackSim
+                )
+            }
+            return false
         }
-        val subscriptionId = resolvedSubId ?: run {
-            Log.w(TAG, "Incoming SMS subscriptionId could not be determined; ignored")
-            return
-        }
+    }
 
-        val senderHint = when {
-            isTrustedSender(originating) -> normalizeSender(originating)
-            isTrustedSender(displayOriginating) -> normalizeSender(displayOriginating)
-            else -> return
-        }
-
-        // منع معالجة نفس رسالة SMS مرتين، وهو أهم إجراء لمنع إرسال كرتين بسبب
-        // تكرار بث الرسالة من النظام أو إعادة تسليم الـ Intent.
-        val fingerprint = fingerprint(originating, displayOriginating, smsTimestamp, body, sim)
-
-        val lower = body.lowercase()
-        val isJawali = senderHint == "jawali"
-        val isJaib = senderHint == "jaib"
-        // Automatic dispatch is limited to Jaib and Jawali. Custom sender/format settings
-        // remain available in the UI but cannot authorize automatic card delivery.
-        if (!isJawali && !isJaib) {
-            Log.d(TAG, "Ignoring non-Jaib/Jawali sender: $senderHint")
-            return
-        }
-        val transactionLike = lower.contains("تحويل") || lower.contains("استلمت") ||
-            lower.contains("اضيف") || lower.contains("أضيف") || lower.contains("yer") ||
-            lower.contains("ريال") || lower.contains("مبلغ") || lower.contains("وصل")
-        if (!transactionLike) return
-
-        // Categories are SIM-specific. A denomination configured on SIM2 must not
-        // be inferred from SIM1 (or vice versa).
-        val categories = CardStore.categories(context, sim)
-        val configuredAmounts = categories.sortedDescending().joinToString("|") { Pattern.quote(it.toString()) }
-        val amountMatch = if (configuredAmounts.isNotBlank())
-            Pattern.compile("""(?<!\d)($configuredAmounts)(?!\d)""").matcher(body)
-        else null
-        val configuredAmount = amountMatch?.let { if (it.find()) it.group(1)?.toIntOrNull() else null }
-        val amount = extractTransferAmount(body) ?: configuredAmount
-        if (amount == null || amount <= 0) {
-            OperationLog.review(context, 0, "غير محدد", "لم يتضح مبلغ التحويل من الرسالة", body, sim)
-            Log.w(TAG, "SMS saved for manual review: amount unclear")
-            return
-        }
-
+    private fun extractPhones(body: String): List<String> {
         val phoneMatches = phonePattern.matcher(body)
         val phones = mutableListOf<String>()
         while (phoneMatches.find()) {
             phoneMatches.group(1)?.let { phones.add(it) }
         }
-
-        // Jaib can send a short alternate ID instead of a full phone number; resolve it through the app's mapping.
-        val alternate = if (isJaib) findAlternateDestination(context, body, sim) else null
-        val destination = if (isJaib) {
-            val fullNumber = phones.lastOrNull { it.length >= 9 }
-            fullNumber ?: alternate
-        } else {
-            phones.firstOrNull { it.length >= 9 }
-        }
-
-        if (destination.isNullOrBlank()) {
-            val reason = if (isJaib) "رقم المستفيد مفقود أو الرقم البديل غير مسجل" else "رقم المستفيد غير واضح"
-            OperationLog.review(context, amount, "غير محدد", reason, body, sim)
-            Log.w(TAG, "SMS saved for manual review: destination unclear")
-            return
-        }
-
-        // فحص التكرار أولاً بعد التطبيع وتحديد الشريحة والمستفيد حتى لا يُعاد
-        // معالجة أو تنبيه رسالة مكررة من الشبكة.
-        if (wasAlreadyProcessed(context, fingerprint)) {
-            Log.w(TAG, "Duplicate SMS ignored: $fingerprint")
-            return
-        }
-
-        // Isolated Delayed-Transfers guard («الحوالات المتأخرة»):
-        // Only intercepts when this subscriber already has an active manual card dispatch
-        // recorded in «الحوالات المتأخرة». Does nothing at all for all other subscribers.
-        if (DelayedTransferManager.interceptIfGuarded(
-                context = context,
-                phone = destination,
-                amount = amount,
-                sim = sim,
-                subscriptionId = subscriptionId,
-                senderLabel = if (isJaib) "محفظة جيب (Jaib)" else "محفظة جوالي (Jawali)",
-                rawBody = rawBody,
-                fingerprint = "sms:$fingerprint",
-                receivedAtMillis = if (smsTimestamp > 0L) smsTimestamp else System.currentTimeMillis()
-            )
-        ) {
-            SmsDedup.markProcessed(context, fingerprint)
-            return
-        }
-
-        // A low-value transfer for which this SIM has no matching denomination
-        // or no card in stock receives one configurable notice per resolved mobile,
-        // EXCEPT when the subscriber has an active loan or a saved credit balance
-        // (both must be routed to CardQueueProcessor to settle/accumulate cleanly).
-        val activeLoan = LoanManager.active(context, destination)
-        val savedCredit = SubscriberCreditManager.balance(context, destination)
-        val activeLoanAmount = activeLoan?.effectiveRemaining?.takeIf { it > 0 } ?: LoanManager.LOAN_AMOUNT
-        val expectedDeliveryAmount = if (activeLoan != null) {
-            (amount - activeLoanAmount).coerceAtLeast(0)
-        } else {
-            amount
-        }
-        val stockAvailable = expectedDeliveryAmount == 0 ||
-            (categories.contains(expectedDeliveryAmount) && CardStore.count(context, expectedDeliveryAmount, sim) > 0)
-        // With an outstanding loan or saved credit balance, always queue the transaction:
-        // the queue processor settles debt, saves any surplus as credit without pending/SMS,
-        // or combines saved credit + transfer to deliver the completed card automatically.
-        if (!stockAvailable && activeLoan == null && savedCredit <= 0) {
-            if (amount < 500 && UnavailableCardManager.isEnabled(context)) {
-                UnavailableCardManager.sendOnce(context, destination, amount, sim, subscriptionId, amount)
-            } else {
-                val reason = if (amount >= 500) "لا توجد فئة/كرت مطابق؛ لم يُرسل إشعار لأن المبلغ 500 ريال أو أكثر"
-                    else "لا توجد فئة/كرت مطابق، وخدمة إشعار الكروت غير المتوفرة متوقفة"
-                OperationLog.review(context, amount, destination, reason, body, sim)
-            }
-            SmsDedup.markProcessed(context, fingerprint)
-            return
-        }
-
-        // لا نرسل مباشرة من مستقبل الرسائل.
-        // نضع عملية البيع في طابور دائم أولاً، ثم يتولى المعالج إرسالها بالتسلسل.
-        // هذا يمنع فقدان الحوالة أثناء وضع الصيانة ويمنع تداخل عمليتي إرسال.
-        val queued = PendingQueue.enqueue(
-            context,
-            fingerprint,
-            amount,
-            destination,
-            sim,
-            subscriptionId
-        )
-        if (!queued) {
-            Log.w(TAG, "Duplicate/pending SMS ignored: $fingerprint")
-            return
-        }
-
-        Log.i(
-            TAG,
-            "Sale queued: sim=${SimRouting.label(sim)} amount=$amount phone=$destination"
-        )
-        // Drain the queue synchronously BEFORE goAsync().finish() returns so Android/MIUI
-        // cannot freeze or kill the process while the UI is closed.
-        CardQueueProcessor.processBlocking(context)
-        if (ServiceControl.isEnabled(context) &&
-            PendingQueue.pending(context).any { it.state == "QUEUED" || it.state == "RETRYABLE" }
-        ) {
-            CardQueueFlushWorker.schedule(context)
-        }
+        return phones
     }
 
     private fun handleLoanRequest(context: Context, sender: String, subscriptionId: Int, sim: Int) {
@@ -367,11 +587,16 @@ class SmsReceiver : BroadcastReceiver() {
                 amount = LoanManager.LOAN_AMOUNT,
                 cardNumber = card
             )
-            val manager = SimRouting.smsManagerForSubscription(context, effectiveSubId)
-            val parts = manager.divideMessage(message)
-            val sentIntents = ArrayList<android.app.PendingIntent>(parts.size)
-            parts.indices.forEach { partIndex ->
-                val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
+            val loanSendResult = SmsDispatchEngine.submitTrackedSms(
+                context = context,
+                phone = sender,
+                message = message,
+                requestedSim = effectiveSim,
+                providedSubscriptionId = effectiveSubId,
+                trackingId = "loan:$loanId",
+                attempt = 0
+            ) { partIndex, partCount, _ ->
+                Intent(context, LoanSmsSentReceiver::class.java).apply {
                     action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId.$partIndex"
                     putExtra("loan_id", loanId)
                     putExtra("loan_phone", phone)
@@ -379,21 +604,11 @@ class SmsReceiver : BroadcastReceiver() {
                     putExtra("loan_sim", effectiveSim)
                     putExtra("loan_amount", LoanManager.LOAN_AMOUNT)
                     putExtra(LoanSmsSentReceiver.EXTRA_PART_INDEX, partIndex)
-                    putExtra(LoanSmsSentReceiver.EXTRA_PART_COUNT, parts.size)
+                    putExtra(LoanSmsSentReceiver.EXTRA_PART_COUNT, partCount)
                 }
-                sentIntents.add(
-                    android.app.PendingIntent.getBroadcast(
-                        context,
-                        ("$loanId:$partIndex").hashCode(),
-                        callback,
-                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-                    )
-                )
             }
-            if (parts.size == 1) {
-                manager.sendTextMessage(sender, null, message, sentIntents[0], null)
-            } else {
-                manager.sendMultipartTextMessage(sender, null, ArrayList(parts), sentIntents, null)
+            if (!loanSendResult.success) {
+                throw IllegalStateException(loanSendResult.error)
             }
         } catch (e: Exception) {
             LoanManager.finishRequest(context, loanId, false)
@@ -412,21 +627,9 @@ class SmsReceiver : BroadcastReceiver() {
 
     private fun sendPlainReply(context: Context, phone: String, sim: Int, subscriptionId: Int, message: String) {
         if (message.isBlank()) return
-        try {
-            val route = SimRouting.resolveForSending(context, sim, subscriptionId)
-            if (!route.isValid) {
-                Log.w(TAG, "Skipped plain reply due to unresolved SIM route: ${route.errorMessage}")
-                return
-            }
-            val smsManager = SimRouting.smsManagerForSubscription(context, route.subscriptionId)
-            val parts = smsManager.divideMessage(message)
-            if (parts.size <= 1) {
-                smsManager.sendTextMessage(phone, null, message, null, null)
-            } else {
-                smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), null, null)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Unable to send loan reply", e)
+        val result = SmsDispatchEngine.submitPlainSms(context, phone, message, sim, subscriptionId)
+        if (!result.success) {
+            Log.w(TAG, "Unable to send plain reply: ${result.error}")
         }
     }
 
@@ -460,25 +663,9 @@ class SmsReceiver : BroadcastReceiver() {
         return wholePart.replace(",", "").toIntOrNull()?.takeIf { it > 0 }
     }
 
-    private fun normalizeSmsText(value: String): String {
-        return value
-            // Arabic hamza/alif variants should not change keyword matching.
-            .replace(Regex("[أإآٱ]"), "ا")
-            // Providers sometimes insert a hyphen before the beneficiary number.
-            .replace(Regex("[-‐‑‒–—−]+"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
+    private fun normalizeSmsText(value: String): String = normalizeSmsTextStatic(value)
 
-    private fun normalizeDigits(value: String): String = buildString(value.length) {
-        value.forEach { ch ->
-            append(when (ch) {
-                in '\u0660'..'\u0669' -> ('0'.code + (ch.code - '\u0660'.code)).toChar()
-                in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - '\u06F0'.code)).toChar()
-                else -> ch
-            })
-        }
-    }
+    private fun normalizeDigits(value: String): String = normalizeDigitsStatic(value)
 
     private fun fingerprint(originating: String, displayOriginating: String, timestamp: Long, body: String, sim: Int): String {
         val raw = "$originating|$displayOriginating|$timestamp|$body|sim=$sim"
@@ -486,35 +673,16 @@ class SmsReceiver : BroadcastReceiver() {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun wasAlreadyProcessed(context: Context, fingerprint: String): Boolean {
-        val prefs = context.getSharedPreferences(StorageConstants.PREF_PROCESSED_SMS, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val window = 7L * 24L * 60L * 60L * 1000L
-        val all = prefs.all
-        val editor = prefs.edit()
-        all.forEach { (key, value) ->
-            val time = value as? Long
-            if (time == null || now - time > window) editor.remove(key)
-        }
-        val previous = prefs.getLong(fingerprint, 0L)
-        editor.apply()
-        return previous > 0L && now - previous <= window
-    }
+    private fun wasAlreadyProcessed(context: Context, fingerprint: String): Boolean =
+        SmsDedup.wasProcessed(context, fingerprint)
 
     private fun markProcessed(context: Context, fingerprint: String) {
-        context.getSharedPreferences(StorageConstants.PREF_PROCESSED_SMS, Context.MODE_PRIVATE)
-            .edit()
-            .putLong(fingerprint, System.currentTimeMillis())
-            .apply()
+        SmsDedup.markProcessed(context, fingerprint)
     }
 
-    private fun normalizeSender(sender: String): String {
-        return sender.trim().lowercase().replace(" ", "").replace("-", "")
-    }
+    private fun normalizeSender(sender: String): String = normalizeSenderStatic(sender)
 
-    private fun isTrustedSender(sender: String): Boolean {
-        return normalizeSender(sender) == "jaib" || normalizeSender(sender) == "jawali"
-    }
+    private fun isTrustedSender(sender: String): Boolean = isTrustedSenderStatic(sender)
 
     private fun findAlternateDestination(context: Context, body: String, sim: Int): String? {
         val fromIndex = body.lastIndexOf("من")
@@ -530,25 +698,6 @@ class SmsReceiver : BroadcastReceiver() {
         val phone = ContactMap.getPhone(context, alternate, sim)
         Log.d(TAG, "Jaib alternate destination: " + alternate + " -> " + (phone ?: "NOT_MAPPED"))
         return phone
-    }
-
-    private data class SendResult(val success: Boolean, val error: String = "")
-
-    private fun sendSms(context: Context, phone: String, card: String, amount: Int, subscriptionId: Int): SendResult {
-        return try {
-            val resolvedSim = SimRouting.simFromSubscriptionId(context, subscriptionId) ?: SimRouting.SIM1
-            val savedTemplate = CardMessageTemplates.loadForSim(context, resolvedSim)
-            val message = CardMessageTemplates.formatCardSms(savedTemplate, amount, card)
-
-            val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
-            val parts = smsManager.divideMessage(message)
-            if (parts.size == 1) smsManager.sendTextMessage(phone, null, message, null, null)
-            else smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), null, null)
-            SendResult(true)
-        } catch (e: Exception) {
-            Log.e(TAG, "SMS send failed", e)
-            SendResult(false, e.message ?: "تعذر إرسال الرسالة")
-        }
     }
 }
 

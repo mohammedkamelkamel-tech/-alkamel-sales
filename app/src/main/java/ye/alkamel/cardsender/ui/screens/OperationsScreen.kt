@@ -1,6 +1,8 @@
 package ye.alkamel.cardsender.ui.screens
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -42,14 +44,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ye.alkamel.cardsender.AutoWalletDb
 import ye.alkamel.cardsender.CardQueueProcessor
+import ye.alkamel.cardsender.IncomingSmsReconciler
 import ye.alkamel.cardsender.LoanManager
 import ye.alkamel.cardsender.LoanRecord
+import ye.alkamel.cardsender.Operation
 import ye.alkamel.cardsender.OperationLog
 import ye.alkamel.cardsender.PendingQueue
 import ye.alkamel.cardsender.PendingSale
 import ye.alkamel.cardsender.ServiceControl
 import ye.alkamel.cardsender.SmsArchiveActivity
+import ye.alkamel.cardsender.SmsDispatchEngine
+import ye.alkamel.cardsender.WalletOperation
 import ye.alkamel.cardsender.WalletOperationStatus
+import ye.alkamel.cardsender.WalletTransferEngine
 import ye.alkamel.cardsender.ui.components.AlKamelBadge
 import ye.alkamel.cardsender.ui.components.AlKamelBrandedHeader
 import ye.alkamel.cardsender.ui.components.AlKamelCard
@@ -96,9 +103,15 @@ fun OperationsScreen(
     var pendingDeleteQueueItem by remember { mutableStateOf<PendingSale?>(null) }
     var pendingRetryQueueItem by remember { mutableStateOf<PendingSale?>(null) }
     var pendingPayLoan by remember { mutableStateOf<LoanRecord?>(null) }
+    var pendingResendWalletOp by remember { mutableStateOf<WalletOperation?>(null) }
+    var pendingResendLogOp by remember { mutableStateOf<Operation?>(null) }
+    var pendingReprocessLogOp by remember { mutableStateOf<Operation?>(null) }
+    var showQueueDetailsSheet by remember { mutableStateOf(false) }
+    var isScanningInbox by remember { mutableStateOf(false) }
 
     val servicesEnabled = remember(reloadToken) { ServiceControl.isEnabled(context) }
     val queue = remember(reloadToken) { PendingQueue.pending(context) }
+    val activeQueueIds = remember(queue) { queue.map { it.id }.toSet() }
     val allOps = remember(reloadToken) { OperationLog.recent(context, 120) }
     val activeLoans = remember(reloadToken) { LoanManager.activeLoans(context) }
     val walletOps = remember(reloadToken) {
@@ -397,10 +410,12 @@ fun OperationsScreen(
                         BentoQuickShortcutTile(
                             title = "حوالات الطابور",
                             value = ArabicTextFormat.number(queue.size),
-                            subtitle = "مراجعة: ${ArabicTextFormat.number(queue.count { it.state == "REVIEW" })}",
+                            subtitle = "مراجعة: ${ArabicTextFormat.number(queue.count { it.state == "REVIEW" })} • التفاصيل",
                             icon = AlKamelIcons.Queue,
                             accentColor = if (hasReview) ext.brandRed else ext.brandOrange,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            tag = "ops_queue_summary_card",
+                            onClick = { showQueueDetailsSheet = true }
                         )
                         BentoQuickShortcutTile(
                             title = "سجل 48 ساعة",
@@ -408,7 +423,8 @@ fun OperationsScreen(
                             subtitle = "عملية مسجلة",
                             icon = AlKamelIcons.Trend,
                             accentColor = ext.brandBlue,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            tag = "ops_history_summary_card"
                         )
                     }
                 }
@@ -470,10 +486,19 @@ fun OperationsScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${ArabicTextFormat.ltr(item.time)} • ${ArabicTextFormat.simLabel(item.sim)}",
+                                    text = "${ArabicTextFormat.ltr(item.time)} • ${ArabicTextFormat.simLabel(item.sim)}" +
+                                        if (item.smsAttempt > 0) " • محاولة ${ArabicTextFormat.number(item.smsAttempt)}" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ext.textMuted
                                 )
+                                if (item.allocatedCard.isNotBlank()) {
+                                    Text(
+                                        text = "كرت محجوز: ${ArabicTextFormat.ltr(item.allocatedCard)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ext.success
+                                    )
+                                }
                             }
                             AlKamelBadge(label = stateAr, tone = tone)
                         }
@@ -482,7 +507,7 @@ fun OperationsScreen(
                             Text(
                                 text = item.error,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ext.danger
+                                color = if (item.state == "RETRYABLE") ext.brandOrange else ext.danger
                             )
                         }
                         Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
@@ -490,11 +515,12 @@ fun OperationsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(AlKamelSpacing.xs)
                         ) {
-                            if (item.state == "REVIEW" || item.state == "PROCESSING") {
+                            if (item.state == "REVIEW" || item.state == "PROCESSING" || item.state == "RETRYABLE") {
                                 AlKamelSecondaryButton(
-                                    text = "إعادة المحاولة",
+                                    text = if (item.allocatedCard.isNotBlank()) "إعادة إرسال الكرت الآن" else "إعادة المحاولة",
                                     icon = AlKamelIcons.Refresh,
                                     modifier = Modifier.weight(1f),
+                                    tag = "ops_queue_resend_${item.id}",
                                     onClick = { pendingRetryQueueItem = item }
                                 )
                             } else if (!servicesEnabled && !item.allowed) {
@@ -545,18 +571,73 @@ fun OperationsScreen(
                             WalletOperationStatus.PENDING -> BadgeTone.WARNING
                             else -> BadgeTone.DANGER
                         }
-                        AlKamelListItem(
-                            title = "${wop.walletName} • ${ArabicTextFormat.riyal(wop.cardCategory)}",
-                            subtitle = buildString {
-                                append(wop.subscriberName.ifBlank { ArabicTextFormat.ltr(wop.subscriberPhone) })
-                                if (wop.cardNumber.isNotBlank()) append(" • كرت ${ArabicTextFormat.ltr(wop.cardNumber)}")
-                            },
-                            meta = "${ArabicTextFormat.ltr(wop.formattedTime())} • ${ArabicTextFormat.simLabel(wop.sim)}",
-                            leadingIcon = AlKamelIcons.Loans,
-                            accentColor = walletAccent,
-                            trailingBadgeLabel = wop.status.labelAr,
-                            trailingBadgeTone = tone
-                        )
+                        val canResendWallet = (wop.status == WalletOperationStatus.FAILED ||
+                            wop.status == WalletOperationStatus.UNCONFIRMED ||
+                            wop.status == WalletOperationStatus.NO_CARD_FOUND) &&
+                            wop.subscriberPhone.isNotBlank() &&
+                            (wop.cardNumber.isNotBlank() || wop.cardCategory > 0)
+
+                        if (canResendWallet) {
+                            AlKamelCard(accentColor = walletAccent) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${wop.walletName} • ${ArabicTextFormat.riyal(wop.cardCategory)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(wop.subscriberName.ifBlank { ArabicTextFormat.ltr(wop.subscriberPhone) })
+                                                if (wop.cardNumber.isNotBlank()) append(" • كرت ${ArabicTextFormat.ltr(wop.cardNumber)}")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "${ArabicTextFormat.ltr(wop.formattedTime())} • ${ArabicTextFormat.simLabel(wop.sim)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.textMuted
+                                        )
+                                    }
+                                    AlKamelBadge(label = wop.status.labelAr, tone = tone)
+                                }
+                                if (wop.failureReason.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+                                    Text(
+                                        text = "السبب: ${wop.failureReason}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ext.danger
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                                AlKamelSecondaryButton(
+                                    text = if (wop.cardNumber.isNotBlank()) "إعادة إرسال SMS الآن" else "إرسال كرت الآن",
+                                    icon = AlKamelIcons.Refresh,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    tag = "ops_wallet_resend_${wop.id}",
+                                    onClick = { pendingResendWalletOp = wop }
+                                )
+                            }
+                        } else {
+                            AlKamelListItem(
+                                title = "${wop.walletName} • ${ArabicTextFormat.riyal(wop.cardCategory)}",
+                                subtitle = buildString {
+                                    append(wop.subscriberName.ifBlank { ArabicTextFormat.ltr(wop.subscriberPhone) })
+                                    if (wop.cardNumber.isNotBlank()) append(" • كرت ${ArabicTextFormat.ltr(wop.cardNumber)}")
+                                    if (wop.failureReason.isNotBlank()) append(" • ${wop.failureReason}")
+                                },
+                                meta = "${ArabicTextFormat.ltr(wop.formattedTime())} • ${ArabicTextFormat.simLabel(wop.sim)}",
+                                leadingIcon = AlKamelIcons.Loans,
+                                accentColor = walletAccent,
+                                trailingBadgeLabel = wop.status.labelAr,
+                                trailingBadgeTone = tone
+                            )
+                        }
                     }
                 }
             }
@@ -583,22 +664,81 @@ fun OperationsScreen(
                             "FAILED" -> Triple("فشل", BadgeTone.DANGER, ext.brandRed)
                             else -> Triple("قيد الإرسال", BadgeTone.WARNING, ext.brandOrange)
                         }
-                        AlKamelListItem(
-                            title = "${ArabicTextFormat.riyal(op.amount)} • ${ArabicTextFormat.ltr(op.phone)}",
-                            subtitle = buildString {
-                                if (op.card.isNotBlank()) append("كرت: ${ArabicTextFormat.ltr(op.card)}")
-                                if (op.error.isNotBlank()) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append(op.error)
+                        val isReviewOrFailed = op.status.equals("REVIEW", true) || op.status.equals("FAILED", true)
+                        val notInActiveQueue = op.queueId.isBlank() || op.queueId !in activeQueueIds
+                        val canDirectResend = isReviewOrFailed &&
+                            op.card.isNotBlank() &&
+                            op.phone.isNotBlank() &&
+                            op.amount > 0 &&
+                            notInActiveQueue
+                        val canDirectReprocess = isReviewOrFailed && op.card.isBlank() && notInActiveQueue
+
+                        if (canDirectResend || canDirectReprocess) {
+                            AlKamelCard(accentColor = accent) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${if (op.amount > 0) ArabicTextFormat.riyal(op.amount) else "مبلغ غير محدد"} • ${ArabicTextFormat.ltr(op.phone)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                if (op.card.isNotBlank()) append("كرت: ${ArabicTextFormat.ltr(op.card)}")
+                                                if (op.error.isNotBlank()) {
+                                                    if (isNotEmpty()) append(" • ")
+                                                    append(op.error)
+                                                }
+                                                if (isEmpty()) append("عملية مسجلة")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ext.danger
+                                        )
+                                        Text(
+                                            text = "${ArabicTextFormat.ltr(op.time)} • ${ArabicTextFormat.simLabel(op.sim)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.textMuted
+                                        )
+                                    }
+                                    AlKamelBadge(label = label, tone = tone)
                                 }
-                                if (isEmpty()) append("عملية مسجلة")
-                            },
-                            meta = "${ArabicTextFormat.ltr(op.time)} • ${ArabicTextFormat.simLabel(op.sim)}",
-                            leadingIcon = AlKamelIcons.Queue,
-                            accentColor = accent,
-                            trailingBadgeLabel = label,
-                            trailingBadgeTone = tone
-                        )
+                                Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+                                AlKamelSecondaryButton(
+                                    text = if (canDirectResend) "إعادة إرسال الكرت الآن" else "إعادة المعالجة والإرسال الآن",
+                                    icon = AlKamelIcons.Refresh,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    tag = if (canDirectResend) "ops_log_resend_${op.id}" else "ops_log_reprocess_${op.id}",
+                                    onClick = {
+                                        if (canDirectResend) {
+                                            pendingResendLogOp = op
+                                        } else {
+                                            pendingReprocessLogOp = op
+                                        }
+                                    }
+                                )
+                            }
+                        } else {
+                            AlKamelListItem(
+                                title = "${ArabicTextFormat.riyal(op.amount)} • ${ArabicTextFormat.ltr(op.phone)}",
+                                subtitle = buildString {
+                                    if (op.card.isNotBlank()) append("كرت: ${ArabicTextFormat.ltr(op.card)}")
+                                    if (op.error.isNotBlank()) {
+                                        if (isNotEmpty()) append(" • ")
+                                        append(op.error)
+                                    }
+                                    if (isEmpty()) append("عملية مسجلة")
+                                },
+                                meta = "${ArabicTextFormat.ltr(op.time)} • ${ArabicTextFormat.simLabel(op.sim)}",
+                                leadingIcon = AlKamelIcons.Queue,
+                                accentColor = accent,
+                                trailingBadgeLabel = label,
+                                trailingBadgeTone = tone
+                            )
+                        }
                     }
                 }
             }
@@ -646,26 +786,181 @@ fun OperationsScreen(
     }
 
     pendingRetryQueueItem?.let { item ->
+        val retryMsg = if (item.allocatedCard.isNotBlank()) {
+            "سيتم إعادة إرسال نفس الكرت المحجوز (${ArabicTextFormat.ltr(item.allocatedCard)}) فوراً للرقم ${ArabicTextFormat.ltr(item.phone)} عبر ${ArabicTextFormat.simLabel(item.sim)} دون سحب كرت جديد."
+        } else {
+            "تأكد أولاً من أرشيف SMS أن العميل ${ArabicTextFormat.ltr(item.phone)} لم يستلم الكرت سابقاً لتفادي إرسال كرتين."
+        }
         AlKamelConfirmDialog(
-            title = "إعادة محاولة بعد المراجعة",
-            message = "تأكد أولاً من أرشيف SMS أن العميل ${ArabicTextFormat.ltr(item.phone)} لم يستلم الكرت سابقاً لتفادي إرسال كرتين.",
-            confirmLabel = "تأكيد إعادة الإرسال",
+            title = if (item.allocatedCard.isNotBlank()) "إعادة إرسال الكرت الآن" else "إعادة محاولة بعد المراجعة",
+            message = retryMsg,
+            confirmLabel = "إعادة الإرسال الآن",
             onConfirm = {
-                val ok = PendingQueue.retryAfterReview(context, item.id)
-                if (ok) CardQueueProcessor.process(context)
+                val ok = CardQueueProcessor.resendQueueItemNow(context, item.id)
                 pendingRetryQueueItem = null
                 refreshKey++
                 onDataChanged()
-                Toast.makeText(context, if (ok) "أُعيدت الحوالة للطابور بنجاح" else "تعذر إعادة المحاولة", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    if (ok) "جاري إعادة إرسال الكرت عبر SMS..." else "تعذر إعادة المحاولة",
+                    Toast.LENGTH_SHORT
+                ).show()
             },
             onDismiss = { pendingRetryQueueItem = null }
         )
     }
 
+    pendingResendWalletOp?.let { wop ->
+        val msg = if (wop.cardNumber.isNotBlank()) {
+            "سيتم إعادة إرسال نفس الكرت المصروف (${ArabicTextFormat.ltr(wop.cardNumber)}) إلى ${ArabicTextFormat.ltr(wop.subscriberPhone)} دون سحب كرت جديد."
+        } else {
+            "سيتم تخصيص كرت فئة ${wop.cardCategory} ريال وإرساله فوراً عبر SMS إلى ${ArabicTextFormat.ltr(wop.subscriberPhone)}."
+        }
+        AlKamelConfirmDialog(
+            title = "إعادة إرسال كرت المحفظة",
+            message = msg,
+            confirmLabel = "إرسال الآن",
+            onConfirm = {
+                pendingResendWalletOp = null
+                SmsDispatchEngine.executeAsync(context, "alkamel:ui_wallet_resend") {
+                    val res = WalletTransferEngine.resendOperation(context, wop.operationUid)
+                    Handler(Looper.getMainLooper()).post {
+                        refreshKey++
+                        onDataChanged()
+                        Toast.makeText(
+                            context,
+                            if (res.success) "تم إرسال أمر إعادة إرسال SMS بنجاح" else res.error.ifBlank { "تعذر إعادة الإرسال" },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            },
+            onDismiss = { pendingResendWalletOp = null }
+        )
+    }
+
+    pendingResendLogOp?.let { op ->
+        AlKamelConfirmDialog(
+            title = "إعادة إرسال الكرت فوراً",
+            message = "سيتم إعادة إرسال نفس الكرت المصروف (${ArabicTextFormat.ltr(op.card)}) إلى الرقم ${ArabicTextFormat.ltr(op.phone)} عبر ${ArabicTextFormat.simLabel(op.sim)} دون سحب أي كرت جديد من المخزون.",
+            confirmLabel = "إرسال الآن",
+            onConfirm = {
+                pendingResendLogOp = null
+                CardQueueProcessor.resendLoggedOperationNow(context, op) { res ->
+                    Handler(Looper.getMainLooper()).post {
+                        refreshKey++
+                        onDataChanged()
+                        Toast.makeText(
+                            context,
+                            if (res.success) "تم إرسال أمر إعادة إرسال الكرت عبر SMS" else res.error.ifBlank { "تعذر إعادة الإرسال" },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            },
+            onDismiss = { pendingResendLogOp = null }
+        )
+    }
+
+    pendingReprocessLogOp?.let { op ->
+        ReprocessReviewOperationDialog(
+            op = op,
+            onDismiss = { pendingReprocessLogOp = null },
+            onConfirm = { targetPhone, targetAmount, targetSim ->
+                pendingReprocessLogOp = null
+                SmsDispatchEngine.executeAsync(context, "alkamel:ops_reprocess_review") {
+                    val res = CardQueueProcessor.reprocessReviewOperationNow(
+                        context = context,
+                        op = op,
+                        targetPhone = targetPhone,
+                        targetAmount = targetAmount,
+                        targetSim = targetSim,
+                        drainSynchronously = false
+                    )
+                    Handler(Looper.getMainLooper()).post {
+                        refreshKey++
+                        onDataChanged()
+                        Toast.makeText(
+                            context,
+                            if (res.success) "تمت إعادة المعالجة وإرسال الكرت بنجاح" else res.error.ifBlank { "تعذر إعادة المعالجة" },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        )
+    }
+
+    if (showQueueDetailsSheet) {
+        val reviewOpsCount = allOps.count {
+            it.status.equals("REVIEW", ignoreCase = true) || it.status.equals("FAILED", ignoreCase = true)
+        }
+        QueueDetailsSheet(
+            queue = queue,
+            servicesEnabled = servicesEnabled,
+            reviewOpsCount = reviewOpsCount,
+            isScanningInbox = isScanningInbox,
+            onDismiss = { showQueueDetailsSheet = false },
+            onRunQueueNow = {
+                CardQueueProcessor.process(context)
+                refreshKey++
+                onDataChanged()
+                Toast.makeText(context, "تم تشغيل معالج الطابور الآن", Toast.LENGTH_SHORT).show()
+            },
+            onRecoverInboxSms = {
+                if (!isScanningInbox) {
+                    isScanningInbox = true
+                    SmsDispatchEngine.executeAsync(context, "alkamel:queue_sheet_inbox_scan") {
+                        val report = IncomingSmsReconciler.reconcileRecentInbox(
+                            context = context,
+                            forceLookbackRecent = true,
+                            drainSynchronously = false
+                        )
+                        Handler(Looper.getMainLooper()).post {
+                            isScanningInbox = false
+                            refreshKey++
+                            onDataChanged()
+                            val msg = when {
+                                report.permissionMissing -> "يرجى منح صلاحية قراءة الرسائل SMS لفحص الوارد"
+                                report.recovered > 0 -> "تم استرداد ومعالجة ${ArabicTextFormat.number(report.recovered)} رسالة فائتة من الوارد"
+                                else -> "تم فحص الوارد ولا توجد رسائل حوالات فائتة"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            },
+            onOpenSmsReview = {
+                showQueueDetailsSheet = false
+                onNavigateSubRoute(AppRoute.SmsReview)
+            },
+            onRetryItem = { item ->
+                showQueueDetailsSheet = false
+                pendingRetryQueueItem = item
+            },
+            onAllowItem = { item ->
+                PendingQueue.allow(context, item.id)
+                CardQueueProcessor.process(context)
+                refreshKey++
+                onDataChanged()
+                Toast.makeText(context, "تم السماح بإرسال الحوالة", Toast.LENGTH_SHORT).show()
+            },
+            onDeleteItem = { item ->
+                showQueueDetailsSheet = false
+                pendingDeleteQueueItem = item
+            }
+        )
+    }
+
     pendingDeleteQueueItem?.let { item ->
+        val deleteMsg = if (item.allocatedCard.isNotBlank()) {
+            "هل تريد حذف حوالة ${ArabicTextFormat.riyal(item.amount)} للرقم ${ArabicTextFormat.ltr(item.phone)} من الطابور نهائياً؟\nملاحظة: الكرت المحجوز (${ArabicTextFormat.ltr(item.allocatedCard)}) سيبقى مسجلاً في دفتر التخصيص لمنع صرفه لمشترك آخر."
+        } else {
+            "هل تريد حذف حوالة ${ArabicTextFormat.riyal(item.amount)} للرقم ${ArabicTextFormat.ltr(item.phone)} من الطابور نهائياً؟"
+        }
         AlKamelConfirmDialog(
             title = "إزالة حوالة من الطابور",
-            message = "هل تريد حذف حوالة ${ArabicTextFormat.riyal(item.amount)} للرقم ${ArabicTextFormat.ltr(item.phone)} من الطابور نهائياً؟",
+            message = deleteMsg,
             confirmLabel = "إزالة",
             isDestructive = true,
             onConfirm = {

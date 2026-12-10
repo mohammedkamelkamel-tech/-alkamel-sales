@@ -37,36 +37,25 @@ object DefaultDelayedTransferTransport : DelayedTransferTransport {
         subscriptionId: Int,
         recordType: String,
         recordId: String
-    ): CardSendResult = try {
-        val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
-        val parts = smsManager.divideMessage(message)
-        val sentIntents = ArrayList<PendingIntent>(parts.size)
-        parts.indices.forEach { partIndex ->
-            val callback = Intent(context, DelayedTransferSentReceiver::class.java).apply {
+    ): CardSendResult {
+        val targetSim = SimRouting.simFromSubscriptionId(context, subscriptionId) ?: SimRouting.SIM1
+        return SmsDispatchEngine.submitTrackedSms(
+            context = context,
+            phone = phone,
+            message = message,
+            requestedSim = targetSim,
+            providedSubscriptionId = subscriptionId,
+            trackingId = "delayed:$recordType:$recordId",
+            attempt = 0
+        ) { partIndex, partCount, _ ->
+            Intent(context, DelayedTransferSentReceiver::class.java).apply {
                 action = "${StorageConstants.ACTION_PREFIX}.DELAYED_SMS_SENT.$recordType.$recordId.$partIndex"
                 putExtra(DelayedTransferSentReceiver.EXTRA_RECORD_TYPE, recordType)
                 putExtra(DelayedTransferSentReceiver.EXTRA_RECORD_ID, recordId)
                 putExtra(DelayedTransferSentReceiver.EXTRA_PART_INDEX, partIndex)
-                putExtra(DelayedTransferSentReceiver.EXTRA_PART_COUNT, parts.size)
+                putExtra(DelayedTransferSentReceiver.EXTRA_PART_COUNT, partCount)
             }
-            sentIntents.add(
-                PendingIntent.getBroadcast(
-                    context,
-                    ("delayed:$recordType:$recordId:$partIndex").hashCode(),
-                    callback,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            )
         }
-        if (parts.size == 1) {
-            smsManager.sendTextMessage(phone, null, message, sentIntents[0], null)
-        } else {
-            smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), sentIntents, null)
-        }
-        CardSendResult(true)
-    } catch (e: Exception) {
-        Log.e("AlKamelDelayedTransfers", "Delayed transfer SMS submission failed", e)
-        CardSendResult(false, e.message ?: "تعذر إرسال رسالة الكرت")
     }
 }
 

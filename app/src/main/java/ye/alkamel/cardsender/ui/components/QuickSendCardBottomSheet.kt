@@ -844,11 +844,16 @@ object QuickCardDispatcher {
                 amount = amount,
                 cardNumber = card
             )
-            val manager = SimRouting.smsManagerForSubscription(context, simResolution.subscriptionId)
-            val parts = manager.divideMessage(message)
-            val sentIntents = ArrayList<PendingIntent>(parts.size)
-            parts.indices.forEach { partIndex ->
-                val callback = Intent(context, LoanSmsSentReceiver::class.java).apply {
+            val sendResult = ye.alkamel.cardsender.SmsDispatchEngine.submitTrackedSms(
+                context = context,
+                phone = phone,
+                message = message,
+                requestedSim = safeSim,
+                providedSubscriptionId = simResolution.subscriptionId,
+                trackingId = "manual_loan:$loanId",
+                attempt = 0
+            ) { partIndex, partCount, _ ->
+                Intent(context, LoanSmsSentReceiver::class.java).apply {
                     action = "${StorageConstants.ACTION_PREFIX}.LOAN_SENT.$loanId.$partIndex"
                     putExtra("loan_id", loanId)
                     putExtra("loan_phone", phone)
@@ -856,21 +861,15 @@ object QuickCardDispatcher {
                     putExtra("loan_sim", safeSim)
                     putExtra("loan_amount", amount)
                     putExtra(LoanSmsSentReceiver.EXTRA_PART_INDEX, partIndex)
-                    putExtra(LoanSmsSentReceiver.EXTRA_PART_COUNT, parts.size)
+                    putExtra(LoanSmsSentReceiver.EXTRA_PART_COUNT, partCount)
                 }
-                sentIntents.add(
-                    PendingIntent.getBroadcast(
-                        context,
-                        ("$loanId:$partIndex").hashCode(),
-                        callback,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                )
             }
-            if (parts.size == 1) {
-                manager.sendTextMessage(phone, null, message, sentIntents[0], null)
-            } else {
-                manager.sendMultipartTextMessage(phone, null, ArrayList(parts), sentIntents, null)
+            if (!sendResult.success) {
+                LoanManager.finishRequest(context, loanId, false)
+                return DispatchOutcome(
+                    false,
+                    "تعذر إرسال رسالة السلفة وتم تجميد الكرت في دفتر التخصيص لمنع تكرار صرفه: ${sendResult.error}"
+                )
             }
             DispatchOutcome(true, "تم إرسال طلب سلفة ${ArabicTextFormat.riyal(amount)} عبر ${ArabicTextFormat.simLabel(safeSim)} للرقم $phone")
         } catch (e: Exception) {

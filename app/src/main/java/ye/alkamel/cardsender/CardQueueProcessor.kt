@@ -35,9 +35,10 @@ object CardQueueProcessor {
     internal fun processNow(context: Context) {
         CardStore.initializeFiles(context)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
+        val deferredRetryIds = mutableSetOf<String>()
         while (true) {
             val servicesEnabled = ServiceControl.isEnabled(context)
-            val pending = PendingQueue.nextForProcessing(context, servicesEnabled) ?: return
+            val pending = PendingQueue.nextForProcessing(context, servicesEnabled, deferredRetryIds) ?: return
             if (SmsDedup.wasProcessed(context, pending.fingerprint)) {
                 PendingQueue.remove(context, pending.id)
                 continue
@@ -305,7 +306,12 @@ object CardQueueProcessor {
             }
 
             if (deliveryAmount > 0) {
-                card = CardStore.takeFirstCard(context, deliveryAmount, effectiveSim)
+                // Reuse the exact card already dispensed for this queue item on retries/resends;
+                // never draw a second card from stock when an earlier SMS attempt merely failed to transmit.
+                card = pending.allocatedCard.takeIf { it.isNotBlank() }
+                    ?: CardStore.takeFirstCard(context, deliveryAmount, effectiveSim)?.also { drawn ->
+                        PendingQueue.attachAllocatedCard(context, pending.id, drawn)
+                    }
                 if (card == null) {
                     if (pending.originalAmount < 500 && UnavailableCardManager.isEnabled(context)) {
                         UnavailableCardManager.sendOnce(
@@ -329,7 +335,12 @@ object CardQueueProcessor {
             }
 
             val loggedAmount = if (deliveryAmount == 0 && repaymentApplied) deductedLoanAmount else deliveryAmount
-            OperationLog.start(context, loggedAmount, pending.phone, card.orEmpty(), pending.id, effectiveSim)
+            val attemptNote = if (pending.smsAttempt > 0) {
+                "جاري إعادة إرسال SMS تلقائياً (محاولة ${pending.smsAttempt + 1}/${SmsDispatchEngine.MAX_AUTO_RETRIES + 1})"
+            } else {
+                ""
+            }
+            OperationLog.startOrReuseForQueue(context, loggedAmount, pending.phone, card.orEmpty(), pending.id, effectiveSim, attemptNote)
             val result = when {
                 deliveryAmount == 0 && repaymentApplied -> {
                     val noticeText = LoanManager.buildDeductionNoticeSms(
@@ -338,7 +349,7 @@ object CardQueueProcessor {
                         remainingAmount = remainingLoanAfter,
                         phone = pending.phone
                     )
-                    CardSmsSender.sendNotice(context, pending.phone, noticeText, effectiveSubId, pending.id, effectiveSim)
+                    CardSmsSender.sendNotice(context, pending.phone, noticeText, effectiveSubId, pending.id, effectiveSim, attempt = pending.smsAttempt)
                 }
                 deliveryAmount > 0 && repaymentApplied && deductedLoanAmount > 0 -> {
                     val combinedText = LoanManager.buildCardWithLoanDeductionSms(
@@ -349,26 +360,180 @@ object CardQueueProcessor {
                         phone = pending.phone,
                         remainingCredit = remainingCreditAfter
                     )
-                    CardSmsSender.sendNotice(context, pending.phone, combinedText, effectiveSubId, pending.id, effectiveSim)
+                    CardSmsSender.sendNotice(context, pending.phone, combinedText, effectiveSubId, pending.id, effectiveSim, attempt = pending.smsAttempt)
                 }
                 else -> {
-                    CardSmsSender.send(context, pending.phone, card.orEmpty(), deliveryAmount, effectiveSubId, pending.id, suffix, effectiveSim)
+                    CardSmsSender.send(context, pending.phone, card.orEmpty(), deliveryAmount, effectiveSubId, pending.id, suffix, effectiveSim, attempt = pending.smsAttempt)
                 }
             }
             if (result.success) {
                 // SmsManager returning normally only means the request was accepted.
                 // Keep the transaction PROCESSING until Android's sent callback arrives.
-                // If callback/process state is lost, this row blocks automatic replay.
-                android.util.Log.i("AlKamelCardSender", "SMS submitted; awaiting send callback for queue ${pending.id}; continuing with next queue item")
+                // Schedule a 125s safety watchdog on real devices so a dropped OS callback
+                // promptly transitions this row to REVIEW (never re-sent silently) and unblocks the queue.
+                val appCtx = context.applicationContext
+                SmsDispatchEngine.scheduleWatchdog(appCtx, "alkamel:queue_inflight_watchdog", 125_000L) {
+                    if (PendingQueue.pending(appCtx).any { it.state == "PROCESSING" || it.state == "QUEUED" || it.state == "RETRYABLE" }) {
+                        processBlocking(appCtx)
+                    }
+                }
+                android.util.Log.i("AlKamelCardSender", "SMS submitted (attempt=${pending.smsAttempt + 1}); awaiting send callback for queue ${pending.id}")
                 continue
             } else {
-                // Treat submission exceptions as ambiguous: do not return/reissue a card
-                // automatically because Android/telephony may have accepted the request.
-                val reason = "تعذر حسم نتيجة طلب SMS: ${result.error}"
+                val baseError = result.error.ifBlank { "تعذر إرسال رسالة SMS عبر ${SimRouting.label(effectiveSim)}" }
+                if (SmsDispatchEngine.autoRetryEnabled && pending.smsAttempt < SmsDispatchEngine.MAX_AUTO_RETRIES) {
+                    val nextAttempt = pending.smsAttempt + 1
+                    val retryReason = "$baseError — جاري إعادة المحاولة تلقائياً ($nextAttempt/${SmsDispatchEngine.MAX_AUTO_RETRIES})"
+                    if (PendingQueue.scheduleAutoRetry(context, pending.id, retryReason, nextAttempt)) {
+                        OperationLog.markQueueRetry(context, pending.id, retryReason)
+                        deferredRetryIds.add(pending.id)
+                        val appCtx = context.applicationContext
+                        SmsDispatchEngine.scheduleRetry(appCtx, "alkamel:queue_auto_retry", nextAttempt) {
+                            processBlocking(appCtx)
+                        }
+                        CardQueueFlushWorker.schedule(appCtx)
+                        android.util.Log.w("AlKamelCardSender", "Scheduled auto-retry $nextAttempt for queue ${pending.id}: $baseError")
+                        continue
+                    }
+                }
+                val reason = "فشل إرسال SMS (${SimRouting.label(effectiveSim)}): $baseError"
                 PendingQueue.markForReview(context, pending.id, reason)
                 OperationLog.markQueueReview(context, pending.id, reason)
                 continue
             }
         }
+    }
+
+    /**
+     * Immediately triggers resend for a queued/review sale while preserving any already-dispensed card.
+     */
+    fun resendQueueItemNow(context: Context, queueId: String): Boolean {
+        val app = context.applicationContext
+        val ok = PendingQueue.retryAfterReview(app, queueId)
+        if (ok) {
+            process(app)
+        }
+        return ok
+    }
+
+    /**
+     * Immediately resends an already-dispensed card from [OperationLog] (when not in PendingQueue)
+     * on the isolated per-SIM SMS dispatcher without ever drawing a new card from stock.
+     */
+    fun resendLoggedOperationNow(
+        context: Context,
+        op: Operation,
+        onFinished: (CardSendResult) -> Unit = {}
+    ) {
+        val app = context.applicationContext
+        if (op.phone.isBlank() || op.card.isBlank() || op.amount <= 0) {
+            onFinished(CardSendResult(false, "بيانات الكرت أو رقم المشترك غير مكتملة لإعادة الإرسال"))
+            return
+        }
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            onFinished(CardSendResult(false, "صلاحية إرسال الرسائل SMS غير ممنوحة"))
+            return
+        }
+        OperationLog.updateStatus(app, op.id, "PROCESSING", "جاري إعادة إرسال الكرت يدوياً عبر ${SimRouting.label(op.sim)}...")
+        SmsDispatchEngine.executeAsync(app, "alkamel:manual_card_resend") {
+            val result = CardSmsSender.resendRecordedCard(
+                context = app,
+                operationId = op.id,
+                phone = op.phone,
+                card = op.card,
+                amount = op.amount,
+                sim = op.sim
+            )
+            if (!result.success) {
+                val err = result.error.ifBlank { "تعذر إعادة إرسال الكرت" }
+                OperationLog.updateStatus(app, op.id, "FAILED", "فشل إعادة الإرسال الفوري: $err")
+            }
+            onFinished(result)
+        }
+    }
+
+    /**
+     * Reprocesses a logged REVIEW/FAILED incoming SMS directly from the UI:
+     * - If the operation already had a card allocated, resends that exact card (never draws a second card).
+     * - If no card was dispensed yet (e.g., SIM resolution, stock shortage, or parsing failure),
+     *   enqueues a verified PendingSale for [targetPhone]/[targetAmount]/[targetSim] and dispatches immediately.
+     */
+    fun reprocessReviewOperationNow(
+        context: Context,
+        op: Operation,
+        targetPhone: String = op.phone,
+        targetAmount: Int = op.amount,
+        targetSim: Int = op.sim,
+        drainSynchronously: Boolean = false
+    ): CardSendResult {
+        val app = context.applicationContext
+        if (op.card.isNotBlank() && targetPhone.isNotBlank() && targetAmount > 0) {
+            var immediateResult = CardSendResult(true)
+            if (drainSynchronously) {
+                OperationLog.updateStatus(app, op.id, "PROCESSING", "جاري إعادة إرسال الكرت يدوياً عبر ${SimRouting.label(targetSim)}...")
+                immediateResult = CardSmsSender.resendRecordedCard(
+                    context = app,
+                    operationId = op.id,
+                    phone = targetPhone,
+                    card = op.card,
+                    amount = targetAmount,
+                    sim = targetSim
+                )
+                if (!immediateResult.success) {
+                    OperationLog.updateStatus(app, op.id, "FAILED", "فشل إعادة الإرسال الفوري: ${immediateResult.error}")
+                }
+            } else {
+                resendLoggedOperationNow(app, op.copy(phone = targetPhone, amount = targetAmount, sim = targetSim))
+            }
+            return immediateResult
+        }
+
+        val cleanPhone = SmsReceiver.normalizeDigitsStatic(targetPhone).filter(Char::isDigit)
+        if (cleanPhone.length < 7) {
+            return CardSendResult(false, "أدخل رقم جوال صحيح للمشترك (7 أرقام على الأقل)")
+        }
+        if (targetAmount <= 0) {
+            return CardSendResult(false, "أدخل مبلغاً صحيحاً مطابقاً لإحدى فئات الكروت")
+        }
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return CardSendResult(false, "صلاحية إرسال الرسائل SMS غير ممنوحة")
+        }
+
+        val sim = SimRouting.normalizeSim(targetSim)
+        val simRoute = SimRouting.resolveForSending(app, sim, android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (!simRoute.isValid) {
+            return CardSendResult(false, simRoute.errorMessage ?: "تعذر تحديد ${SimRouting.label(sim)} للإرسال")
+        }
+
+        val fingerprint = "reprocess:${op.id}:${System.currentTimeMillis()}"
+        val queued = PendingQueue.enqueue(
+            context = app,
+            fingerprint = fingerprint,
+            amount = targetAmount,
+            phone = cleanPhone,
+            sim = simRoute.sim,
+            subscriptionId = simRoute.subscriptionId
+        )
+        if (!queued) {
+            return CardSendResult(false, "تعذر إضافة الحوالة إلى طابور الإرسال")
+        }
+
+        val created = PendingQueue.pending(app).lastOrNull { it.fingerprint == fingerprint }
+        if (created != null) {
+            PendingQueue.allow(app, created.id)
+        }
+        OperationLog.updateStatus(
+            app,
+            op.id,
+            "PROCESSING",
+            "تمت إعادة المعالجة والإدراج في الطابور ($targetAmount ريال -> $cleanPhone عبر ${SimRouting.label(simRoute.sim)})"
+        )
+
+        if (drainSynchronously) {
+            processBlocking(app)
+        } else {
+            process(app)
+        }
+        return CardSendResult(true)
     }
 }

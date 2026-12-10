@@ -8,7 +8,26 @@ import java.util.Locale
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-data class PendingSale(val id:String,val time:String,val fingerprint:String,val amount:Int,val phone:String,val sim:Int,val subscriptionId:Int,val error:String="",val allowed:Boolean=false,val state:String="QUEUED",val loanSettled:Boolean=false,val originalAmount:Int=amount,val loanRemainingAfter:Int=0,val creditUsed:Int=0,val creditSavedAfter:Int=0,val creditSettled:Boolean=false)
+data class PendingSale(
+    val id: String,
+    val time: String,
+    val fingerprint: String,
+    val amount: Int,
+    val phone: String,
+    val sim: Int,
+    val subscriptionId: Int,
+    val error: String = "",
+    val allowed: Boolean = false,
+    val state: String = "QUEUED",
+    val loanSettled: Boolean = false,
+    val originalAmount: Int = amount,
+    val loanRemainingAfter: Int = 0,
+    val creditUsed: Int = 0,
+    val creditSavedAfter: Int = 0,
+    val creditSettled: Boolean = false,
+    val allocatedCard: String = "",
+    val smsAttempt: Int = 0
+)
 
 object PendingQueue {
     private const val FILE_NAME=StorageConstants.PENDING_QUEUE_FILE
@@ -55,11 +74,12 @@ object PendingQueue {
         true
     }
     fun peek(context:Context):PendingSale?=lock.withLock{read(context).firstOrNull()}
+    fun findById(context:Context,id:String):PendingSale?=lock.withLock{read(context).firstOrNull{it.id==id}}
     fun remove(context:Context,id:String)=lock.withLock{write(context,read(context).filterNot{it.id==id})}
     fun allow(context:Context,id:String)=lock.withLock{write(context,read(context).map{if(it.id==id)it.copy(allowed=true)else it})}
     private const val IN_FLIGHT_TIMEOUT_MS = 120_000L
 
-    fun nextForProcessing(context:Context,servicesEnabled:Boolean):PendingSale?=lock.withLock{
+    fun nextForProcessing(context:Context,servicesEnabled:Boolean,excludeIds:Set<String> = emptySet()):PendingSale?=lock.withLock{
         var rows=read(context)
         // A recent PROCESSING row may still be awaiting Android's SMS callback, so wait.
         // An old one is moved to REVIEW (never auto-retried) so it cannot freeze the whole queue.
@@ -78,8 +98,8 @@ object PendingQueue {
         }
         // PROCESSING rows are isolated transactions, not a global queue lock.
         // Select the next independent queued item even while another SMS awaits callback.
-        if(servicesEnabled) rows.firstOrNull{it.state=="QUEUED"||it.state=="RETRYABLE"}
-        else rows.firstOrNull{it.allowed&&(it.state=="QUEUED"||it.state=="RETRYABLE")}
+        if(servicesEnabled) rows.firstOrNull{it.id !in excludeIds && (it.state=="QUEUED"||it.state=="RETRYABLE")}
+        else rows.firstOrNull{it.id !in excludeIds && it.allowed&&(it.state=="QUEUED"||it.state=="RETRYABLE")}
     }
 
     private fun parseTime(value:String):Long = try {
@@ -101,6 +121,27 @@ object PendingQueue {
         write(context,rows.map{if(it.id==id)it.copy(time=startedAt,state="PROCESSING",error="")else it})
         true
     }
+    /** Persists the exact dispensed card number on the queue row so retries/resends never draw a second card. */
+    fun attachAllocatedCard(context:Context,id:String,card:String):Boolean=lock.withLock{
+        val cleanCard=card.trim().filterNot{it=='|'}
+        if(cleanCard.isEmpty()) return false
+        val rows=read(context)
+        if(rows.none{it.id==id}) return false
+        write(context,rows.map{if(it.id==id)it.copy(allocatedCard=cleanCard)else it})
+        true
+    }
+    /** Transitions a failed PROCESSING send to RETRYABLE for automatic retry while preserving any allocatedCard. */
+    fun scheduleAutoRetry(context:Context,id:String,error:String,nextAttempt:Int):Boolean=lock.withLock{
+        val rows=read(context)
+        val target=rows.firstOrNull{it.id==id}?:return false
+        if(target.state!="PROCESSING") return false
+        val clean=error.replace("|"," ").replace("\n"," ").replace("\r"," ")
+        write(context,rows.map{
+            if(it.id==id) it.copy(state="RETRYABLE",error=clean,smsAttempt=nextAttempt.coerceAtLeast(1),allowed=true)
+            else it
+        })
+        true
+    }
     fun markRetryable(context:Context,id:String,error:String=""):Boolean=lock.withLock{
         val rows=read(context)
         if(rows.none{it.id==id}) return false
@@ -111,8 +152,11 @@ object PendingQueue {
     fun retryAfterReview(context:Context,id:String):Boolean=lock.withLock{
         val rows=read(context)
         val target=rows.firstOrNull{it.id==id}?:return false
-        if(target.state!="PROCESSING" && target.state!="REVIEW") return false
-        write(context,rows.map{if(it.id==id)it.copy(state="RETRYABLE",error="أعيدت للمحاولة يدويًا بعد مراجعة المشغّل.",allowed=true)else it})
+        if(target.state!="PROCESSING" && target.state!="REVIEW" && target.state!="RETRYABLE") return false
+        write(context,rows.map{
+            if(it.id==id) it.copy(state="RETRYABLE",error="أعيدت للمحاولة يدويًا بعد مراجعة المشغّل.",allowed=true,smsAttempt=0)
+            else it
+        })
         true
     }
     fun updateAmount(context:Context,id:String,amount:Int):Boolean=lock.withLock{
@@ -157,7 +201,7 @@ object PendingQueue {
     private fun read(context:Context):List<PendingSale>{
         val f=file(context);if(!f.exists())return emptyList()
         return f.readLines().mapNotNull{line->
-            val p=line.split("|",limit=16);if(p.size<8)null else PendingSale(
+            val p=line.split("|",limit=18);if(p.size<8)null else PendingSale(
                 p[0],
                 p[1],
                 p[2],
@@ -173,7 +217,9 @@ object PendingQueue {
                 p.getOrNull(12)?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                 p.getOrNull(13)?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                 p.getOrNull(14)?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-                p.getOrNull(15)?.toBoolean() ?: false
+                p.getOrNull(15)?.toBoolean() ?: false,
+                p.getOrNull(16).orEmpty(),
+                p.getOrNull(17)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
             )
         }
     }
@@ -193,5 +239,24 @@ object PendingQueue {
             temp.delete()
         }
     }
-    private fun serialize(row:PendingSale)=listOf(row.id,row.time,row.fingerprint,row.amount,row.phone,row.sim,row.subscriptionId,row.error,row.allowed,row.state,row.loanSettled,row.originalAmount,row.loanRemainingAfter,row.creditUsed,row.creditSavedAfter,row.creditSettled).joinToString("|")
+    private fun serialize(row:PendingSale)=listOf(
+        row.id,
+        row.time,
+        row.fingerprint,
+        row.amount,
+        row.phone,
+        row.sim,
+        row.subscriptionId,
+        row.error,
+        row.allowed,
+        row.state,
+        row.loanSettled,
+        row.originalAmount,
+        row.loanRemainingAfter,
+        row.creditUsed,
+        row.creditSavedAfter,
+        row.creditSettled,
+        row.allocatedCard.filterNot{it=='|'},
+        row.smsAttempt
+    ).joinToString("|")
 }

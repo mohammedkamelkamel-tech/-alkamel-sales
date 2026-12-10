@@ -95,6 +95,7 @@ fun AutoWalletsScreen(
     var showSubscriberEditor by remember { mutableStateOf(false) }
     var editingSubscriber by remember { mutableStateOf<WalletSubscriber?>(null) }
     var pendingDeleteSubscriber by remember { mutableStateOf<WalletSubscriber?>(null) }
+    var pendingResendOperation by remember { mutableStateOf<WalletOperation?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refresh()
@@ -237,7 +238,8 @@ fun AutoWalletsScreen(
                     items(state.visibleOperations, key = { it.operationUid }) { op ->
                         WalletOperationCard(
                             op = op,
-                            onCopyCard = { card -> copyToClipboard(context, card) }
+                            onCopyCard = { card -> copyToClipboard(context, card) },
+                            onResend = { pendingResendOperation = op }
                         )
                     }
                 }
@@ -368,7 +370,8 @@ fun AutoWalletsScreen(
                         items(state.visibleOperations, key = { it.operationUid }) { op ->
                             WalletOperationCard(
                                 op = op,
-                                onCopyCard = { card -> copyToClipboard(context, card) }
+                                onCopyCard = { card -> copyToClipboard(context, card) },
+                                onResend = { pendingResendOperation = op }
                             )
                         }
                     }
@@ -459,6 +462,28 @@ fun AutoWalletsScreen(
                 }
             },
             onDismiss = { pendingDeleteSubscriber = null }
+        )
+    }
+
+    // Instant SMS Resend Confirmation
+    pendingResendOperation?.let { target ->
+        val cardNote = if (target.cardNumber.isNotBlank()) {
+            "سيتم إعادة إرسال نفس رقم الكرت المصروف (${ArabicTextFormat.ltr(target.cardNumber)}) إلى ${ArabicTextFormat.ltr(target.subscriberPhone)} دون سحب كرت جديد من المخزون."
+        } else {
+            "سيتم تخصيص كرت من فئة ${target.cardCategory} ريال وإرساله فوراً عبر SMS إلى ${ArabicTextFormat.ltr(target.subscriberPhone)}."
+        }
+        AlKamelConfirmDialog(
+            title = "إعادة إرسال الكرت عبر SMS",
+            message = cardNote,
+            confirmLabel = "إرسال الآن",
+            onConfirm = {
+                pendingResendOperation = null
+                viewModel.resendOperation(target.operationUid) { outcome ->
+                    Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                    onDataChanged()
+                }
+            },
+            onDismiss = { pendingResendOperation = null }
         )
     }
 }
@@ -809,7 +834,8 @@ private fun OperationStatusFilterRow(
 @Composable
 private fun WalletOperationCard(
     op: WalletOperation,
-    onCopyCard: (String) -> Unit
+    onCopyCard: (String) -> Unit,
+    onResend: () -> Unit = {}
 ) {
     val ext = AlKamelTheme.colors
     val tone = when (op.status) {
@@ -827,6 +853,11 @@ private fun WalletOperationCard(
     }
 
     val walletAccent = ye.alkamel.cardsender.ui.theme.AlkamelColors.walletAccent(op.walletName, op.walletId.toInt(), isDark = ext.isDark)
+    val canResend = (op.status == WalletOperationStatus.FAILED ||
+        op.status == WalletOperationStatus.UNCONFIRMED ||
+        op.status == WalletOperationStatus.NO_CARD_FOUND) &&
+        op.subscriberPhone.isNotBlank() &&
+        (op.cardNumber.isNotBlank() || op.cardCategory > 0)
 
     AlKamelCard(
         accentColor = walletAccent,
@@ -881,7 +912,7 @@ private fun WalletOperationCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "الجوال: ${if (op.subscriberPhone.isNotBlank()) ArabicTextFormat.ltr(op.subscriberPhone) else "غير مسجل"}",
+                text = "الجوال: ${if (op.subscriberPhone.isNotBlank()) ArabicTextFormat.ltr(op.subscriberPhone) else "غير مسجل"} • ${ArabicTextFormat.simLabel(op.sim)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -930,11 +961,12 @@ private fun WalletOperationCard(
 
         if (op.failureReason.isNotBlank()) {
             Spacer(modifier = Modifier.height(AlKamelSpacing.xs))
+            val isRetrying = op.status == WalletOperationStatus.PENDING
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AlKamelRadius.sm),
-                color = ext.dangerContainer,
-                border = BorderStroke(1.dp, ext.dangerStroke)
+                color = if (isRetrying) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else ext.dangerContainer,
+                border = BorderStroke(1.dp, if (isRetrying) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else ext.dangerStroke)
             ) {
                 Row(
                     modifier = Modifier
@@ -944,18 +976,29 @@ private fun WalletOperationCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = AlKamelIcons.Warning,
+                        imageVector = if (isRetrying) AlKamelIcons.Refresh else AlKamelIcons.Warning,
                         contentDescription = null,
-                        tint = ext.danger,
+                        tint = if (isRetrying) MaterialTheme.colorScheme.primary else ext.danger,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "السبب: ${op.failureReason}",
+                        text = if (isRetrying) op.failureReason else "السبب: ${op.failureReason}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ext.danger
+                        color = if (isRetrying) MaterialTheme.colorScheme.onPrimaryContainer else ext.danger
                     )
                 }
             }
+        }
+
+        if (canResend) {
+            Spacer(modifier = Modifier.height(AlKamelSpacing.sm))
+            AlKamelSecondaryButton(
+                text = if (op.cardNumber.isNotBlank()) "إعادة إرسال SMS الآن" else "إرسال كرت الآن",
+                icon = AlKamelIcons.Refresh,
+                modifier = Modifier.fillMaxWidth(),
+                tag = "wallet_op_resend_${op.id}",
+                onClick = onResend
+            )
         }
     }
 }

@@ -287,6 +287,21 @@ class AutoWalletsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun resendOperation(operationUid: String, onDone: (ActionOutcome) -> Unit) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                WalletTransferEngine.resendOperation(getApplication(), operationUid)
+            }
+            val snapshot = withContext(Dispatchers.IO) { loadSnapshot(preferredWalletId = null) }
+            _uiState.value = snapshot
+            if (result.success) {
+                onDone(ActionOutcome(true, "تم إرسال أمر إعادة إرسال الكرت عبر SMS بنجاح"))
+            } else {
+                onDone(ActionOutcome(false, result.error.ifBlank { "تعذر إعادة إرسال رسالة الكرت" }))
+            }
+        }
+    }
+
     private fun loadSnapshot(preferredWalletId: Long?): AutoWalletsUiState {
         val current = _uiState.value
         runCatching {

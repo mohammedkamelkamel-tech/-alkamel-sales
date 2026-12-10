@@ -26,45 +26,42 @@ internal object DefaultWalletSmsTransport : WalletSmsTransport {
         message: String,
         subscriptionId: Int,
         operationUid: String
-    ): CardSendResult = try {
-        val smsManager = resolveSmsManager(context, subscriptionId)
-        val parts = smsManager.divideMessage(message)
-        val sentIntents = ArrayList<PendingIntent>(parts.size)
-        parts.indices.forEach { partIndex ->
-            val callback = Intent(context, WalletSmsSentReceiver::class.java).apply {
-                action = "${StorageConstants.ACTION_PREFIX}.WALLET_SMS_SENT.$operationUid.$partIndex"
-                putExtra(WalletSmsSentReceiver.EXTRA_OPERATION_UID, operationUid)
-                putExtra(WalletSmsSentReceiver.EXTRA_PART_INDEX, partIndex)
-                putExtra(WalletSmsSentReceiver.EXTRA_PART_COUNT, parts.size)
-            }
-            sentIntents.add(
-                PendingIntent.getBroadcast(
-                    context,
-                    ("wallet:$operationUid:$partIndex").hashCode(),
-                    callback,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            )
-        }
-        if (parts.size == 1) {
-            smsManager.sendTextMessage(phone, null, message, sentIntents[0], null)
-        } else {
-            smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), sentIntents, null)
-        }
-        CardSendResult(true)
-    } catch (e: Exception) {
-        Log.e("AlKamelAutoWallet", "Wallet SMS submission failed", e)
-        CardSendResult(false, e.message ?: "تعذر إرسال رسالة الكرت")
+    ): CardSendResult {
+        val simHint = SimRouting.simFromSubscriptionId(context, subscriptionId) ?: SimRouting.SIM1
+        return sendForSim(context, phone, message, simHint, subscriptionId, operationUid, attempt = 0)
     }
 
-    private fun resolveSmsManager(context: Context, subscriptionId: Int): SmsManager {
-        return SimRouting.smsManagerForSubscription(context, subscriptionId)
+    internal fun sendForSim(
+        context: Context,
+        phone: String,
+        message: String,
+        sim: Int,
+        subscriptionId: Int,
+        operationUid: String,
+        attempt: Int
+    ): CardSendResult = SmsDispatchEngine.submitTrackedSms(
+        context = context,
+        phone = phone,
+        message = message,
+        requestedSim = sim,
+        providedSubscriptionId = subscriptionId,
+        trackingId = "wallet:$operationUid",
+        attempt = attempt
+    ) { partIndex, partCount, currentAttempt ->
+        Intent(context, WalletSmsSentReceiver::class.java).apply {
+            action = "${StorageConstants.ACTION_PREFIX}.WALLET_SMS_SENT.$operationUid.$currentAttempt.$partIndex"
+            putExtra(WalletSmsSentReceiver.EXTRA_OPERATION_UID, operationUid)
+            putExtra(WalletSmsSentReceiver.EXTRA_PART_INDEX, partIndex)
+            putExtra(WalletSmsSentReceiver.EXTRA_PART_COUNT, partCount)
+            putExtra(WalletSmsSentReceiver.EXTRA_ATTEMPT, currentAttempt)
+            putExtra(WalletSmsSentReceiver.EXTRA_SIM, SimRouting.normalizeSim(sim))
+        }
     }
 }
 
 /**
  * Formats and dispatches card SMS for Auto Wallet transfers using the app's existing
- * card message template settings without altering existing sending paths.
+ * card message template settings via the isolated per-SIM [SmsDispatchEngine].
  */
 object WalletSmsSender {
     @Volatile
@@ -89,10 +86,16 @@ object WalletSmsSender {
         sim: Int,
         subscriptionId: Int,
         operationUid: String,
-        messageSuffix: String = ""
+        messageSuffix: String = "",
+        attempt: Int = 0
     ): CardSendResult {
         val message = buildCardMessage(context, card, amount, sim, messageSuffix)
-        return transport.send(context, phone, message, subscriptionId, operationUid)
+        val activeTransport = transport
+        return if (activeTransport === DefaultWalletSmsTransport) {
+            DefaultWalletSmsTransport.sendForSim(context, phone, message, sim, subscriptionId, operationUid, attempt)
+        } else {
+            activeTransport.send(context, phone, message, subscriptionId, operationUid)
+        }
     }
 
     fun sendNotice(
@@ -100,8 +103,15 @@ object WalletSmsSender {
         phone: String,
         message: String,
         subscriptionId: Int,
-        operationUid: String
+        operationUid: String,
+        sim: Int = SimRouting.SIM1,
+        attempt: Int = 0
     ): CardSendResult {
-        return transport.send(context, phone, message, subscriptionId, operationUid)
+        val activeTransport = transport
+        return if (activeTransport === DefaultWalletSmsTransport) {
+            DefaultWalletSmsTransport.sendForSim(context, phone, message, sim, subscriptionId, operationUid, attempt)
+        } else {
+            activeTransport.send(context, phone, message, subscriptionId, operationUid)
+        }
     }
 }

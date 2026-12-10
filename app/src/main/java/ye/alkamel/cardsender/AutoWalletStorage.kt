@@ -820,6 +820,105 @@ class AutoWalletDb(context: Context) : SQLiteOpenHelper(
         updated
     }
 
+    /** Updates progress/retry reason on an active PENDING operation without unlocking its card. */
+    fun updatePendingRetryNote(operationUid: String, note: String): Boolean = synchronized(AutoWalletGate.lock) {
+        val values = ContentValues().apply {
+            put("failure_reason", note)
+        }
+        writableDatabase.update(
+            TABLE_OPERATIONS,
+            values,
+            "operation_uid = ? AND status = ?",
+            arrayOf(operationUid, WalletOperationStatus.PENDING.dbValue)
+        ) > 0
+    }
+
+    /**
+     * Atomically transitions a FAILED, UNCONFIRMED, or NO_CARD_FOUND wallet operation back to PENDING
+     * for instant manual resend while preserving its existing allocated card (or locking a newly chosen
+     * card when none was previously allocated).
+     */
+    fun prepareOperationForManualResend(
+        operationUid: String,
+        assignedCard: String? = null,
+        resolvedSim: Int? = null
+    ): Boolean = synchronized(AutoWalletGate.lock) {
+        val db = writableDatabase
+        var lockedCard = ""
+        var updated = false
+
+        db.beginTransaction()
+        try {
+            val op = getOperationByUidLocked(db, operationUid) ?: return@synchronized false
+            if (op.status == WalletOperationStatus.SUCCESS || op.status == WalletOperationStatus.PENDING) {
+                return@synchronized false
+            }
+            val effectiveCard = op.cardNumber.trim().ifBlank { assignedCard?.trim().orEmpty() }
+            if (effectiveCard.isEmpty()) return@synchronized false
+            val effectiveSim = resolvedSim?.let { SimRouting.normalizeSim(it) } ?: op.sim
+
+            // Ensure this card is not reserved by a DIFFERENT operation.
+            db.rawQuery(
+                "SELECT operation_uid, state FROM $TABLE_RESERVATIONS WHERE card_number = ? LIMIT 1",
+                arrayOf(effectiveCard)
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    val ownerUid = c.getString(0)
+                    val state = c.getString(1)
+                    if (ownerUid != operationUid || state == RESERVATION_CONSUMED) {
+                        return@synchronized false
+                    }
+                }
+            }
+
+            val resValues = ContentValues().apply {
+                put("card_number", effectiveCard)
+                put("operation_uid", op.operationUid)
+                put("transfer_uid", op.transferUid)
+                put("sim", effectiveSim)
+                put("card_category", op.cardCategory)
+                put("state", RESERVATION_IN_FLIGHT)
+                put("created_at", System.currentTimeMillis())
+            }
+            db.insertWithOnConflict(
+                TABLE_RESERVATIONS,
+                null,
+                resValues,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+
+            val opValues = ContentValues().apply {
+                put("status", WalletOperationStatus.PENDING.dbValue)
+                put("card_number", effectiveCard)
+                put("sim", effectiveSim)
+                put("failure_reason", "جاري إعادة إرسال الكرت يدوياً عبر ${SimRouting.label(effectiveSim)}...")
+            }
+            val rows = db.update(
+                TABLE_OPERATIONS,
+                opValues,
+                "operation_uid = ? AND status IN (?, ?, ?)",
+                arrayOf(
+                    operationUid,
+                    WalletOperationStatus.FAILED.dbValue,
+                    WalletOperationStatus.UNCONFIRMED.dbValue,
+                    WalletOperationStatus.NO_CARD_FOUND.dbValue
+                )
+            )
+            if (rows <= 0) return@synchronized false
+
+            lockedCard = effectiveCard
+            db.setTransactionSuccessful()
+            updated = true
+        } finally {
+            db.endTransaction()
+        }
+
+        if (updated && lockedCard.isNotEmpty()) {
+            AutoWalletCardLock.lockCard(appContext, lockedCard)
+        }
+        updated
+    }
+
     /**
      * Reconciles PENDING operations whose SMS confirmation callback never arrived
      * (e.g., process killed or device rebooted mid-send):

@@ -58,19 +58,15 @@ object CardSmsSender {
         subscriptionId: Int,
         queueId: String,
         messageSuffix: String = "",
-        sim: Int? = null
+        sim: Int? = null,
+        attempt: Int = 0
     ): CardSendResult = try {
         val effectiveSim = sim?.let { SimRouting.normalizeSim(it) }
             ?: SimRouting.simFromSubscriptionId(context, subscriptionId)
             ?: SimRouting.SIM1
-        val resolvedRoute = SimRouting.resolveForSending(context, effectiveSim, subscriptionId)
-        if (!resolvedRoute.isValid) {
-            CardSendResult(false, resolvedRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال")
-        } else {
-            val savedTemplate = CardMessageTemplates.loadForSim(context, resolvedRoute.sim)
-            val message = CardMessageTemplates.formatCardSms(savedTemplate, amount, card, messageSuffix)
-            sendTracked(context, phone, message, resolvedRoute.subscriptionId, queueId)
-        }
+        val savedTemplate = CardMessageTemplates.loadForSim(context, effectiveSim)
+        val message = CardMessageTemplates.formatCardSms(savedTemplate, amount, card, messageSuffix)
+        sendTracked(context, phone, message, effectiveSim, subscriptionId, queueId, attempt)
     } catch (e: Exception) {
         Log.e("AlKamelCardSender", "SMS submission failed", e)
         CardSendResult(false, e.message ?: "تعذر إرسال الرسالة")
@@ -82,48 +78,78 @@ object CardSmsSender {
         message: String,
         subscriptionId: Int,
         queueId: String,
-        sim: Int? = null
+        sim: Int? = null,
+        attempt: Int = 0
     ): CardSendResult {
         val effectiveSim = sim?.let { SimRouting.normalizeSim(it) }
             ?: SimRouting.simFromSubscriptionId(context, subscriptionId)
             ?: SimRouting.SIM1
-        val resolvedRoute = SimRouting.resolveForSending(context, effectiveSim, subscriptionId)
-        if (!resolvedRoute.isValid) {
-            return CardSendResult(false, resolvedRoute.errorMessage ?: "تعذر تحديد الشريحة الصحيحة للإرسال")
+        return sendTracked(context, phone, message, effectiveSim, subscriptionId, queueId, attempt)
+    }
+
+    /**
+     * Immediately resends an already-dispensed card recorded in [OperationLog] (when no longer in PendingQueue)
+     * through the isolated per-SIM [SmsDispatchEngine], tracking delivery via [SmsSentReceiver].
+     */
+    fun resendRecordedCard(
+        context: Context,
+        operationId: String,
+        phone: String,
+        card: String,
+        amount: Int,
+        sim: Int,
+        subscriptionId: Int = android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
+    ): CardSendResult {
+        val normalizedSim = SimRouting.normalizeSim(sim)
+        val savedTemplate = CardMessageTemplates.loadForSim(context, normalizedSim)
+        val message = CardMessageTemplates.formatCardSms(savedTemplate, amount, card)
+        val resendNonce = System.currentTimeMillis()
+        return SmsDispatchEngine.submitTrackedSms(
+            context = context,
+            phone = phone,
+            message = message,
+            requestedSim = normalizedSim,
+            providedSubscriptionId = subscriptionId,
+            trackingId = "resend:$operationId:$resendNonce",
+            attempt = 0
+        ) { partIndex, partCount, _ ->
+            Intent(context, SmsSentReceiver::class.java).apply {
+                action = "${StorageConstants.ACTION_PREFIX}.SMS_RESEND.$operationId.$resendNonce.$partIndex"
+                putExtra(SmsSentReceiver.EXTRA_RESEND_OP_ID, operationId)
+                putExtra(SmsSentReceiver.EXTRA_RESEND_PHONE, phone)
+                putExtra(SmsSentReceiver.EXTRA_RESEND_CARD, card)
+                putExtra(SmsSentReceiver.EXTRA_RESEND_AMOUNT, amount)
+                putExtra(SmsSentReceiver.EXTRA_RESEND_SIM, normalizedSim)
+                putExtra(SmsSentReceiver.EXTRA_PART_INDEX, partIndex)
+                putExtra(SmsSentReceiver.EXTRA_PART_COUNT, partCount)
+            }
         }
-        return sendTracked(context, phone, message, resolvedRoute.subscriptionId, queueId)
     }
 
     private fun sendTracked(
         context: Context,
         phone: String,
         message: String,
+        sim: Int,
         subscriptionId: Int,
-        queueId: String
-    ): CardSendResult = try {
-        val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
-        val parts = smsManager.divideMessage(message)
-        val sentIntents = ArrayList<PendingIntent>(parts.size)
-        parts.indices.forEach { partIndex ->
-            val callback = Intent(context, SmsSentReceiver::class.java).apply {
-                action = "${StorageConstants.ACTION_PREFIX}.SMS_SENT.$queueId.$partIndex"
-                putExtra(SmsSentReceiver.EXTRA_QUEUE_ID, queueId)
-                putExtra(SmsSentReceiver.EXTRA_PART_INDEX, partIndex)
-                putExtra(SmsSentReceiver.EXTRA_PART_COUNT, parts.size)
-            }
-            sentIntents.add(PendingIntent.getBroadcast(
-                context,
-                (queueId + ":" + partIndex).hashCode(),
-                callback,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            ))
+        queueId: String,
+        attempt: Int
+    ): CardSendResult = SmsDispatchEngine.submitTrackedSms(
+        context = context,
+        phone = phone,
+        message = message,
+        requestedSim = sim,
+        providedSubscriptionId = subscriptionId,
+        trackingId = "queue:$queueId",
+        attempt = attempt
+    ) { partIndex, partCount, currentAttempt ->
+        Intent(context, SmsSentReceiver::class.java).apply {
+            action = "${StorageConstants.ACTION_PREFIX}.SMS_SENT.$queueId.$currentAttempt.$partIndex"
+            putExtra(SmsSentReceiver.EXTRA_QUEUE_ID, queueId)
+            putExtra(SmsSentReceiver.EXTRA_PART_INDEX, partIndex)
+            putExtra(SmsSentReceiver.EXTRA_PART_COUNT, partCount)
+            putExtra(SmsSentReceiver.EXTRA_ATTEMPT, currentAttempt)
+            putExtra(SmsSentReceiver.EXTRA_RESEND_SIM, SimRouting.normalizeSim(sim))
         }
-        if (parts.size == 1) smsManager.sendTextMessage(phone, null, message, sentIntents[0], null)
-        else smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), sentIntents, null)
-        // This is submission only; queue completion waits for SmsSentReceiver.
-        CardSendResult(true)
-    } catch (e: Exception) {
-        Log.e("AlKamelCardSender", "SMS submission failed", e)
-        CardSendResult(false, e.message ?: "تعذر إرسال الرسالة")
     }
 }

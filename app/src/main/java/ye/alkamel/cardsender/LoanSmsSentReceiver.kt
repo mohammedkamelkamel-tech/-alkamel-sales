@@ -80,6 +80,10 @@ class LoanSmsSentReceiver : BroadcastReceiver() {
         } else {
             prefs.edit().remove(key).commit()
         }
+        if (card.isNotBlank()) {
+            CardStore.deleteCard(context, amount, card, sim)
+            CardStore.markCardPermanentlyConsumed(context, card)
+        }
         LoanManager.finishRequest(context, id, true)
         Log.i("AlKamelLoan", "Loan SMS confirmed for $phone (amount=$amount)")
     }

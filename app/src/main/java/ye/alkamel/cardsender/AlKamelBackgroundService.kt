@@ -158,6 +158,8 @@ class AlKamelBackgroundService : Service() {
         runCatching {
             CardStore.initializeFiles(app)
             SimRouting.activeSimSlots(app)
+            IncomingSmsReconciler.ensureWatermarkInitialized(app)
+            IncomingSmsReconciler.reconcileRecentInbox(app, drainSynchronously = false)
             WalletTransferEngine.reconcileInterruptedOperations(app, forceAll = false)
             CardQueueProcessor.process(app)
             ContestManager.evaluateAndSettleExpired(app)
@@ -312,6 +314,7 @@ class CardQueueFlushWorker(
         return try {
             CardStore.initializeFiles(app)
             runCatching { SimRouting.activeSimSlots(app) }
+            runCatching { IncomingSmsReconciler.reconcileRecentInbox(app, drainSynchronously = true) }
             runCatching { WalletTransferEngine.reconcileInterruptedOperations(app, forceAll = false) }
             CardQueueProcessor.processBlocking(app)
             runCatching { ContestManager.evaluateAndSettleExpired(app) }

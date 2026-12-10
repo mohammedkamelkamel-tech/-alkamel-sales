@@ -151,36 +151,25 @@ object DefaultContestPrizeTransport : ContestPrizeTransport {
         subscriptionId: Int,
         questionId: String,
         entryId: String
-    ): CardSendResult = try {
-        val smsManager = SimRouting.smsManagerForSubscription(context, subscriptionId)
-        val parts = smsManager.divideMessage(message)
-        val sentIntents = ArrayList<PendingIntent>(parts.size)
-        parts.indices.forEach { partIndex ->
-            val callback = Intent(context, ContestPrizeSentReceiver::class.java).apply {
+    ): CardSendResult {
+        val targetSim = SimRouting.simFromSubscriptionId(context, subscriptionId) ?: SimRouting.SIM1
+        return SmsDispatchEngine.submitTrackedSms(
+            context = context,
+            phone = phone,
+            message = message,
+            requestedSim = targetSim,
+            providedSubscriptionId = subscriptionId,
+            trackingId = "contest:$entryId",
+            attempt = 0
+        ) { partIndex, partCount, _ ->
+            Intent(context, ContestPrizeSentReceiver::class.java).apply {
                 action = "${StorageConstants.ACTION_PREFIX}.CONTEST_PRIZE_SENT.$entryId.$partIndex"
                 putExtra(ContestPrizeSentReceiver.EXTRA_QUESTION_ID, questionId)
                 putExtra(ContestPrizeSentReceiver.EXTRA_ENTRY_ID, entryId)
                 putExtra(ContestPrizeSentReceiver.EXTRA_PART_INDEX, partIndex)
-                putExtra(ContestPrizeSentReceiver.EXTRA_PART_COUNT, parts.size)
+                putExtra(ContestPrizeSentReceiver.EXTRA_PART_COUNT, partCount)
             }
-            sentIntents.add(
-                PendingIntent.getBroadcast(
-                    context,
-                    ("contest:$entryId:$partIndex").hashCode(),
-                    callback,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            )
         }
-        if (parts.size == 1) {
-            smsManager.sendTextMessage(phone, null, message, sentIntents[0], null)
-        } else {
-            smsManager.sendMultipartTextMessage(phone, null, ArrayList(parts), sentIntents, null)
-        }
-        CardSendResult(true)
-    } catch (e: Exception) {
-        Log.e("AlKamelContest", "Contest prize SMS submission failed", e)
-        CardSendResult(false, e.localizedMessage ?: "تعذر إرسال رسالة الجائزة")
     }
 }
 

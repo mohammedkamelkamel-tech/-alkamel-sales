@@ -14,6 +14,7 @@ class AlKamelApplication : Application() {
         runCatching {
             CardStore.initializeFiles(this)
             SimRouting.activeSimSlots(this)
+            IncomingSmsReconciler.ensureWatermarkInitialized(this)
             if (AlKamelBackgroundService.shouldRun(this)) {
                 CardQueueFlushWorker.ensureWatchdogScheduled(this)
             }

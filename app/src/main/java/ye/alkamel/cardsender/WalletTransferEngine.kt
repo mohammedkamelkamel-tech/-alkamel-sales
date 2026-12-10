@@ -78,6 +78,32 @@ object WalletTransferEngine {
                 // 3. Strictly verify incoming message matches this wallet's transfer template.
                 val parsed = WalletMessageParser.parseIncoming(wallet.sampleMessage, rawBody)
                 if (parsed == null) {
+                    val normBody = SmsReceiver.normalizeTextForMatching(rawBody).lowercase(Locale.ROOT)
+                    val looksLikeTransfer = (normBody.contains("استلمت") || normBody.contains("تحويل") ||
+                        normBody.contains("ايداع") || normBody.contains("حوالة") || normBody.contains("حواله") ||
+                        normBody.contains("اضيف") || normBody.contains("مبلغ")) &&
+                        (normBody.contains("ريال") || normBody.contains("ر.ي") || normBody.contains("yer") ||
+                            Regex("""(?<!\d)7\d{8}(?!\d)""").containsMatchIn(normBody))
+                    if (looksLikeTransfer) {
+                        // If a Jaib/Jawali sender is also registered in Auto Wallets, allow classic Jaib/Jawali
+                        // flow to handle or review standard transfer messages instead of dropping them silently.
+                        if (SmsReceiver.isTrustedSenderStatic(originating) || SmsReceiver.isTrustedSenderStatic(displayOriginating)) {
+                            Log.w(TAG, "Transfer SMS from '${wallet.senderAddress}' did not match AutoWallet template; falling through to classic Jaib/Jawali handler")
+                            return false
+                        }
+                        val guessedAmount = SmsReceiver().extractTransferAmount(normBody) ?: 0
+                        val guessedPhone = Regex("""(?<!\d)(7\d{8})(?!\d)""").find(normBody)?.groupValues?.get(1) ?: "غير محدد"
+                        OperationLog.review(
+                            app,
+                            guessedAmount,
+                            guessedPhone,
+                            "رسالة حوالة من «${wallet.name}» لم تطابق صيغة المحفظة المحفوظة — راجعها أو أعد المعالجة",
+                            rawBody,
+                            sim
+                        )
+                        Log.w(TAG, "Transfer-like SMS from '${wallet.senderAddress}' logged to review due to template mismatch")
+                        return true
+                    }
                     Log.d(TAG, "SMS from '${wallet.senderAddress}' did not match wallet transfer format; ignored")
                     return true
                 }
@@ -669,7 +695,9 @@ object WalletTransferEngine {
                     phone = dispatch.subscriberPhone,
                     message = dispatch.noticeMessage,
                     subscriptionId = dispatch.resolvedSubscriptionId,
-                    operationUid = dispatch.operationUid
+                    operationUid = dispatch.operationUid,
+                    sim = dispatch.cardSim,
+                    attempt = 0
                 )
             } else {
                 WalletSmsSender.sendCard(
@@ -680,7 +708,8 @@ object WalletTransferEngine {
                     sim = dispatch.cardSim,
                     subscriptionId = dispatch.resolvedSubscriptionId,
                     operationUid = dispatch.operationUid,
-                    messageSuffix = dispatch.messageSuffix
+                    messageSuffix = dispatch.messageSuffix,
+                    attempt = 0
                 )
             }
         } catch (e: Exception) {
@@ -708,6 +737,182 @@ object WalletTransferEngine {
         }
 
         return true
+    }
+
+    /**
+     * Executes a scheduled automatic retry for a PENDING wallet operation whose earlier SMS attempt
+     * failed transiently on the carrier/modem, reusing the exact reserved card without ever issuing a second card.
+     */
+    internal fun retryPendingOperation(context: Context, operationUid: String, attempt: Int) {
+        val app = context.applicationContext
+        val op = synchronized(AutoWalletGate.lock) {
+            AutoWalletDb(app).use { db ->
+                db.getOperationByUid(operationUid)?.takeIf {
+                    it.status == WalletOperationStatus.PENDING &&
+                        it.subscriberPhone.isNotBlank() &&
+                        it.cardNumber.isNotBlank() &&
+                        it.cardCategory > 0
+                }
+            }
+        } ?: return
+
+        val route = SimRouting.resolveForSending(app, op.sim, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        if (!route.isValid) {
+            val err = route.errorMessage ?: "تعذر تحديد ${SimRouting.label(op.sim)} أثناء إعادة المحاولة التلقائية"
+            synchronized(AutoWalletGate.lock) {
+                AutoWalletDb(app).use { db ->
+                    db.finalizeOperationFailure(operationUid, err, releaseCardLock = false)
+                }
+            }
+            return
+        }
+
+        val sendResult = try {
+            WalletSmsSender.sendCard(
+                context = app,
+                phone = op.subscriberPhone,
+                card = op.cardNumber,
+                amount = op.cardCategory,
+                sim = route.sim,
+                subscriptionId = route.subscriptionId,
+                operationUid = op.operationUid,
+                attempt = attempt
+            )
+        } catch (e: Exception) {
+            CardSendResult(false, e.localizedMessage ?: "تعذر إعادة إرسال رسالة الكرت")
+        }
+
+        if (!sendResult.success) {
+            if (SmsDispatchEngine.autoRetryEnabled && attempt < SmsDispatchEngine.MAX_AUTO_RETRIES) {
+                val nextAttempt = attempt + 1
+                synchronized(AutoWalletGate.lock) {
+                    AutoWalletDb(app).use { db ->
+                        db.updatePendingRetryNote(
+                            operationUid,
+                            "${sendResult.error} — جاري إعادة الإرسال تلقائياً ($nextAttempt/${SmsDispatchEngine.MAX_AUTO_RETRIES})"
+                        )
+                    }
+                }
+                SmsDispatchEngine.scheduleRetry(app, "alkamel:wallet_auto_retry", nextAttempt) {
+                    retryPendingOperation(app, operationUid, nextAttempt)
+                }
+            } else {
+                synchronized(AutoWalletGate.lock) {
+                    AutoWalletDb(app).use { db ->
+                        db.finalizeOperationFailure(
+                            operationUid = operationUid,
+                            failureReason = "فشل إرسال SMS بعد ${attempt + 1} محاولات: ${sendResult.error} — يمكنك إعادة الإرسال الفوري",
+                            releaseCardLock = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Immediately resends a FAILED, UNCONFIRMED, or NO_CARD_FOUND wallet operation from the UI.
+     * - If the operation already had a card allocated, resends that EXACT card (never draws a second card).
+     * - If no card was allocated yet (e.g., NO_CARD_FOUND or earlier route/permission failure), allocates
+     *   a matching card from CardStore and dispatches immediately via [SmsDispatchEngine].
+     */
+    fun resendOperation(context: Context, operationUid: String): CardSendResult {
+        val app = context.applicationContext
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return CardSendResult(false, "صلاحية إرسال الرسائل SMS غير ممنوحة")
+        }
+        CardStore.initializeFiles(app)
+
+        var targetPhone = ""
+        var targetCard = ""
+        var targetCategory = 0
+        var targetSim = SimRouting.SIM1
+        var targetSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        var freshlyAllocated = false
+
+        val prepError: String? = synchronized(AutoWalletGate.lock) {
+            AutoWalletDb(app).use { db ->
+                val op = db.getOperationByUid(operationUid)
+                    ?: return@synchronized "تعذر العثور على سجل العملية لإعادة الإرسال"
+                if (op.status == WalletOperationStatus.SUCCESS) {
+                    return@synchronized "تم تأكيد إرسال هذه العملية مسبقاً"
+                }
+                if (op.status == WalletOperationStatus.PENDING) {
+                    return@synchronized "العملية قيد الإرسال حالياً"
+                }
+                if (op.subscriberPhone.isBlank()) {
+                    return@synchronized "لا يوجد رقم جوال مسجل للمشترك في هذه العملية"
+                }
+                if (op.cardCategory <= 0 && op.cardNumber.isBlank()) {
+                    return@synchronized "لا توجد فئة كرت صالحة لإعادة الإرسال"
+                }
+
+                val existingCard = op.cardNumber.trim()
+                val resolvedCardAndSim: Pair<String, Int>? = if (existingCard.isNotBlank()) {
+                    existingCard to SimRouting.normalizeSim(op.sim)
+                } else {
+                    freshlyAllocated = true
+                    listAvailableCandidateCards(app, db, op.cardCategory, op.sim).firstOrNull()
+                }
+                if (resolvedCardAndSim == null) {
+                    return@synchronized "لا يوجد كرت متوفر حالياً في المخزون لفئة ${op.cardCategory} ريال"
+                }
+
+                val route = SimRouting.resolveForSending(app, resolvedCardAndSim.second, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                if (!route.isValid) {
+                    return@synchronized (route.errorMessage ?: "تعذر تحديد الشريحة الصحيحة لإعادة الإرسال")
+                }
+
+                val prepared = db.prepareOperationForManualResend(
+                    operationUid = op.operationUid,
+                    assignedCard = resolvedCardAndSim.first,
+                    resolvedSim = route.sim
+                )
+                if (!prepared) {
+                    return@synchronized "تعذر تجهيز الكرت لإعادة الإرسال (قد يكون محجوزاً أو مستهلكاً بالفعل)"
+                }
+
+                targetPhone = op.subscriberPhone
+                targetCard = resolvedCardAndSim.first
+                targetCategory = op.cardCategory
+                targetSim = route.sim
+                targetSubId = route.subscriptionId
+                null
+            }
+        }
+        if (prepError != null) {
+            return CardSendResult(false, prepError)
+        }
+
+        val sendResult = try {
+            WalletSmsSender.sendCard(
+                context = app,
+                phone = targetPhone,
+                card = targetCard,
+                amount = targetCategory,
+                sim = targetSim,
+                subscriptionId = targetSubId,
+                operationUid = operationUid,
+                attempt = 0
+            )
+        } catch (e: Exception) {
+            CardSendResult(false, e.localizedMessage ?: "تعذر إرسال رسالة الكرت")
+        }
+
+        if (!sendResult.success) {
+            synchronized(AutoWalletGate.lock) {
+                AutoWalletDb(app).use { db ->
+                    db.finalizeOperationFailure(
+                        operationUid = operationUid,
+                        failureReason = "فشل إعادة الإرسال الفوري: ${sendResult.error}",
+                        releaseCardLock = freshlyAllocated
+                    )
+                }
+            }
+            return sendResult
+        }
+
+        return CardSendResult(true)
     }
 
     /**
